@@ -1,5 +1,5 @@
 [programs.devnet]
-hc_store = "HPqHieNyYkBMSW9CW2QYgEfwTLJpkHe1qH3gmUERFNha"
+hc_store = "GBjSZNKBFDL89hMbbbJtW5CoJF51cLJQYSpQRgqdhBg7"
 [provider]
 cluster = "devnet"
 wallet = "~/.config/solana/id.json"
