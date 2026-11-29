@@ -53,6 +53,23 @@ pub mod hc_store {
         ctx.accounts.starter.owner = ctx.accounts.owner.key();
         Ok(())
     }
+    // Immutable, single-level referral; both parties must be registered.
+    pub fn bind_referral(ctx: Context<BindReferral>) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        require_keys_neq!(ctx.accounts.owner.key(), ctx.accounts.referrer.owner, StoreError::InvalidDestinations);
+        let link = &mut ctx.accounts.referral;
+        link.owner = ctx.accounts.owner.key();
+        link.referrer = ctx.accounts.referrer.owner;
+        Ok(())
+    }
+    // Separate USDI mint and vault; existing Config and Player layouts are unchanged.
+    pub fn initialize_usdi(ctx: Context<InitializeUsdi>) -> Result<()> {
+        require!(ctx.accounts.config.paused, StoreError::Paused);
+        require_keys_neq!(ctx.accounts.mint.key(), ctx.accounts.config.mint, StoreError::InvalidMint);
+        require!(ctx.accounts.mint.decimals == 6, StoreError::InvalidMint);
+        ctx.accounts.usdi.mint = ctx.accounts.mint.key();
+        Ok(())
+    }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
@@ -204,4 +221,59 @@ pub struct ClaimStarter<'info> {
     #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
     #[account(init, payer=owner, space=8+32, seeds=[b"starter", config.key().as_ref(), owner.key().as_ref()], bump)] pub starter: Account<'info, StarterReceipt>,
     pub system_program: Program<'info, System>,
+}
+
+#[account]
+pub struct Referral { pub owner: Pubkey, pub referrer: Pubkey }
+#[derive(Accounts)]
+pub struct BindReferral<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(has_one=config, seeds=[b"player", config.key().as_ref(), referrer.owner.as_ref()], bump)] pub referrer: Account<'info, Player>,
+    #[account(init, payer=owner, space=8+64, seeds=[b"referral", config.key().as_ref(), owner.key().as_ref()], bump)] pub referral: Account<'info, Referral>,
+    pub system_program: Program<'info, System>,
+}
+#[account]
+pub struct UsdiConfig { pub mint: Pubkey }
+#[derive(Accounts)]
+pub struct InitializeUsdi<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(has_one=admin, seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    pub mint: Account<'info, Mint>,
+    #[account(init, payer=admin, space=8+32, seeds=[b"usdi", config.key().as_ref()], bump)] pub usdi: Account<'info, UsdiConfig>,
+    #[account(init, payer=admin, seeds=[b"reserve-usdi", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+    pub rent: Sysvar<'info, Rent>,
+}
+// Base price in six-decimal units. General transaction fees are intentionally
+// not included here until the box fee policy is finalized.
+fn box_price(kind: u8, currency: u8) -> Result<u64> {
+    Ok(match (kind, currency) {
+        (0,0)=>10_000_000_000, (1,0)=>25_000_000_000,
+        (0,1)=>1_000_000, (1,1)=>2_500_000,
+        _=>return err!(StoreError::InvalidItem),
+    })
+}
+fn box_split(price: u64, referred: bool) -> (u64,u64,u64) {
+    let affiliate = if referred {price/10} else {0};
+    let remainder = price-affiliate;
+    let reserve = remainder/5;
+    (affiliate,reserve,remainder-reserve)
+}
+#[cfg(test)]
+mod box_tests {
+    use super::*;
+    #[test] fn approved_splits() {
+        assert_eq!(box_split(box_price(0,0).unwrap(),true),(1_000_000_000,1_800_000_000,7_200_000_000));
+        assert_eq!(box_split(box_price(1,0).unwrap(),true),(2_500_000_000,4_500_000_000,18_000_000_000));
+        assert_eq!(box_split(box_price(0,1).unwrap(),true),(100_000,180_000,720_000));
+        assert_eq!(box_split(box_price(1,1).unwrap(),true),(250_000,450_000,1_800_000));
+        for kind in 0..2 { for currency in 0..2 {
+            let price=box_price(kind,currency).unwrap();
+            assert_eq!(box_split(price,false),(0,price/5,price-price/5));
+        }}
+        assert!(box_price(2,0).is_err());
+    }
 }
