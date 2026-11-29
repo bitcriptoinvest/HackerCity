@@ -20,8 +20,13 @@ jobs:
         run: |
           sh -c "$(curl -sSfL https://release.anza.xyz/v2.3.13/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Toolchain diagnostics
+        run: |
+          rustc --version
+          cargo --version
+          cargo build-sbf --version
       - name: Compile SBF
-        run: cargo build-sbf --tools-version v1.51 --manifest-path programs/hc_store/Cargo.toml
+        run: cargo build-sbf --tools-version v1.57 --manifest-path programs/hc_store/Cargo.toml
       - name: Rust tests
         run: cargo test --workspace
       - uses: actions/upload-artifact@v4
