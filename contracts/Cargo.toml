@@ -1,0 +1,5 @@
+[workspace]
+members = ["programs/hc_store"]
+resolver = "2"
+[profile.release]
+overflow-checks = true

@@ -1,0 +1,185 @@
+use anchor_lang::prelude::*;
+use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
+use anchor_lang::system_program::{self, Transfer};
+declare_id!("HPqHieNyYkBMSW9CW2QYgEfwTLJpkHe1qH3gmUERFNha");
+pub const OFFICIAL_CREATOR: Pubkey = anchor_lang::solana_program::pubkey!("434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt");
+#[program]
+pub mod hc_store {
+    use super::*;
+    // The administrator signs initialization; configuration is isolated by administrator key.
+    pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
+        require_keys_neq!(ctx.accounts.buyback.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
+        let c = &mut ctx.accounts.config;
+        c.admin = ctx.accounts.admin.key(); c.buyback = ctx.accounts.buyback.key(); c.treasury = ctx.accounts.treasury.key(); c.paused = true; c.mint = Pubkey::default(); c.creator = OFFICIAL_CREATOR; Ok(())
+    }
+    // Bootstrap authority attests the creator after independent verification of the launch transaction.
+    // This is NOT an automatic Pump.fun proof. Binding is permanent in this prototype.
+    pub fn bind_creator(ctx: Context<BindCreator>, mint: Pubkey) -> Result<()> {
+        let c = &mut ctx.accounts.config;
+        require!(c.paused && c.mint == Pubkey::default(), StoreError::CreatorAlreadyBound);
+        require!(mint != Pubkey::default(), StoreError::InvalidCreator);
+        require_keys_eq!(ctx.accounts.creator.key(), OFFICIAL_CREATOR, StoreError::InvalidCreator);
+        c.mint = mint; Ok(())
+    }
+    pub fn set_paused(ctx: Context<Manage>, paused: bool) -> Result<()> { ctx.accounts.config.paused = paused; Ok(()) }
+    // Destination changes require the administrator and a paused economy.
+    pub fn set_destinations(ctx: Context<Manage>, buyback: Pubkey, treasury: Pubkey) -> Result<()> {
+        require!(ctx.accounts.config.paused, StoreError::Paused);
+        require_keys_neq!(buyback, treasury, StoreError::InvalidDestinations);
+        require!(buyback != Pubkey::default() && treasury != Pubkey::default(), StoreError::InvalidDestinations);
+        ctx.accounts.config.buyback = buyback; ctx.accounts.config.treasury = treasury; Ok(())
+    }
+    pub fn register_player(ctx: Context<RegisterPlayer>) -> Result<()> {
+        let p = &mut ctx.accounts.player;
+        p.owner = ctx.accounts.owner.key(); p.config = ctx.accounts.config.key();
+        p.last_update = Clock::get()?.unix_timestamp; Ok(())
+    }
+    // Test-only provisioning by the configured administrator, never from local saves.
+    pub fn grant_equipment(ctx: Context<GrantEquipment>, slot: u8, hacker: u8, laptop: u8) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        require!(slot < 16 && hacker < 5 && laptop < 5, StoreError::InvalidEquipment);
+        let p = &mut ctx.accounts.player;
+        settle(p, Clock::get()?.unix_timestamp)?;
+        p.equipment[slot as usize] = Equipment { active: true, hacker, laptop }; Ok(())
+    }
+    pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let p = &mut ctx.accounts.player;
+        settle(p, Clock::get()?.unix_timestamp)?;
+        p.internal_hc = p.internal_hc.checked_add(p.pending_hc - game_fee(p.pending_hc)).ok_or(StoreError::Overflow)?;
+        p.pending_hc = 0; Ok(())
+    }
+    // Permissionless funding uses a standard SPL transfer into the canonical vault.
+    pub fn initialize_reserve(ctx: Context<InitializeReserve>) -> Result<()> {
+        require!(ctx.accounts.config.paused, StoreError::Paused);
+        require!(ctx.accounts.mint.decimals == 6, StoreError::InvalidMint);
+        require!(ctx.accounts.mint.mint_authority.is_none() && ctx.accounts.mint.freeze_authority.is_none(), StoreError::InvalidMint);
+        Ok(())
+    }
+    // Settle and pay atomically: insufficient funds roll back all state changes.
+    pub fn claim_tokens(ctx: Context<ClaimTokens>) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let p = &mut ctx.accounts.player;
+        settle(p, Clock::get()?.unix_timestamp)?;
+        let gross = p.internal_hc.checked_add(p.pending_hc - game_fee(p.pending_hc)).ok_or(StoreError::Overflow)?;
+        let amount = gross - game_fee(gross);
+        require!(amount > 0 && ctx.accounts.vault.amount >= amount, StoreError::InsufficientReserve);
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+            to: ctx.accounts.destination.to_account_info(), authority: ctx.accounts.config.to_account_info(),
+        }, &[seeds]), amount, 6)?;
+        p.internal_hc = 0; p.pending_hc = 0;
+        Ok(())
+    }
+    pub fn purchase(ctx: Context<Purchase>, item: u8, order: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let price = price_for(item)?;
+        require_keys_neq!(ctx.accounts.buyer.key(), ctx.accounts.buyback.key(), StoreError::InvalidDestinations);
+        require_keys_neq!(ctx.accounts.buyer.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
+        let buyback = price * 80 / 100; let treasury = price - buyback + game_fee(price);
+        for (to, amount) in [(ctx.accounts.buyback.to_account_info(), buyback), (ctx.accounts.treasury.to_account_info(), treasury)] {
+            system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(), Transfer { from: ctx.accounts.buyer.to_account_info(), to }), amount)?;
+        }
+        let p = &mut ctx.accounts.player;
+        p.premium[item as usize] = p.premium[item as usize].checked_add(1).ok_or(StoreError::Overflow)?;
+        let r = &mut ctx.accounts.receipt; r.buyer = ctx.accounts.buyer.key(); r.config = ctx.accounts.config.key(); r.item = item; r.order = order; r.price = price + game_fee(price); r.timestamp = Clock::get()?.unix_timestamp;
+        emit!(Purchased { buyer: r.buyer, item, order, buyback, treasury }); Ok(())
+    }
+}
+fn game_fee(amount: u64) -> u64 { amount / 50 }
+fn price_for(item: u8) -> Result<u64> { Ok(match item {0=>50_000_000,1=>150_000_000,2=>25_000_000,3=>75_000_000,4=>30_000_000,5=>10_000_000,6=>50_000_000,_=>return err!(StoreError::InvalidItem)}) }
+#[derive(Accounts)]
+pub struct Initialize<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(init, payer=admin, space=8+161, seeds=[b"config", admin.key().as_ref()], bump)] pub config: Account<'info, Config>,
+    pub buyback: SystemAccount<'info>, pub treasury: SystemAccount<'info>, pub system_program: Program<'info, System>,
+}
+#[derive(Accounts)]
+pub struct BindCreator<'info> {
+    #[account(address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(address=OFFICIAL_CREATOR)] pub creator: Signer<'info>,
+    #[account(mut, has_one=admin, seeds=[b"config", admin.key().as_ref()], bump)] pub config: Account<'info, Config>,
+}
+#[derive(Accounts)]
+pub struct Manage<'info> { pub admin: Signer<'info>, #[account(mut, constraint=admin.key() == OFFICIAL_CREATOR && config.creator == admin.key() @ StoreError::InvalidCreator, seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config> }
+#[derive(Accounts)]
+#[instruction(item: u8, order: u64)]
+pub struct Purchase<'info> {
+    #[account(mut)] pub buyer: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=buyback, has_one=treasury)] pub config: Account<'info, Config>,
+    #[account(mut, seeds=[b"player", config.key().as_ref(), buyer.key().as_ref()], bump, constraint=player.owner == buyer.key(), constraint=player.config == config.key())] pub player: Account<'info, Player>,
+    #[account(mut)] pub buyback: SystemAccount<'info>, #[account(mut)] pub treasury: SystemAccount<'info>,
+    #[account(init, payer=buyer, space=8+89, seeds=[b"receipt", config.key().as_ref(), buyer.key().as_ref(), &order.to_le_bytes()], bump)] pub receipt: Account<'info, Receipt>,
+    pub system_program: Program<'info, System>,
+}
+#[account] pub struct Config { pub admin: Pubkey, pub buyback: Pubkey, pub treasury: Pubkey, pub paused: bool, pub mint: Pubkey, pub creator: Pubkey }
+#[account] pub struct Receipt { pub buyer: Pubkey, pub config: Pubkey, pub item: u8, pub order: u64, pub price: u64, pub timestamp: i64 }
+#[event] pub struct Purchased { pub buyer: Pubkey, pub item: u8, pub order: u64, pub buyback: u64, pub treasury: u64 }
+#[error_code] pub enum StoreError { Paused, InvalidItem, InvalidDestinations, InvalidEquipment, Overflow, InvalidCreator, CreatorAlreadyBound, InvalidMint, InsufficientReserve }
+#[cfg(test)] mod tests { use super::*; #[test] fn prices_and_split() { for i in 0..7 { let p=price_for(i).unwrap(); assert_eq!(p*80/100+p*20/100,p); } assert!(price_for(7).is_err()); assert_eq!(game_fee(10000),200); assert_eq!(game_fee(u64::MAX),u64::MAX/50); } }
+
+// HC accounting in millionths; not redeemable SPL tokens in this prototype.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, Default)]
+pub struct Equipment { pub active: bool, pub hacker: u8, pub laptop: u8 }
+#[account]
+pub struct Player {
+    pub owner: Pubkey, pub config: Pubkey, pub last_update: i64,
+    pub pending_hc: u64, pub internal_hc: u64, pub remainder: u64,
+    pub equipment: [Equipment; 16], pub premium: [u32; 7],
+}
+impl Player { pub const SPACE: usize = 8+64+8+8+8+8+48+28; }
+#[derive(Accounts)]
+pub struct RegisterPlayer<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(init, payer=owner, space=Player::SPACE, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    pub system_program: Program<'info, System>,
+}
+#[derive(Accounts)]
+pub struct GrantEquipment<'info> {
+    pub admin: Signer<'info>,
+    #[account(constraint=admin.key() == OFFICIAL_CREATOR && config.creator == admin.key() @ StoreError::InvalidCreator, seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(mut, seeds=[b"player", config.key().as_ref(), player.owner.as_ref()], bump, constraint=player.config == config.key())] pub player: Account<'info, Player>,
+}
+#[derive(Accounts)]
+pub struct Harvest<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+}
+fn settle(p: &mut Player, now: i64) -> Result<()> {
+    let elapsed = now.saturating_sub(p.last_update).clamp(0, 28800) as u64;
+    let mut rate = 0u64;
+    for e in p.equipment.iter().filter(|e| e.active) {
+        let base = [10u64,35,120,400,1000][e.laptop as usize];
+        let multiplier = [100u64,110,125,150,200][e.hacker as usize];
+        rate += base * multiplier * 10_000;
+    }
+    let numerator = rate.checked_mul(elapsed).and_then(|n| n.checked_add(p.remainder)).ok_or(StoreError::Overflow)?;
+    p.pending_hc = p.pending_hc.checked_add(numerator / 3600).ok_or(StoreError::Overflow)?;
+    p.remainder = numerator % 3600;
+    p.last_update = p.last_update.max(now); Ok(())
+}
+
+#[derive(Accounts)]
+pub struct InitializeReserve<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=admin, has_one=mint)] pub config: Account<'info, Config>,
+    pub mint: Account<'info, Mint>,
+    #[account(init, payer=admin, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+    pub rent: Sysvar<'info, Rent>,
+}
+#[derive(Accounts)]
+pub struct ClaimTokens<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, token::authority=owner)] pub destination: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+}

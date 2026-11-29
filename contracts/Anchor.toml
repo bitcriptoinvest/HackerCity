@@ -1,0 +1,5 @@
+[programs.devnet]
+hc_store = "HPqHieNyYkBMSW9CW2QYgEfwTLJpkHe1qH3gmUERFNha"
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"

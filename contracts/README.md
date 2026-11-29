@@ -1,0 +1,13 @@
+# HackerCity — protótipo de contrato de loja
+NÃO IMPLANTAR NA MAINNET. Código fonte não compilado nem auditado. O jogo continua exatamente como 4.25 e não chama este programa.
+
+O programa começa pausado, fixa os destinatários na configuração e usa preços em lamports definidos no contrato. Cada compra cria um recibo PDA único por configuração, comprador e número de pedido. As duas transferências são atômicas. Taxas e aluguel do recibo são adicionais. IDs de itens 0–6 seguem a ordem do catálogo do app.js. O recibo não implementa inventário nem impede novas compras do mesmo item com outro pedido. Não realiza swap de HC.
+
+## Devnet
+Instalar Rust, Solana CLI e Anchor compatível com 0.31.1. Gerar chave do programa localmente, executar anchor keys sync e conferir declare_id e Anchor.toml (ID incluído é placeholder sem chave privada). Executar cargo test e anchor build; criar testes de integração em validador local antes de implantar. Configurar carteiras de teste controladas pelo projeto. Inicializar configuração com administrador, conferir destinos e só então despausar. O cliente futuro deve fixar a configuração oficial e validar recibos no programa correto; configurações de terceiros não são oficiais.
+
+## Bloqueios
+Testar assinaturas, destinos trocados, preço inválido, pausa, repetição de pedido, falta de fundos, atomicidade e concorrência. Implementar autenticação por desafio, inventário e mineração autoritativos, reserva de HC, integração de swap com limites de slippage, proteção contra manipulação, multisig e auditoria independente. Definir mint oficial após lançamento Pump.fun. Não usar saldos locais para resgates. O frontend antigo ainda usa destinatários temporários Devnet; não enviar fundos reais. Não há migração Mainnet autorizada.
+
+## 4.27 — contas persistentes (protótipo)
+PDA player: sementes player, config oficial e carteira. register_player cria conta vazia; purchase exige conta e incrementa inventário premium atomicamente com pagamento. grant_equipment é provisionamento administrativo de teste, até 16 pares; não é compra de caixas. harvest usa Clock da rede, limite de 8h entre liquidações e unidades de 0,000001 HC. O saldo é contábil de teste, sem lastro ou saque SPL. Não há integração frontend nem migração de localStorage. Passe premium ainda é apenas contador, sem validade. Não publicar em Mainnet. Testar registro duplicado, assinatura errada, configuração errada, colheita repetida, arredondamento, limite offline, troca de equipamento, compra atômica e restauração em outro dispositivo. Antes de liberar tokens reais, implementar reserva e limites globais, autorização de aquisição, expiração VIP e auditoria.
