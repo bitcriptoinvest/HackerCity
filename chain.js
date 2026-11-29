@@ -27,7 +27,7 @@ const amount=n=>`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`;
 data.chain=['Progresso Solana · Devnet',()=>`<p>Conta independente do modo local. Créditos sem valor real.</p><p id="chainStatus">${cfg.program?'Consulte sua conta.':'Aguardando implantação oficial.'}</p><div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="starter">Receber hacker e laptop inicial</button><button class="action" data-chain="harvest">Colher HC de teste</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div><small>Mineração Devnet: equipamentos concedidos pelo administrador para testes. Taxa de 2% na colheita e no saque.</small>`];
 data.admin=['Painel administrativo · 4.55',()=>!isCreator()?`<p>Acesso administrativo restrito.</p>`:`<div class="hc-admin">
 <div class="admin-banner"><strong>DEVNET · Ambiente de testes</strong><p>Nenhum dinheiro real. ${cfg.program&&cfg.config?'Consulte o contrato para começar.':'Contrato ainda não implantado/configurado. As operações estão bloqueadas.'}</p></div>
-<section><h2>0. Implantação Devnet</h2><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions" target="_blank" rel="noopener noreferrer">Abrir central de compilação GitHub Actions</a></p><p>Build aprovado no GitHub. Antes de implantar, verifique o endereço declarado do programa e a autoridade.</p><p class="admin-address">7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP</p><button class="action" data-deploy-check="1">Verificar prontidão na Devnet</button><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46306210756/artifacts/15327784061" target="_blank" rel="noopener noreferrer">Baixar contrato compilado (ZIP oficial)</a></p><label for="hcProgramKey">JSON da chave do programa (somente local)</label><input type="file" id="hcProgramKey" accept=".json,application/json"><label for="hcBuildZip">ZIP original do GitHub Actions</label><input type="file" id="hcBuildZip" accept=".zip,application/zip"><button class="action" data-deploy-validate="1">Validar arquivos de implantação</button><button class="action" data-deploy-execute="1">Implantar contrato na Devnet (experimental)</button><label for="hcRecoverBuffer">Endereço do buffer interrompido</label><input id="hcRecoverBuffer" value="HjvmJJdvJ7mc22BwRuRq8C8QPbf7veg9VGaaeR799r2R"><button class="action" data-buffer-recover="1">Recuperar SOL do buffer Devnet</button><p id="hcRecoverStatus" role="status"></p><label for="hcResumeBuffer">Retomar buffer (opcional)</label><input id="hcResumeBuffer" placeholder="Endereço do buffer existente"><p id="hcDeployProgress" role="status"></p><p id="hcDeployValidation" role="status"></p><small>Nenhum arquivo é enviado ao servidor. Não selecione a chave da sua carteira Phantom.</small><button class="action" data-init-devnet="1">Inicializar contrato implantado</button><p id="hcInitStatus" role="status"></p><small>Preencha as duas carteiras de destino na seção 2. Disponível somente após implantação e verificação do programa.</small><p id="deployCheckStatus" role="status" aria-live="polite">Nenhuma consulta realizada.</p><small>Consulta somente leitura. Não solicita assinatura nem movimenta SOL. Implantação experimental disponível; ainda não validada em transações reais.</small></section><section><h2>1. Sua conta administrativa</h2><label for="adminCreator">Carteira criadora oficial</label><input id="adminCreator" readonly value="${cfg.creator}"><small>Preenchida automaticamente. Somente esta carteira pode autorizar alterações.</small><p id="adminStatus" role="status" aria-live="polite">Configuração ainda não consultada.</p><button class="action" data-admin="load">Consultar configuração na Solana</button></section>
+<section><h2>Atualizar contrato existente · Devnet</h2><p>Upgrade do equipamento inicial. Não requer JSON da chave do programa.</p><input type="file" id="hcUpgradeZip" accept=".zip,application/zip"><input id="hcUpgradeResume" placeholder="Buffer de upgrade (opcional)"><button class="action" data-upgrade-execute="1">ATUALIZAR CONTRATO (UPGRADE)</button><p id="hcUpgradeProgress" role="status"></p><small>Experimental, somente Devnet. Pode exigir expansão e custos de rede.</small></section><section><h2>0. Implantação Devnet</h2><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions" target="_blank" rel="noopener noreferrer">Abrir central de compilação GitHub Actions</a></p><p>Build aprovado no GitHub. Antes de implantar, verifique o endereço declarado do programa e a autoridade.</p><p class="admin-address">7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP</p><button class="action" data-deploy-check="1">Verificar prontidão na Devnet</button><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46306210756/artifacts/15327784061" target="_blank" rel="noopener noreferrer">Baixar contrato compilado (ZIP oficial)</a></p><label for="hcProgramKey">JSON da chave do programa (somente local)</label><input type="file" id="hcProgramKey" accept=".json,application/json"><label for="hcBuildZip">ZIP original do GitHub Actions</label><input type="file" id="hcBuildZip" accept=".zip,application/zip"><button class="action" data-deploy-validate="1">Validar arquivos de implantação</button><button class="action" data-deploy-execute="1">Implantar contrato na Devnet (experimental)</button><label for="hcRecoverBuffer">Endereço do buffer interrompido</label><input id="hcRecoverBuffer" value="HjvmJJdvJ7mc22BwRuRq8C8QPbf7veg9VGaaeR799r2R"><button class="action" data-buffer-recover="1">Recuperar SOL do buffer Devnet</button><p id="hcRecoverStatus" role="status"></p><label for="hcResumeBuffer">Retomar buffer (opcional)</label><input id="hcResumeBuffer" placeholder="Endereço do buffer existente"><p id="hcDeployProgress" role="status"></p><p id="hcDeployValidation" role="status"></p><small>Nenhum arquivo é enviado ao servidor. Não selecione a chave da sua carteira Phantom.</small><button class="action" data-init-devnet="1">Inicializar contrato implantado</button><p id="hcInitStatus" role="status"></p><small>Preencha as duas carteiras de destino na seção 2. Disponível somente após implantação e verificação do programa.</small><p id="deployCheckStatus" role="status" aria-live="polite">Nenhuma consulta realizada.</p><small>Consulta somente leitura. Não solicita assinatura nem movimenta SOL. Implantação experimental disponível; ainda não validada em transações reais.</small></section><section><h2>1. Sua conta administrativa</h2><label for="adminCreator">Carteira criadora oficial</label><input id="adminCreator" readonly value="${cfg.creator}"><small>Preenchida automaticamente. Somente esta carteira pode autorizar alterações.</small><p id="adminStatus" role="status" aria-live="polite">Configuração ainda não consultada.</p><button class="action" data-admin="load">Consultar configuração na Solana</button></section>
 <section><h2>2. Destino das compras em SOL</h2><div class="admin-split"><span>80% · Recompra</span><span>20% · Cofre</span></div><label for="adminBuyback">Carteira de recompra (80%)</label><input id="adminBuyback" placeholder="Cole o endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe SOL destinado à futura recompra de HC. A recompra automática ainda não está ativa.</small><label for="adminTreasury">Carteira de receita (20%)</label><input id="adminTreasury" placeholder="Cole outro endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe a receita do jogo. Use duas carteiras distintas existentes na Devnet.</small><button class="action" data-admin="destinations" disabled>Salvar carteiras na blockchain</button><small>Consulte e pause a economia antes de salvar. A carteira solicitará sua assinatura.</small></section>
 <section><h2>3. Token HackerCity (HC)</h2><small>Mint registrado na Devnet:</small><p id="adminMint" class="admin-address">Não consultado</p><label for="adminMintInput">Endereço Mint do token de teste</label><input id="adminMintInput" placeholder="Cole o Mint SPL de teste" autocomplete="off" spellcheck="false"><small>Não é o endereço da sua carteira. Não use o futuro Mint Mainnet aqui. O registro é permanente neste contrato e a origem Pump.fun ainda exige verificação manual.</small><button class="action" data-admin="bind" disabled>Registrar Mint de teste</button></section>
 <section><h2>4. Pump.fun — Devnet</h2><p>Prepare seu token de teste antes do lançamento oficial.</p><label for="pumpName">Nome do token</label><input id="pumpName" value="HackerCity Test" maxlength="32"><label for="pumpSymbol">Símbolo</label><input id="pumpSymbol" value="HC" maxlength="10"><label for="pumpUri">URI dos metadados (JSON público)</label><input id="pumpUri" placeholder="https://..." maxlength="200"><small>Os dados são apenas uma preparação local. Nenhum token é criado ao preencher.</small><div class="actions"><button class="action" data-pump="check">Consultar saldo SOL Devnet</button><button class="action" data-pump="copy">Copiar configuração do token</button></div><p id="pumpStatus" role="status" aria-live="polite">Aguardando consulta.</p><div class="actions"><button type="button" class="action" data-test-mint="1">Criar Mint HC de teste (SPL Devnet)</button><small>Mint SPL clássico sem metadados ou mercado Pump.fun. Oferta fixa escolhida por você; registro separado e permanente.</small><label for="hcTestSupply">Oferta total HC de teste (inteiros)</label><input id="hcTestSupply" inputmode="numeric" value="1000000000" readonly><p id="hcTestMintStatus" role="status"></p><button class="action" disabled>Comprar HC de teste</button><button class="action" disabled>Vender HC de teste</button><button class="action" disabled>Executar buyback</button><button class="action" disabled>Consultar taxas do criador</button></div><small>Operações bloqueadas até integração e validação do SDK oficial. <a href="https://github.com/pump-fun/pump-public-docs" target="_blank" rel="noopener noreferrer">Documentação oficial</a>.</small></section><section><h2>Equipamentos de teste Devnet</h2><label for="hcTestPlayer">Carteira pública do jogador (conta já criada)</label><input id="hcTestPlayer" value="${cfg.creator}" placeholder="Endereço público" autocomplete="off" spellcheck="false"><label for="hcTestSlot">Slot (0–15)</label><input id="hcTestSlot" type="number" min="0" max="15" value="0"><label for="hcTestHacker">Raridade hacker</label><select id="hcTestHacker"><option value="0">Comum</option><option value="1">Raro</option><option value="2">Épico</option><option value="3">Lendário</option><option value="4">Mítico</option></select><label for="hcTestLaptop">Raridade laptop</label><select id="hcTestLaptop"><option value="0">Comum</option><option value="1">Raro</option><option value="2">Épico</option><option value="3">Lendário</option><option value="4">Mítico</option></select><button class="action" data-grant-test="1">Conceder equipamento de teste</button><p id="hcGrantStatus" role="status"></p><small>Somente Devnet, economia ativa. Não representa compra de caixa.</small></section><section><h2>5. Reserva de mineração e resultados</h2><div class="admin-metrics"><div>Reserva HC<strong id="hcReserveBalance">Não consultada</strong></div><div>SOL arrecadado<strong>Indisponível</strong></div><div>HC recomprado<strong>Indisponível</strong></div></div><label for="hcReserveAmount">Quantidade inteira de HC para depositar</label><input id="hcReserveAmount" inputmode="numeric" placeholder="Informe a quantidade"><div class="actions"><button class="action" data-reserve="load">Consultar reserva HC</button><button class="action" data-reserve="init">Criar reserva de mineração</button><button class="action" data-reserve="deposit">Abastecer reserva HC</button></div><p id="hcReserveStatus" role="status"></p><small>Depósitos não são reversíveis pelo painel. Economia deve permanecer pausada. Saques e buyback ainda dependem de integração.</small></section>
@@ -304,6 +304,144 @@ body.addEventListener('click',async e=>{
  const p=await r.getAccountInfo(program);if(!p?.executable||!p.owner.equals(loader))throw Error('Publicação requer revisão: '+sig);
  localStorage.removeItem(storageKey);out.textContent='Programa executável confirmado na Devnet. Transação: '+sig;
  }catch(err){if(out)out.textContent=stage+': '+err.message+(buffer?' | Buffer: '+buffer.publicKey.toBase58():'');}finally{if(secret)secret.fill(0);const input=document.getElementById('hcProgramKey');if(input)input.value='';busy=false;}
+});
+body.addEventListener('click',async e=>{
+ if(!e.target.closest('[data-upgrade-execute]')||busy)return;
+ busy=true;const out=document.getElementById('hcUpgradeProgress');let buffer,stage='Validando arquivos';
+ try{
+ if(!isCreator())throw Error('Carteira não autorizada.');
+ const zip=document.getElementById('hcUpgradeZip').files[0];
+ if(!zip||zip.size!==91565)throw Error('Selecione o novo ZIP oficial.');
+ const program=pk('7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'),owner=pk(cfg.creator),r=rpc(),loader=pk('BPFLoaderUpgradeab1e11111111111111111111111');
+ const archive=new Uint8Array(await zip.arrayBuffer());
+ const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',archive)),n=>n.toString(16).padStart(2,'0')).join('');
+ if(digest!=='03b92e0ae101bd7ae032c8d145ec354780a3dd2284599e3d8c7e12a2ce96e19a')throw Error('ZIP não oficial.');
+ const v=new DataView(archive.buffer);let elf;
+ for(let i=0;i+46<=archive.length;i++){
+ if(v.getUint32(i,true)!==0x02014b50)continue;
+ const n=v.getUint16(i+28,true),name=new TextDecoder().decode(archive.slice(i+46,i+46+n));
+ if(!/(^|\/)hc_store\.so$/.test(name))continue;
+ const off=v.getUint32(i+42,true),len=v.getUint32(i+20,true),size=v.getUint32(i+24,true),method=v.getUint16(i+10,true);
+ if(size>2000000||off+30>archive.length||v.getUint32(off,true)!==0x04034b50)throw Error('ZIP inválido.');
+ const begin=off+30+v.getUint16(off+26,true)+v.getUint16(off+28,true),part=archive.slice(begin,begin+len);
+ if(method===0)elf=part;else if(method===8)elf=new Uint8Array(await new Response(new Blob([part]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());else throw Error('Compressão não suportada.');
+ if(elf.length!==size)throw Error('Tamanho ELF inválido.');break;
+ }
+ if(!elf||elf[0]!==127||elf[1]!==69||elf[2]!==76||elf[3]!==70)throw Error('Binário ELF ausente.');
+
+ stage='Consultando programa e custos';const [pd]=solanaWeb3.PublicKey.findProgramAddressSync([program.toBytes()],loader);
+ const deployed=await r.getAccountInfo(program,'confirmed'),pdAccount=await r.getAccountInfo(pd,'confirmed');
+ if(!deployed?.executable||!deployed.owner.equals(loader)||deployed.data.length!==36||!pk(deployed.data.slice(4,36)).equals(pd)||!pdAccount?.owner.equals(loader)||pdAccount.data.length<45||pdAccount.data[12]!==1||!pk(pdAccount.data.slice(13,45)).equals(owner))throw Error('Programa ou autoridade de upgrade inválidos.');
+ const max=elf.length,chunk=800,count=Math.ceil(max/chunk);
+ const extra=Math.max(0,max-(pdAccount.data.length-45));
+
+ const [br,pr,dr,balance]=await Promise.all([r.getMinimumBalanceForRentExemption(37+max),r.getMinimumBalanceForRentExemption(36),r.getMinimumBalanceForRentExemption(45+max),r.getBalance(owner)]);
+ const storageKey='hc-upgrade-starter-buffer-'+program.toBase58();
+ const saved=document.getElementById('hcUpgradeResume')?.value.trim()||localStorage.getItem(storageKey);
+ let existing=null;
+ if(saved){
+ stage='Validando endereço do buffer';let address;try{address=pk(saved.trim());}catch{throw Error('Endereço de buffer inválido. Informe somente a chave pública Solana, sem texto adicional.');}
+ existing=await r.getAccountInfo(address,'confirmed');
+ if(existing){
+ if(!existing.owner.equals(loader)||existing.executable||existing.data.length!==37+max||new DataView(existing.data.buffer,existing.data.byteOffset,existing.data.byteLength).getUint32(0,true)!==1||existing.data[4]!==1 )throw Error('Buffer salvo incompatível.');
+ const savedTemp=localStorage.getItem('hc-deploy-temp-'+address.toBase58());const auth=pk(existing.data.slice(5,37));if(!auth.equals(owner)&&(!savedTemp||!auth.equals(solanaWeb3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(savedTemp))).publicKey)))throw Error('Autoridade do buffer incompatível.');
+ buffer={publicKey:address};
+ }
+ }
+ const estimate=(existing?0:br)+Math.max(0,dr-pdAccount.lamports)+(count+25)*15000;
+ if(balance<estimate)throw Error('Saldo insuficiente para estimativa conservadora: '+estimate/1e9+' SOL.');
+ if(!confirm('DEVNET experimental. Até '+(count+2)+' transações (menos se retomar). Estimativa conservadora '+estimate/1e9+' SOL. A operação pode falhar e deixar saldo no buffer temporário. Continuar?'))return;
+ if(!buffer)buffer=solanaWeb3.Keypair.generate();
+ localStorage.setItem(storageKey,buffer.publicKey.toBase58());
+ const u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255],u64=n=>[...u32(n),...u32(0)];
+ const ix=(keys,data)=>new solanaWeb3.TransactionInstruction({programId:loader,keys,data:Uint8Array.from(data)});
+ async function submit(instructions,signers=[]){
+ for(let attempt=0;attempt<3;attempt++){
+ if(!isCreator())throw Error('Carteira mudou.');
+ const latest=await r.getLatestBlockhash('confirmed'),tx=new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
+ if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value)continue;
+ tx.add(...instructions);if(signers.length)tx.partialSign(...signers);
+ const expected=tx.serializeMessage(),signed=await walletProvider().signTransaction(tx);
+ if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value){out.textContent='Blockhash expirado. Renovando; confirme a nova assinatura.';continue;}
+ const sig=await r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3});const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Falha na transação '+sig);return sig;
+ }
+ throw Error('Blockhash expirado repetidamente. Retome o buffer salvo.');
+ }
+ stage='Criando ou retomando buffer';out.textContent='Criando buffer '+buffer.publicKey.toBase58();
+ if(!existing)await submit([solanaWeb3.SystemProgram.createAccount({fromPubkey:owner,newAccountPubkey:buffer.publicKey,lamports:br,space:37+max,programId:loader}),ix([meta(buffer.publicKey,false,true),meta(owner)],[...u32(0)])],[buffer]);
+ const pending=[];
+ for(let offset=0;offset<max;offset+=chunk){
+ const part=elf.slice(offset,offset+chunk);
+ if(existing&&equal(existing.data.slice(37+offset,37+offset+part.length),part))continue;
+ pending.push({offset,instruction:ix([meta(buffer.publicKey,false,true),meta(owner,true)],[...u32(1),...u32(offset),...u64(part.length),...part])});
+ }
+ if(pending.length||localStorage.getItem('hc-deploy-temp-'+buffer.publicKey.toBase58())){
+ stage='Preparando gravação automática';
+ const tempKey='hc-deploy-temp-'+buffer.publicKey.toBase58();
+ let stored=localStorage.getItem(tempKey);
+ let temp=stored?solanaWeb3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(stored))):solanaWeb3.Keypair.generate();
+ const tempAddress=temp.publicKey;
+ const current=await r.getAccountInfo(buffer.publicKey,'confirmed');
+ const authority=pk(current.data.slice(5,37));
+ if(!authority.equals(owner)&&!authority.equals(tempAddress))throw Error('Autoridade do buffer incompatível.');
+ const budget=(pending.length+20)*10000;
+ const funds=await r.getBalance(tempAddress,'confirmed');
+ const topup=Math.max(0,budget-funds);
+ if(!confirm('DEVNET: autorizar gravação automática pelo endereço temporário '+tempAddress+' com até '+topup/1e9+' SOL adicionais para taxas. A chave temporária ficará neste navegador até a devolução da autoridade e do saldo. Não limpe os dados do site. Continuar?'))return;
+ if(!stored)localStorage.setItem(tempKey,JSON.stringify(Array.from(temp.secretKey)));
+ const change=(from,to)=>ix([meta(buffer.publicKey,false,true),meta(from,true),meta(to)],[...u32(4)]);
+ const setup=[];
+ if(topup)setup.push(solanaWeb3.SystemProgram.transfer({fromPubkey:owner,toPubkey:tempAddress,lamports:topup}));
+ if(authority.equals(owner))setup.push(change(owner,tempAddress));
+ if(setup.length)await submit(setup);
+ async function auto(instructions){
+ const latest=await r.getLatestBlockhash('confirmed');
+ const tx=new solanaWeb3.Transaction({feePayer:tempAddress,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
+ tx.sign(temp);
+ const sig=await r.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed',maxRetries:3});
+ const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');
+ if(result.value.err)throw Error('Falha automática: '+sig);
+ }
+ for(let k=0;k<pending.length;k++){
+ if(!isCreator())throw Error('Carteira mudou. Retome neste navegador.');
+ const x=pending[k],part=elf.slice(x.offset,x.offset+chunk);
+ stage='Gravação automática '+(k+1)+'/'+pending.length;
+ out.textContent=stage+' · '+Math.floor((count-pending.length+k)/count*100)+'%';
+ await auto([ix([meta(buffer.publicKey,false,true),meta(tempAddress,true)],[...u32(1),...u32(x.offset),...u64(part.length),...part])]);
+ }
+ const verified=await r.getAccountInfo(buffer.publicKey,'confirmed');
+ if(!verified||!equal(verified.data.slice(37),elf))throw Error('Buffer divergente.');
+ if(pk(verified.data.slice(5,37)).equals(tempAddress))await auto([change(tempAddress,owner)]);
+ const restored=await r.getAccountInfo(buffer.publicKey,'confirmed');
+ if(!restored||!pk(restored.data.slice(5,37)).equals(owner))throw Error('Autoridade ainda não restaurada.');
+ const remaining=await r.getBalance(tempAddress,'confirmed');
+ if(remaining>5000){
+ const latest=await r.getLatestBlockhash('confirmed');
+ const tx=new solanaWeb3.Transaction({feePayer:tempAddress,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(solanaWeb3.SystemProgram.transfer({fromPubkey:tempAddress,toPubkey:owner,lamports:remaining-5000}));
+ const fee=(await r.getFeeForMessage(tx.compileMessage(),'confirmed')).value;
+ if(fee===null||fee>remaining)throw Error('Não foi possível calcular devolução.');
+ tx.instructions[0]=solanaWeb3.SystemProgram.transfer({fromPubkey:tempAddress,toPubkey:owner,lamports:remaining-fee});
+ tx.sign(temp);const sig=await r.sendRawTransaction(tx.serialize());const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Devolução falhou.');
+ }
+ if(await r.getBalance(tempAddress,'confirmed')===0)localStorage.removeItem(tempKey);
+ }
+ const b=await r.getAccountInfo(buffer.publicKey);
+ if(!b?.owner.equals(loader)||!equal(b.data.slice(37),elf))throw Error('Conteúdo do buffer divergente.');
+ stage='Verificando capacidade e autoridade';
+ const currentPD=await r.getAccountInfo(pd,'confirmed');
+ if(!currentPD?.owner.equals(loader)||currentPD.data[12]!==1||!pk(currentPD.data.slice(13,45)).equals(owner))throw Error('Autoridade mudou.');
+ const grow=Math.max(0,max-(currentPD.data.length-45));
+ if(grow){if(!confirm('Expandir ProgramData em '+grow+' bytes na Devnet?'))return;
+ await submit([ix([meta(pd,false,true),meta(program,false,true),meta(sys()),meta(owner,true,true)],[...u32(6),...u32(grow)])]);}
+ const expanded=await r.getAccountInfo(pd,'confirmed');if(!expanded||expanded.data.length<45+max)throw Error('Capacidade insuficiente.');
+ stage='Atualizando programa existente';out.textContent=stage;
+ if(!confirm('Aplicar upgrade ao Program ID '+program+'? O token e as contas existentes serão preservados.'))return;
+ const sig=await submit([ix([meta(pd,false,true),meta(program,false,true),meta(buffer.publicKey,false,true),meta(owner,false,true),meta(solanaWeb3.SYSVAR_RENT_PUBKEY),meta(solanaWeb3.SYSVAR_CLOCK_PUBKEY),meta(owner,true)],[...u32(3)])]);
+ const updated=await r.getAccountInfo(pd,'confirmed');
+ if(!updated||!equal(updated.data.slice(45,45+max),elf))throw Error('Upgrade requer revisão: '+sig);
+ localStorage.removeItem(storageKey);out.textContent='Upgrade confirmado na Devnet. Transação: '+sig;
+ }catch(err){if(out)out.textContent=stage+': '+err.message+(buffer?' | Buffer: '+buffer.publicKey.toBase58():'');}finally{busy=false;}
 });
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-buffer-recover]')||busy)return;
