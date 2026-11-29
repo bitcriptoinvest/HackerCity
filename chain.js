@@ -328,6 +328,38 @@ body.addEventListener('click',async e=>{
  out.textContent='Buffer fechado. Recuperação confirmada: '+sig;
  }catch(err){if(out)out.textContent=err.message;}finally{busy=false;}
 });
+// City actors are a read-only projection of verified player equipment.
+let cityChainOwner=null,cityChainPlayer=null,cityChainEpoch=0;
+function syncCityActors(p,owner){
+ const active=p?p.equipment.filter(e=>e.active):[];
+ for(const a of actors.filter(a=>!a.vehicle)){a.el.remove();actors.splice(actors.indexOf(a),1);}
+ selected=null;following=false;
+ active.forEach(()=>addCitizen());
+ cityChainOwner=owner;cityChainPlayer=p;
+ paintChainHUD();
+}
+function paintChainHUD(){
+ const p=cityChainPlayer;
+ $('hc').textContent=p?amount(p.hc):'—';
+ $('usdi').textContent='—';
+ $('playerAvatar').hidden=!p?.equipment.some(e=>e.active);
+ $('playerStatus').textContent=p?p.equipment.filter(e=>e.active).length+' hackers · Devnet':'Conecte a carteira';
+ $('hc').closest('.wallet').querySelector('small').textContent='HC COLHIDO · DEVNET';
+ $('usdi').closest('.wallet').querySelector('small').textContent='USDI · INDISPONÍVEL';
+}
+const localRefresh=refresh;refresh=function(){localRefresh();paintChainHUD();};
+syncCityActors(null,null);
+async function syncWalletCity(){
+ const epoch=++cityChainEpoch,owner=connected;
+ if(!owner||walletProvider()?.publicKey?.toString()!==owner){if(cityChainOwner||cityChainPlayer)syncCityActors(null,null);return;}
+ if(cityChainOwner!==owner)syncCityActors(null,owner);
+ try{const c=await context(),p=await load(c);if(epoch!==cityChainEpoch||connected!==owner||walletProvider()?.publicKey?.toString()!==owner)return;
+ const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
+ if(before!==after)syncCityActors(p,owner);else{cityChainPlayer=p;paintChainHUD();}
+ }catch{if(epoch===cityChainEpoch&&connected===owner)syncCityActors(null,owner);}
+}
+setInterval(syncWalletCity,12000);
+body.addEventListener('click',e=>{if(e.target.id==='disconnectWallet'){++cityChainEpoch;syncCityActors(null,null);}if(e.target.id==='connectWallet')setTimeout(syncWalletCity,1500);});
 const rarityNames=['Comum','Raro','Épico','Lendário','Mítico'];
 const chainControls=()=>'<div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div>';
 const chainView=()=>'<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus">Conecte a carteira e recupere o progresso.</p><div id="hcChainDetails"></div>'+chainControls();
@@ -342,6 +374,7 @@ function showChainDetails(p,c){
  el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b>'+amount(rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+ (c.paused?'Economia pausada':'Economia ativa')+'</p>'+active.map(e=>'<div class="item">Slot '+e.i+' · Hacker '+rarityNames[e.hacker]+' · Laptop '+rarityNames[e.laptop]+'</div>').join('');
  const tick=()=>{const target=document.getElementById('hcChainEstimate');if(!target||!el.isConnected)return;const elapsed=BigInt(Math.max(0,Math.min(28800,Math.floor(Date.now()/1000)-Number(p.last))));target.textContent=amount(p.pending+(rate*elapsed+p.remainder)/3600n)+' HC';setTimeout(tick,1000);};tick();
 }
+data.profile[1]=()=>'<p>Hackers confirmados na Solana.</p>'+Array.from({length:actors.filter(a=>!a.vehicle).length},(_,i)=>'<div class="item">Hacker '+(i+1)+' <button class="action" data-action="select:'+i+'">Selecionar</button></div>').join('')+chainControls();
 const oldWallet=data.wallet[1];data.wallet[1]=()=>oldWallet()+`<div class="actions"><button class="action" data-open="chain">Progresso Solana</button>${isCreator()?'<button class="action" data-open="admin">Painel administrativo</button>':''}</div>`;
 async function claimHC(c){
  if(c.mint.equals(sys()))throw Error('Mint não registrado.');
@@ -368,9 +401,9 @@ body.addEventListener('click',async e=>{
  const n=await load({...c,owner,player});if(!n?.equipment[slot]?.active||n.equipment[slot].hacker!==hacker||n.equipment[slot].laptop!==laptop)throw Error('Conferir transação '+sig);out.textContent='Equipamento confirmado: '+sig;
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-async function run(action,item){if(busy)return;busy=true;try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true)]);else{const i=premiumCatalog.indexOf(item);if(i<0||p.premium[i])throw Error('Item inválido ou já adquirido.');if(i===6)throw Error('Passe temporário ainda não implementado.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys())],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');openPanel('chain');const el=document.getElementById('chainStatus');el.textContent=p?`HC colhido: ${amount(p.hc)} | HC pendente registrado: ${amount(p.pending)} | Equipamentos ativos: ${p.equipment.filter(e=>e.active).length} | Compras: ${p.premium.map((n,i)=>premiumCatalog[i][1]+': '+n).join(' · ')}`:'Nenhuma conta registrada.';showChainDetails(p,c);}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
+async function run(action,item){if(busy)return;busy=true;try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true)]);else{const i=premiumCatalog.indexOf(item);if(i<0||p.premium[i])throw Error('Item inválido ou já adquirido.');if(i===6)throw Error('Passe temporário ainda não implementado.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys())],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');openPanel('chain');const el=document.getElementById('chainStatus');el.textContent=p?`HC colhido: ${amount(p.hc)} | HC pendente registrado: ${amount(p.pending)} | Equipamentos ativos: ${p.equipment.filter(e=>e.active).length} | Compras: ${p.premium.map((n,i)=>premiumCatalog[i][1]+': '+n).join(' · ')}`:'Nenhuma conta registrada.';showChainDetails(p,c);syncCityActors(p,c.owner.toString());}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
 body.addEventListener('click',e=>{const a=e.target.closest('[data-chain]')?.dataset.chain;if(a)run(a);});
 // Disable the legacy direct transfers and local ownership checks for purchases.
-const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)run('purchase',item);return;}return oldAct(a);};
+const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)run('purchase',item);return;}if(a.startsWith('select:'))return oldAct(a);toast('Ação de demonstração desativada na economia Devnet.');};
 purchaseDevnet=async p=>run('purchase',p);
 })();
