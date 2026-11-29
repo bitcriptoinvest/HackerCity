@@ -499,7 +499,7 @@ async function syncWalletCity(){
 setInterval(syncWalletCity,12000);
 body.addEventListener('click',e=>{if(e.target.id==='disconnectWallet'){++cityChainEpoch;syncCityActors(null,null);}if(e.target.id==='connectWallet')setTimeout(syncWalletCity,1500);});
 const rarityNames=['Comum','Raro','Épico','Lendário','Mítico'];
-const chainControls=()=>'<div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div>';
+const chainControls=()=>'<div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="starter">Receber hacker e laptop inicial grátis</button><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div>';
 const chainView=()=>'<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus">Conecte a carteira e recupere o progresso.</p><div id="hcChainDetails"></div>'+chainControls();
 data.chain[1]=chainView;
 data.servers=['Mineração · Solana Devnet',chainView];
