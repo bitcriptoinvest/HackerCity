@@ -1,0 +1,2 @@
+# Painel 4.32
+Acesso: Carteira > Painel administrativo, com a carteira criadora oficial. Consulte o contrato, pause a economia, configure dois destinos distintos e salve. O registro de Mint SPL clássico de teste usa a instrução existente bind_creator e exige confirmação explícita; é irreversível e não verifica automaticamente Pump.fun. Mainnet, reserva SPL e métricas financeiras permanecem indisponíveis. Nenhum contrato Rust foi alterado. Configuração program/config continua vazia até implantação verificada. Testar todas as operações na Devnet antes de uso real.

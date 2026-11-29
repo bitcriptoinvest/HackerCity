@@ -1,0 +1,3 @@
+# Admin Control 4.29
+Abra Carteira > Admin Control. O painel consulta a configuração oficial e exige a carteira admin registrada no PDA para enviar transações. O contrato valida a assinatura independentemente da interface. Pausar/retomar e alterar destinos 80/20 são operações Devnet; alteração de destinos exige pausa. O botão pode ser visto por outros usuários, mas não autoriza operações.
+Configure program/config em chain-config.js após compilar e implantar o programa atualizado. O layout de Config não mudou. Não use Mainnet: Mint SPL, reserva, saque e buyback ainda não implementados. Não há armazenamento de chaves privadas. Testes de sintaxe JS apenas; Rust e transações não testados.

@@ -1,0 +1,3 @@
+HackerCity 4.4 Devnet. Rotas manuais sobre o mapa, trânsito em circuito central. Sem NPCs. Arena usa acesso próximo ao distrito, não travessia da ponte. Testar visualmente antes de publicar. Vercel: projeto estático, sem build.
+
+4.17: ajuste da faixa de trânsito na curva da praça; base 4.15.

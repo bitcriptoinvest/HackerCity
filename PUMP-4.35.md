@@ -1,0 +1,2 @@
+# Pump.fun Devnet — 4.35
+Painel administrativo: preparação de nome, símbolo e URI; cópia da configuração; consulta de saldo SOL via RPC Devnet. Nenhuma transação de criação, compra, venda, buyback ou reserva foi implementada nesta etapa. Botões bloqueados até integração com SDK/IDL oficial verificado. O acesso ao repositório oficial falhou neste ambiente. Contratos HackerCity permanecem sem compilação e implantação. Mainnet não habilitada. Testes de navegador e RPC ainda pendentes.
