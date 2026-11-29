@@ -25,7 +25,7 @@ async function send(c,name,keys,args=[]){const provider=walletProvider();if(prov
 const sys=()=>solanaWeb3.SystemProgram.programId;
 const amount=n=>`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`;
 data.chain=['Progresso Solana · Devnet',()=>`<p>Conta independente do modo local. Créditos sem valor real.</p><p id="chainStatus">${cfg.program?'Consulte sua conta.':'Aguardando implantação oficial.'}</p><div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="harvest">Colher HC de teste</button></div>`];
-data.admin=['Painel administrativo · 4.40',()=>!isCreator()?`<p>Acesso administrativo restrito.</p>`:`<div class="hc-admin">
+data.admin=['Painel administrativo · 4.41',()=>!isCreator()?`<p>Acesso administrativo restrito.</p>`:`<div class="hc-admin">
 <div class="admin-banner"><strong>DEVNET · Ambiente de testes</strong><p>Nenhum dinheiro real. ${cfg.program&&cfg.config?'Consulte o contrato para começar.':'Contrato ainda não implantado/configurado. As operações estão bloqueadas.'}</p></div>
 <section><h2>0. Implantação Devnet</h2><p>Build aprovado no GitHub. Antes de implantar, verifique o endereço declarado do programa e a autoridade.</p><p class="admin-address">7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP</p><button class="action" data-deploy-check="1">Verificar prontidão na Devnet</button><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46306210756/artifacts/15327784061" target="_blank" rel="noopener noreferrer">Baixar contrato compilado (ZIP oficial)</a></p><label for="hcProgramKey">JSON da chave do programa (somente local)</label><input type="file" id="hcProgramKey" accept=".json,application/json"><label for="hcBuildZip">ZIP original do GitHub Actions</label><input type="file" id="hcBuildZip" accept=".zip,application/zip"><button class="action" data-deploy-validate="1">Validar arquivos de implantação</button><button class="action" data-deploy-execute="1">Implantar contrato na Devnet (experimental)</button><label for="hcRecoverBuffer">Endereço do buffer interrompido</label><input id="hcRecoverBuffer" value="HjvmJJdvJ7mc22BwRuRq8C8QPbf7veg9VGaaeR799r2R"><button class="action" data-buffer-recover="1">Recuperar SOL do buffer Devnet</button><p id="hcRecoverStatus" role="status"></p><p id="hcDeployProgress" role="status"></p><p id="hcDeployValidation" role="status"></p><small>Nenhum arquivo é enviado ao servidor. Não selecione a chave da sua carteira Phantom.</small><button class="action" data-init-devnet="1">Inicializar contrato implantado</button><p id="hcInitStatus" role="status"></p><small>Preencha as duas carteiras de destino na seção 2. Disponível somente após implantação e verificação do programa.</small><p id="deployCheckStatus" role="status" aria-live="polite">Nenhuma consulta realizada.</p><small>Consulta somente leitura. Não solicita assinatura nem movimenta SOL. Implantação experimental disponível; ainda não validada em transações reais.</small></section><section><h2>1. Sua conta administrativa</h2><label for="adminCreator">Carteira criadora oficial</label><input id="adminCreator" readonly value="${cfg.creator}"><small>Preenchida automaticamente. Somente esta carteira pode autorizar alterações.</small><p id="adminStatus" role="status" aria-live="polite">Configuração ainda não consultada.</p><button class="action" data-admin="load">Consultar configuração na Solana</button></section>
 <section><h2>2. Destino das compras em SOL</h2><div class="admin-split"><span>80% · Recompra</span><span>20% · Cofre</span></div><label for="adminBuyback">Carteira de recompra (80%)</label><input id="adminBuyback" placeholder="Cole o endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe SOL destinado à futura recompra de HC. A recompra automática ainda não está ativa.</small><label for="adminTreasury">Carteira de receita (20%)</label><input id="adminTreasury" placeholder="Cole outro endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe a receita do jogo. Use duas carteiras distintas existentes na Devnet.</small><button class="action" data-admin="destinations" disabled>Salvar carteiras na blockchain</button><small>Consulte e pause a economia antes de salvar. A carteira solicitará sua assinatura.</small></section>
@@ -133,7 +133,19 @@ body.addEventListener('click',async e=>{
  const estimate=br+pr+dr+(count+5)*15000;
  if(balance<estimate)throw Error('Saldo insuficiente para estimativa conservadora: '+estimate/1e9+' SOL.');
  if(!confirm('DEVNET experimental. Até '+(count+2)+' transações. Estimativa conservadora '+estimate/1e9+' SOL. A operação pode falhar e deixar saldo no buffer temporário. Continuar?'))return;
- buffer=solanaWeb3.Keypair.generate();
+ const storageKey='hc-buffer-'+program.toBase58();
+ const saved=localStorage.getItem(storageKey);
+ let existing=null;
+ if(saved){
+ const address=pk(saved);
+ existing=await r.getAccountInfo(address,'confirmed');
+ if(existing){
+ if(!existing.owner.equals(loader)||existing.executable||existing.data.length!==37+max||new DataView(existing.data.buffer,existing.data.byteOffset,existing.data.byteLength).getUint32(0,true)!==1||existing.data[4]!==1||!pk(existing.data.slice(5,37)).equals(owner))throw Error('Buffer salvo incompatível.');
+ buffer={publicKey:address};
+ }
+ }
+ if(!buffer)buffer=solanaWeb3.Keypair.generate();
+ localStorage.setItem(storageKey,buffer.publicKey.toBase58());
  const u32=n=>[n&255,(n>>>8)&255,(n>>>16)&255,(n>>>24)&255],u64=n=>[...u32(n),...u32(0)];
  const ix=(keys,data)=>new solanaWeb3.TransactionInstruction({programId:loader,keys,data:Uint8Array.from(data)});
  async function submit(instructions,signers=[]){
@@ -147,9 +159,9 @@ body.addEventListener('click',async e=>{
  const sig=await r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3});const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Falha na transação '+sig);return sig;
  }
  out.textContent='Criando buffer '+buffer.publicKey.toBase58();
- await submit([solanaWeb3.SystemProgram.createAccount({fromPubkey:owner,newAccountPubkey:buffer.publicKey,lamports:br,space:37+max,programId:loader}),ix([meta(buffer.publicKey,false,true),meta(owner)],[...u32(0)])],[buffer]);
+ if(!existing)await submit([solanaWeb3.SystemProgram.createAccount({fromPubkey:owner,newAccountPubkey:buffer.publicKey,lamports:br,space:37+max,programId:loader}),ix([meta(buffer.publicKey,false,true),meta(owner)],[...u32(0)])],[buffer]);
  for(let offset=0;offset<max;offset+=chunk){
- const part=elf.slice(offset,offset+chunk);out.textContent='Gravando '+Math.floor(offset/max*100)+'% · buffer '+buffer.publicKey.toBase58();
+ const part=elf.slice(offset,offset+chunk);if(existing&&equal(existing.data.slice(37+offset,37+offset+part.length),part))continue;out.textContent='Gravando '+Math.floor(offset/max*100)+'% · buffer '+buffer.publicKey.toBase58();
  await submit([ix([meta(buffer.publicKey,false,true),meta(owner,true)],[...u32(1),...u32(offset),...u64(part.length),...part])]);
  }
  const b=await r.getAccountInfo(buffer.publicKey);
@@ -157,7 +169,7 @@ body.addEventListener('click',async e=>{
  out.textContent='Publicando programa...';
  const sig=await submit([solanaWeb3.SystemProgram.createAccount({fromPubkey:owner,newAccountPubkey:program,lamports:pr,space:36,programId:loader}),ix([meta(owner,true,true),meta(pd,false,true),meta(program,false,true),meta(buffer.publicKey,false,true),meta(solanaWeb3.SYSVAR_RENT_PUBKEY),meta(solanaWeb3.SYSVAR_CLOCK_PUBKEY),meta(sys()),meta(owner,true)],[...u32(2),...u64(max)])],[programKey]);
  const p=await r.getAccountInfo(program);if(!p?.executable||!p.owner.equals(loader))throw Error('Publicação requer revisão: '+sig);
- out.textContent='Programa executável confirmado na Devnet. Transação: '+sig;
+ localStorage.removeItem(storageKey);out.textContent='Programa executável confirmado na Devnet. Transação: '+sig;
  }catch(err){if(out)out.textContent=err.message+(buffer?' | Buffer: '+buffer.publicKey.toBase58():'');}finally{if(secret)secret.fill(0);const input=document.getElementById('hcProgramKey');if(input)input.value='';busy=false;}
 });
 body.addEventListener('click',async e=>{
