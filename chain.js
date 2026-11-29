@@ -25,7 +25,7 @@ async function send(c,name,keys,args=[]){const provider=walletProvider();if(prov
 const sys=()=>solanaWeb3.SystemProgram.programId;
 const amount=n=>`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`;
 data.chain=['Progresso Solana · Devnet',()=>`<p>Conta independente do modo local. Créditos sem valor real.</p><p id="chainStatus">${cfg.program?'Consulte sua conta.':'Aguardando implantação oficial.'}</p><div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="harvest">Colher HC de teste</button></div>`];
-data.admin=['Painel administrativo · 4.48',()=>!isCreator()?`<p>Acesso administrativo restrito.</p>`:`<div class="hc-admin">
+data.admin=['Painel administrativo · 4.49',()=>!isCreator()?`<p>Acesso administrativo restrito.</p>`:`<div class="hc-admin">
 <div class="admin-banner"><strong>DEVNET · Ambiente de testes</strong><p>Nenhum dinheiro real. ${cfg.program&&cfg.config?'Consulte o contrato para começar.':'Contrato ainda não implantado/configurado. As operações estão bloqueadas.'}</p></div>
 <section><h2>0. Implantação Devnet</h2><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions" target="_blank" rel="noopener noreferrer">Abrir central de compilação GitHub Actions</a></p><p>Build aprovado no GitHub. Antes de implantar, verifique o endereço declarado do programa e a autoridade.</p><p class="admin-address">7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP</p><button class="action" data-deploy-check="1">Verificar prontidão na Devnet</button><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46306210756/artifacts/15327784061" target="_blank" rel="noopener noreferrer">Baixar contrato compilado (ZIP oficial)</a></p><label for="hcProgramKey">JSON da chave do programa (somente local)</label><input type="file" id="hcProgramKey" accept=".json,application/json"><label for="hcBuildZip">ZIP original do GitHub Actions</label><input type="file" id="hcBuildZip" accept=".zip,application/zip"><button class="action" data-deploy-validate="1">Validar arquivos de implantação</button><button class="action" data-deploy-execute="1">Implantar contrato na Devnet (experimental)</button><label for="hcRecoverBuffer">Endereço do buffer interrompido</label><input id="hcRecoverBuffer" value="HjvmJJdvJ7mc22BwRuRq8C8QPbf7veg9VGaaeR799r2R"><button class="action" data-buffer-recover="1">Recuperar SOL do buffer Devnet</button><p id="hcRecoverStatus" role="status"></p><label for="hcResumeBuffer">Retomar buffer (opcional)</label><input id="hcResumeBuffer" placeholder="Endereço do buffer existente"><p id="hcDeployProgress" role="status"></p><p id="hcDeployValidation" role="status"></p><small>Nenhum arquivo é enviado ao servidor. Não selecione a chave da sua carteira Phantom.</small><button class="action" data-init-devnet="1">Inicializar contrato implantado</button><p id="hcInitStatus" role="status"></p><small>Preencha as duas carteiras de destino na seção 2. Disponível somente após implantação e verificação do programa.</small><p id="deployCheckStatus" role="status" aria-live="polite">Nenhuma consulta realizada.</p><small>Consulta somente leitura. Não solicita assinatura nem movimenta SOL. Implantação experimental disponível; ainda não validada em transações reais.</small></section><section><h2>1. Sua conta administrativa</h2><label for="adminCreator">Carteira criadora oficial</label><input id="adminCreator" readonly value="${cfg.creator}"><small>Preenchida automaticamente. Somente esta carteira pode autorizar alterações.</small><p id="adminStatus" role="status" aria-live="polite">Configuração ainda não consultada.</p><button class="action" data-admin="load">Consultar configuração na Solana</button></section>
 <section><h2>2. Destino das compras em SOL</h2><div class="admin-split"><span>80% · Recompra</span><span>20% · Cofre</span></div><label for="adminBuyback">Carteira de recompra (80%)</label><input id="adminBuyback" placeholder="Cole o endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe SOL destinado à futura recompra de HC. A recompra automática ainda não está ativa.</small><label for="adminTreasury">Carteira de receita (20%)</label><input id="adminTreasury" placeholder="Cole outro endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe a receita do jogo. Use duas carteiras distintas existentes na Devnet.</small><button class="action" data-admin="destinations" disabled>Salvar carteiras na blockchain</button><small>Consulte e pause a economia antes de salvar. A carteira solicitará sua assinatura.</small></section>
@@ -140,7 +140,8 @@ body.addEventListener('click',async e=>{
  stage='Validando endereço do buffer';let address;try{address=pk(saved.trim());}catch{throw Error('Endereço de buffer inválido. Informe somente a chave pública Solana, sem texto adicional.');}
  existing=await r.getAccountInfo(address,'confirmed');
  if(existing){
- if(!existing.owner.equals(loader)||existing.executable||existing.data.length!==37+max||new DataView(existing.data.buffer,existing.data.byteOffset,existing.data.byteLength).getUint32(0,true)!==1||existing.data[4]!==1||!pk(existing.data.slice(5,37)).equals(owner))throw Error('Buffer salvo incompatível.');
+ if(!existing.owner.equals(loader)||existing.executable||existing.data.length!==37+max||new DataView(existing.data.buffer,existing.data.byteOffset,existing.data.byteLength).getUint32(0,true)!==1||existing.data[4]!==1 )throw Error('Buffer salvo incompatível.');
+ const savedTemp=localStorage.getItem('hc-deploy-temp-'+address.toBase58());const auth=pk(existing.data.slice(5,37));if(!auth.equals(owner)&&(!savedTemp||!auth.equals(solanaWeb3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(savedTemp))).publicKey)))throw Error('Autoridade do buffer incompatível.');
  buffer={publicKey:address};
  }
  }
@@ -172,35 +173,55 @@ body.addEventListener('click',async e=>{
  if(existing&&equal(existing.data.slice(37+offset,37+offset+part.length),part))continue;
  pending.push({offset,instruction:ix([meta(buffer.publicKey,false,true),meta(owner,true)],[...u32(1),...u32(offset),...u64(part.length),...part])});
  }
- const provider=walletProvider();
- if(pending.length&&typeof provider.signAllTransactions!=='function')throw Error('Esta carteira não oferece assinatura em lote. Buffer preservado. Não reinicie nem aprove centenas de transações.');
- for(let index=0;index<pending.length;index+=4){
- if(!isCreator())throw Error('Carteira mudou.');
- let completed=false;
- for(let attempt=0;attempt<3&&!completed;attempt++){
- try{
- const current=await r.getAccountInfo(buffer.publicKey,'confirmed');if(!current?.owner.equals(loader)||current.data.length!==37+max||current.data[4]!==1||!pk(current.data.slice(5,37)).equals(owner))throw Error('Buffer inválido.');
- const batch=pending.slice(index,index+4).filter(x=>!equal(current.data.slice(37+x.offset,37+Math.min(max,x.offset+chunk)),elf.slice(x.offset,x.offset+chunk)));if(!batch.length){completed=true;break;}
- const latest=await r.getLatestBlockhash('finalized');
- if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value)throw Error('RPC não reconhece o blockhash finalizado. Retome o buffer.');
- stage='Assinando lote '+(Math.floor(index/4)+1)+' de '+Math.ceil(pending.length/4);
- out.textContent=stage+' · '+Math.floor((max-pending.slice(index).length*chunk)/max*100)+'%';
- const txs=batch.map(x=>new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(x.instruction));
- const expected=txs.map(tx=>tx.serializeMessage());
- const signed=await provider.signAllTransactions(txs);
- if(!Array.isArray(signed)||signed.length!==txs.length||signed.some((tx,k)=>!equal(expected[k],tx.serializeMessage())))throw Error('Lote alterado pela carteira.');
- for(let k=0;k<signed.length;k++){
- stage='Gravando bloco '+batch[k].offset;
- if(!isCreator())throw Error('Carteira mudou.');
- if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value)throw Error('Lote expirado. Retome o buffer; blocos confirmados serão ignorados.');
- const sig=await r.sendRawTransaction(signed[k].serialize(),{preflightCommitment:'confirmed',maxRetries:3});
+ if(pending.length||localStorage.getItem('hc-deploy-temp-'+buffer.publicKey.toBase58())){
+ stage='Preparando gravação automática';
+ const tempKey='hc-deploy-temp-'+buffer.publicKey.toBase58();
+ let stored=localStorage.getItem(tempKey);
+ let temp=stored?solanaWeb3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(stored))):solanaWeb3.Keypair.generate();
+ const tempAddress=temp.publicKey;
+ const current=await r.getAccountInfo(buffer.publicKey,'confirmed');
+ const authority=pk(current.data.slice(5,37));
+ if(!authority.equals(owner)&&!authority.equals(tempAddress))throw Error('Autoridade do buffer incompatível.');
+ const budget=(pending.length+20)*10000;
+ const funds=await r.getBalance(tempAddress,'confirmed');
+ const topup=Math.max(0,budget-funds);
+ if(!confirm('DEVNET: autorizar gravação automática pelo endereço temporário '+tempAddress+' com até '+topup/1e9+' SOL adicionais para taxas. A chave temporária ficará neste navegador até a devolução da autoridade e do saldo. Não limpe os dados do site. Continuar?'))return;
+ if(!stored)localStorage.setItem(tempKey,JSON.stringify(Array.from(temp.secretKey)));
+ const change=(from,to)=>ix([meta(buffer.publicKey,false,true),meta(from,true),meta(to)],[...u32(4)]);
+ const setup=[];
+ if(topup)setup.push(solanaWeb3.SystemProgram.transfer({fromPubkey:owner,toPubkey:tempAddress,lamports:topup}));
+ if(authority.equals(owner))setup.push(change(owner,tempAddress));
+ if(setup.length)await submit(setup);
+ async function auto(instructions){
+ const latest=await r.getLatestBlockhash('confirmed');
+ const tx=new solanaWeb3.Transaction({feePayer:tempAddress,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
+ tx.sign(temp);
+ const sig=await r.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed',maxRetries:3});
  const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');
- if(result.value.err)throw Error('Falha no bloco '+batch[k].offset+': '+sig);
- out.textContent='Gravação: '+Math.min(100,Math.max(0,Math.floor((1-(pending.length-index-k-1)/count)*100)))+'%';
+ if(result.value.err)throw Error('Falha automática: '+sig);
  }
- completed=true;
- }catch(err){if(!/blockhash|expirad|expired|block height/i.test(err.message)||attempt===2)throw err;out.textContent='Renovando blockhash do lote; blocos confirmados serão ignorados.';}
+ for(let k=0;k<pending.length;k++){
+ if(!isCreator())throw Error('Carteira mudou. Retome neste navegador.');
+ const x=pending[k],part=elf.slice(x.offset,x.offset+chunk);
+ stage='Gravação automática '+(k+1)+'/'+pending.length;
+ out.textContent=stage+' · '+Math.floor((count-pending.length+k)/count*100)+'%';
+ await auto([ix([meta(buffer.publicKey,false,true),meta(tempAddress,true)],[...u32(1),...u32(x.offset),...u64(part.length),...part])]);
  }
+ const verified=await r.getAccountInfo(buffer.publicKey,'confirmed');
+ if(!verified||!equal(verified.data.slice(37),elf))throw Error('Buffer divergente.');
+ if(pk(verified.data.slice(5,37)).equals(tempAddress))await auto([change(tempAddress,owner)]);
+ const restored=await r.getAccountInfo(buffer.publicKey,'confirmed');
+ if(!restored||!pk(restored.data.slice(5,37)).equals(owner))throw Error('Autoridade ainda não restaurada.');
+ const remaining=await r.getBalance(tempAddress,'confirmed');
+ if(remaining>5000){
+ const latest=await r.getLatestBlockhash('confirmed');
+ const tx=new solanaWeb3.Transaction({feePayer:tempAddress,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(solanaWeb3.SystemProgram.transfer({fromPubkey:tempAddress,toPubkey:owner,lamports:remaining-5000}));
+ const fee=(await r.getFeeForMessage(tx.compileMessage(),'confirmed')).value;
+ if(fee===null||fee>remaining)throw Error('Não foi possível calcular devolução.');
+ tx.instructions[0]=solanaWeb3.SystemProgram.transfer({fromPubkey:tempAddress,toPubkey:owner,lamports:remaining-fee});
+ tx.sign(temp);const sig=await r.sendRawTransaction(tx.serialize());const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Devolução falhou.');
+ }
+ if(await r.getBalance(tempAddress,'confirmed')===0)localStorage.removeItem(tempKey);
  }
  const b=await r.getAccountInfo(buffer.publicKey);
  if(!b?.owner.equals(loader)||!equal(b.data.slice(37),elf))throw Error('Conteúdo do buffer divergente.');
