@@ -70,6 +70,55 @@ pub mod hc_store {
         ctx.accounts.usdi.mint = ctx.accounts.mint.key();
         Ok(())
     }
+    // Purchase an unopened box. Opening is deliberately separate from payment.
+    pub fn buy_box(ctx: Context<BuyBox>, kind: u8, currency: u8, order: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let price = box_price(kind, currency)?;
+        let config_key = ctx.accounts.config.key();
+        let owner_key = ctx.accounts.owner.key();
+        let (referral_key, _) = Pubkey::find_program_address(&[b"referral", config_key.as_ref(), owner_key.as_ref()], ctx.program_id);
+        require_keys_eq!(ctx.accounts.referral.key(), referral_key, StoreError::InvalidDestinations);
+        let referral_info = ctx.accounts.referral.to_account_info();
+        let referred = referral_info.owner == ctx.program_id;
+        if referred {
+            let data = referral_info.try_borrow_data()?;
+            let link = Referral::try_deserialize(&mut &data[..])?;
+            require_keys_eq!(link.owner, owner_key, StoreError::InvalidDestinations);
+            require_keys_eq!(ctx.accounts.affiliate.owner, link.referrer, StoreError::InvalidDestinations);
+        } else {
+            require!(referral_info.data_is_empty() && referral_info.owner == &system_program::ID, StoreError::InvalidDestinations);
+        }
+        let mint_key = ctx.accounts.mint.key();
+        let reserve_seed: &[u8] = if currency == 0 {
+            require_keys_eq!(mint_key, ctx.accounts.config.mint, StoreError::InvalidMint);
+            b"reserve"
+        } else {
+            let (key, _) = Pubkey::find_program_address(&[b"usdi", config_key.as_ref()], ctx.program_id);
+            require_keys_eq!(ctx.accounts.usdi.key(), key, StoreError::InvalidMint);
+            let info = ctx.accounts.usdi.to_account_info();
+            require_keys_eq!(*info.owner, *ctx.program_id, StoreError::InvalidMint);
+            let data = info.try_borrow_data()?;
+            let usdi = UsdiConfig::try_deserialize(&mut &data[..])?;
+            require_keys_eq!(mint_key, usdi.mint, StoreError::InvalidMint);
+            b"reserve-usdi"
+        };
+        let (vault, _) = Pubkey::find_program_address(&[reserve_seed, config_key.as_ref()], ctx.program_id);
+        require_keys_eq!(ctx.accounts.vault.key(), vault, StoreError::InvalidDestinations);
+        require_keys_neq!(ctx.accounts.source.key(), ctx.accounts.ecosystem.key(), StoreError::InvalidDestinations);
+        let (affiliate, reserve, ecosystem) = box_split(price, referred);
+        for (to, amount) in [(ctx.accounts.affiliate.to_account_info(), affiliate), (ctx.accounts.vault.to_account_info(), reserve), (ctx.accounts.ecosystem.to_account_info(), ecosystem)] {
+            if amount > 0 {
+                token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(), TransferChecked {
+                    from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+                    to, authority: ctx.accounts.owner.to_account_info(),
+                }), amount, 6)?;
+            }
+        }
+        let receipt = &mut ctx.accounts.box_receipt;
+        receipt.owner = owner_key; receipt.kind = kind; receipt.currency = currency;
+        receipt.order = order; receipt.price = price; receipt.opened = false;
+        Ok(())
+    }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
@@ -276,4 +325,28 @@ mod box_tests {
         }}
         assert!(box_price(2,0).is_err());
     }
+}
+
+#[account]
+pub struct BoxReceipt {
+    pub owner: Pubkey, pub kind: u8, pub currency: u8, pub order: u64, pub price: u64, pub opened: bool,
+}
+#[derive(Accounts)]
+#[instruction(kind: u8, currency: u8, order: u64)]
+pub struct BuyBox<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    /// CHECK: canonical referral PDA and account contents checked in handler.
+    pub referral: UncheckedAccount<'info>,
+    /// CHECK: canonical USDI config validated for USDI purchases.
+    pub usdi: UncheckedAccount<'info>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, token::mint=mint, token::authority=owner)] pub source: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, constraint=ecosystem.owner == config.treasury @ StoreError::InvalidDestinations)] pub ecosystem: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint)] pub affiliate: Account<'info, TokenAccount>,
+    #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
 }
