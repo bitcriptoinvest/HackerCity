@@ -1,0 +1,31 @@
+name: Devnet contract build
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'contracts/**'
+      - '.github/workflows/devnet-build.yml'
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Solana CLI
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v2.1.21/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Compile SBF
+        run: cargo build-sbf --manifest-path programs/hc_store/Cargo.toml
+      - name: Rust tests
+        run: cargo test --workspace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hc-store-devnet
+          path: contracts/target/deploy/hc_store.so
+          if-no-files-found: error
