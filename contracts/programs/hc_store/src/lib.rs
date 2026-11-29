@@ -42,6 +42,17 @@ pub mod hc_store {
         settle(p, Clock::get()?.unix_timestamp)?;
         p.equipment[slot as usize] = Equipment { active: true, hacker, laptop }; Ok(())
     }
+    // Devnet onboarding: one deterministic starter pair per newly registered player.
+    // Separate PDA prevents repeat grants, even if equipment is subsequently replaced.
+    pub fn claim_starter(ctx: Context<ClaimStarter>) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let p = &mut ctx.accounts.player;
+        require!(!p.equipment.iter().any(|e| e.active), StoreError::InvalidEquipment);
+        settle(p, Clock::get()?.unix_timestamp)?;
+        p.equipment[0] = Equipment { active: true, hacker: 0, laptop: 0 };
+        ctx.accounts.starter.owner = ctx.accounts.owner.key();
+        Ok(())
+    }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
@@ -182,4 +193,15 @@ pub struct ClaimTokens<'info> {
     #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
     #[account(mut, token::mint=mint, token::authority=owner)] pub destination: Account<'info, TokenAccount>,
     pub token_program: Program<'info, Token>,
+}
+
+#[account]
+pub struct StarterReceipt { pub owner: Pubkey }
+#[derive(Accounts)]
+pub struct ClaimStarter<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(init, payer=owner, space=8+32, seeds=[b"starter", config.key().as_ref(), owner.key().as_ref()], bump)] pub starter: Account<'info, StarterReceipt>,
+    pub system_program: Program<'info, System>,
 }
