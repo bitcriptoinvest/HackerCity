@@ -70,9 +70,24 @@ pub mod hc_store {
         ctx.accounts.usdi.mint = ctx.accounts.mint.key();
         Ok(())
     }
+    // Devnet-only manual fulfillment by the official operator.
+    // Not a random draw: paid box sales remain disabled until verifiable randomness is integrated.
+    pub fn fulfill_test_box(ctx: Context<FulfillTestBox>, rarity: u8) -> Result<()> {
+        require!(rarity < 5, StoreError::InvalidEquipment);
+        let receipt = &mut ctx.accounts.box_receipt;
+        require!(!receipt.opened, StoreError::InvalidEquipment);
+        let item = &mut ctx.accounts.item;
+        item.owner = receipt.owner;
+        item.kind = receipt.kind;
+        item.rarity = rarity;
+        item.equipped = false;
+        receipt.opened = true;
+        Ok(())
+    }
     // Purchase an unopened box. Opening is deliberately separate from payment.
     pub fn buy_box(ctx: Context<BuyBox>, kind: u8, currency: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
+        require!(BOX_SALES_ENABLED, StoreError::Paused);
         let price = box_price(kind, currency)?;
         let config_key = ctx.accounts.config.key();
         let owner_key = ctx.accounts.owner.key();
@@ -348,5 +363,19 @@ pub struct BuyBox<'info> {
     #[account(mut, token::mint=mint)] pub affiliate: Account<'info, TokenAccount>,
     #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
     pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+const BOX_SALES_ENABLED: bool = false;
+#[account]
+pub struct InventoryItem {
+    pub owner: Pubkey, pub kind: u8, pub rarity: u8, pub equipped: bool,
+}
+#[derive(Accounts)]
+pub struct FulfillTestBox<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=admin)] pub config: Account<'info, Config>,
+    #[account(mut, seeds=[b"box", config.key().as_ref(), box_receipt.owner.as_ref(), &box_receipt.order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
+    #[account(init, payer=admin, space=8+32+3, seeds=[b"item", box_receipt.key().as_ref()], bump)] pub item: Account<'info, InventoryItem>,
     pub system_program: Program<'info, System>,
 }
