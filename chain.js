@@ -624,7 +624,7 @@ data.market=['Caixas · Solana Devnet',()=>'<div class="hc-crate"><svg viewBox="
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
- const rate=active.reduce((n,e)=>n+BigInt([10,35,120,400,1000][e.laptop])*BigInt([100,110,125,150,200][e.hacker])*10000n,0n);
+ const rate=active.reduce((n,e)=>n+BigInt([5,8,12,20,30][e.laptop])*BigInt([100,105,110,120,130][e.hacker])*10000n,0n);
  el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b>'+amount(rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+ (c.paused?'Economia pausada':'Economia ativa')+'</p>'+active.map(e=>'<div class="item">Slot '+e.i+' · Hacker '+rarityNames[e.hacker]+' · Laptop '+rarityNames[e.laptop]+'</div>').join('');
  const tick=()=>{const target=document.getElementById('hcChainEstimate');if(!target||!el.isConnected)return;const elapsed=BigInt(Math.max(0,Math.min(28800,Math.floor(Date.now()/1000)-Number(p.last))));target.textContent=amount(p.pending+(rate*elapsed+p.remainder)/3600n)+' HC';setTimeout(tick,1000);};tick();
 }

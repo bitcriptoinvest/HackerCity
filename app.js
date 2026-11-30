@@ -2,7 +2,7 @@ let quote=0.0001; const boxPrice=()=>Math.round(25000*quote*10000)/10000;
 const initial={hc:12500,usdi:10,level:1,xp:0,energy:100,missions:0,workers:0,servers:3,gear:1,properties:1,completed:0};
 let stored={};try{stored=JSON.parse(localStorage.getItem('hacker-city-devnet-v20')||'{}')||{};}catch(e){console.warn('Save unavailable',e);}let s={...initial,...stored};
 s.workers=Math.max(0,Math.floor(Number(s.hackersPurchased)||0));
-const hackerTypes=[['Comum',55,0,0,'#a9c1ce'],['Raro',28,10,15,'#39aaff'],['Épico',12,25,35,'#bb70ff'],['Lendário',4,50,75,'#ffb340'],['Mítico',1,100,150,'#ff557d']];
+const hackerTypes=[['Comum',55,0,0,'#a9c1ce'],['Raro',28,5,15,'#39aaff'],['Épico',12,10,35,'#bb70ff'],['Lendário',4,20,75,'#ffb340'],['Mítico',1,30,150,'#ff557d']];
 s.hackerRarities=Array.from({length:s.workers},(_,i)=>{const n=s.hackerRarities?.[i];return Number.isInteger(n)&&n>=0&&n<5?n:0;});
 const hackerType=i=>hackerTypes[s.hackerRarities[i]??0];
 const rollHacker=()=>{let r=crypto.getRandomValues(new Uint32Array(1))[0]/4294967296*100;return hackerTypes.findIndex(v=>(r-=v[1])<0);};
@@ -137,7 +137,7 @@ if(following&&selected){camX+=(vp.clientWidth/2-selected.pos[0]/100*city.offsetW
 document.querySelectorAll('[data-panel]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();if(b.classList.contains('building')){const key=b.dataset.panel;if(selected){modal.hidden=true;travel(key);}else openPanel(key);}else openPanel(b.dataset.panel);}));
 $('close').onclick=()=>modal.hidden=true;modal.addEventListener('click',e=>{if(e.target===modal)modal.hidden=true;});document.addEventListener('keydown',e=>{if(e.key==='Escape')modal.hidden=true;});
 $('chatForm').addEventListener('submit',e=>{e.preventDefault();const v=$('chatInput').value.trim();if(!v)return;const p=document.createElement('p');p.innerHTML='<b>[Você]:</b> ';p.append(document.createTextNode(v));$('messages').append(p);$('chatInput').value='';$('messages').scrollTop=$('messages').scrollHeight;});
-const laptopTypes=[['Ghost X1','Comum',55,10,100],['Cyber X3','Raro',28,35,250],['Phantom X7','Épico',12,120,600],['Dark Zero X','Lendário',4,400,1500],['Quantum X9','Mítico',1,1000,3500]];
+const laptopTypes=[['Ghost X1','Comum',55,5,100],['Cyber X3','Raro',28,8,250],['Phantom X7','Épico',12,12,600],['Dark Zero X','Lendário',4,20,1500],['Quantum X9','Mítico',1,30,3500]];
 s.laptops=Array.isArray(s.laptops)?s.laptops:[];s.miningAt=Number(s.miningAt)||Date.now();
 s.pendingHC=Math.max(0,Number(s.pendingHC)||0);
 const harvestFmt=n=>Number(n).toLocaleString('pt-BR',{minimumFractionDigits:4,maximumFractionDigits:4});

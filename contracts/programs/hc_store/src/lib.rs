@@ -507,8 +507,8 @@ fn settle(p: &mut Player, now: i64) -> Result<()> {
     let elapsed = now.saturating_sub(p.last_update).clamp(0, 28800) as u64;
     let mut rate = 0u64;
     for e in p.equipment.iter().filter(|e| e.active) {
-        let base = [10u64,35,120,400,1000][e.laptop as usize];
-        let multiplier = [100u64,110,125,150,200][e.hacker as usize];
+        let base = [5u64,8,12,20,30][e.laptop as usize];
+        let multiplier = [100u64,105,110,120,130][e.hacker as usize];
         rate += base * multiplier * 10_000;
     }
     let numerator = rate.checked_mul(elapsed).and_then(|n| n.checked_add(p.remainder)).ok_or(StoreError::Overflow)?;
@@ -1191,5 +1191,37 @@ mod shop_price_tests {
         assert_eq!(shop_total(2).unwrap(), 2_040_000_000);
         assert!(shop_total(3).is_err());
         assert!(shop_total(255).is_err());
+    }
+}
+
+// Devnet mining schedule regression tests; balances use six decimal places.
+#[cfg(test)]
+mod devnet_mining_balance_tests {
+    use super::*;
+    fn player(hacker: u8, laptop: u8) -> Player {
+        let mut equipment = [Equipment::default(); 16];
+        equipment[0] = Equipment { active: true, hacker, laptop };
+        Player { owner: Pubkey::default(), config: Pubkey::default(), last_update: 0,
+            pending_hc: 0, internal_hc: 0, remainder: 0, equipment, premium: [0; 7] }
+    }
+    #[test]
+    fn approved_hourly_rates_all_rarities() {
+        for (laptop, rate) in [5u64, 8, 12, 20, 30].iter().enumerate() {
+            for (hacker, multiplier) in [100u64, 105, 110, 120, 130].iter().enumerate() {
+                let mut p = player(hacker as u8, laptop as u8);
+                settle(&mut p, 3600).unwrap();
+                assert_eq!(p.pending_hc, rate * multiplier * 10_000);
+            }
+        }
+    }
+    #[test]
+    fn mythical_daily_and_offline_cap() {
+        let mut p = player(4, 4);
+        settle(&mut p, 86400).unwrap();
+        assert_eq!(p.pending_hc, 312_000_000);
+        let mut p = player(4, 4);
+        for now in [28800, 57600, 86400] { settle(&mut p, now).unwrap(); }
+        assert_eq!(p.pending_hc, 936_000_000);
+        assert_eq!(p.pending_hc - game_fee(p.pending_hc), 917_280_000);
     }
 }
