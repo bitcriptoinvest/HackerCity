@@ -210,6 +210,63 @@ pub mod hc_store {
         item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
         Ok(())
     }
+    pub fn buy_box_internal(ctx: Context<BuyBoxInternal>, kind: u8, currency: u8, order: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        // Devnet test mint only; deterministic common reward, never a paid random draw.
+        require!(currency < 2 && ctx.accounts.config.mint == anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let price = box_price(kind, currency)?;
+        let config_key = ctx.accounts.config.key();
+        let owner_key = ctx.accounts.owner.key();
+        let (referral_key, _) = Pubkey::find_program_address(&[b"referral", config_key.as_ref(), owner_key.as_ref()], ctx.program_id);
+        require_keys_eq!(ctx.accounts.referral.key(), referral_key, StoreError::InvalidDestinations);
+        let referral_info = ctx.accounts.referral.to_account_info();
+        let referred = referral_info.owner == ctx.program_id;
+        if referred {
+            let data = referral_info.try_borrow_data()?;
+            let link = Referral::try_deserialize(&mut &data[..])?;
+            require_keys_eq!(link.owner, owner_key, StoreError::InvalidDestinations);
+            require_keys_eq!(ctx.accounts.affiliate.owner, link.referrer, StoreError::InvalidDestinations);
+        } else {
+            require!(referral_info.data_is_empty() && referral_info.owner == &system_program::ID, StoreError::InvalidDestinations);
+        }
+        let mint_key = ctx.accounts.mint.key();
+        let reserve_seed: &[u8] = if currency == 0 {
+            require_keys_eq!(mint_key, ctx.accounts.config.mint, StoreError::InvalidMint);
+            b"reserve"
+        } else {
+            let (key, _) = Pubkey::find_program_address(&[b"usdi", config_key.as_ref()], ctx.program_id);
+            require_keys_eq!(ctx.accounts.usdi.key(), key, StoreError::InvalidMint);
+            let info = ctx.accounts.usdi.to_account_info();
+            require_keys_eq!(*info.owner, *ctx.program_id, StoreError::InvalidMint);
+            let data = info.try_borrow_data()?;
+            let usdi = UsdiConfig::try_deserialize(&mut &data[..])?;
+            require_keys_eq!(mint_key, usdi.mint, StoreError::InvalidMint);
+            b"reserve-usdi"
+        };
+        let (vault, _) = Pubkey::find_program_address(&[reserve_seed, config_key.as_ref()], ctx.program_id);
+        require_keys_eq!(ctx.accounts.vault.key(), vault, StoreError::InvalidDestinations);
+        require_keys_neq!(ctx.accounts.source.key(), ctx.accounts.ecosystem.key(), StoreError::InvalidDestinations);
+        let (affiliate, reserve, ecosystem) = box_split(price, referred);
+        let fee = price / 50 + u64::from(price % 50 != 0);
+        require!(ctx.accounts.source.amount >= price.checked_add(fee).ok_or(StoreError::Overflow)?, StoreError::InsufficientReserve);
+        let reserve = reserve.checked_add(fee).ok_or(StoreError::Overflow)?;
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        for (to, amount) in [(ctx.accounts.affiliate.to_account_info(), affiliate), (ctx.accounts.vault.to_account_info(), reserve), (ctx.accounts.ecosystem.to_account_info(), ecosystem)] {
+            if amount > 0 {
+                token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+                    from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+                    to, authority: ctx.accounts.config.to_account_info(),
+                }, &[seeds]), amount, 6)?;
+            }
+        }
+        let receipt = &mut ctx.accounts.box_receipt;
+        receipt.owner = owner_key; receipt.kind = kind; receipt.currency = currency;
+        receipt.order = order; receipt.price = price; receipt.opened = true;
+        let item = &mut ctx.accounts.item;
+        item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
+        Ok(())
+    }
     // Personal custody is isolated from mining rewards.
     pub fn initialize_sol_wallet(ctx: Context<InitializeSolWallet>) -> Result<()> {
         ctx.accounts.wallet.owner = ctx.accounts.owner.key();
@@ -880,3 +937,24 @@ pub struct SwapSolInternal<'info> {
         assert!(amm_output(1000,1000,1).is_none());
     }
  }
+
+#[derive(Accounts)]
+#[instruction(kind:u8,currency:u8,order:u64)]
+pub struct BuyBoxInternal<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    /// CHECK: canonical referral PDA and account contents checked in handler.
+    pub referral: UncheckedAccount<'info>,
+    /// CHECK: canonical USDI config validated for USDI purchases.
+    pub usdi: UncheckedAccount<'info>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, token::mint=mint, seeds=[if currency==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::authority=config)] pub source: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, constraint=ecosystem.owner == config.treasury @ StoreError::InvalidDestinations)] pub ecosystem: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint)] pub affiliate: Account<'info, TokenAccount>,
+    #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
+    #[account(init, payer=owner, space=8+32+3, seeds=[b"item", box_receipt.key().as_ref()], bump)] pub item: Account<'info, InventoryItem>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
