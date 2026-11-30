@@ -210,13 +210,9 @@ pub mod hc_store {
     }
     pub fn reveal_box_random(ctx: Context<RevealBoxRandom>) -> Result<()> {
         let receipt=&mut ctx.accounts.box_receipt;
-        require!(!receipt.opened,StoreError::InvalidItem);
         let sb=read_switchboard(&ctx.accounts.randomness.to_account_info())?;
         let request=&ctx.accounts.request;
-        require!(sb.seed==request.seed && sb.hash==request.hash && sb.oracle==request.oracle && sb.reveal<=Clock::get()?.slot && sb.reveal>sb.seed,StoreError::InvalidItem);
-        require_keys_eq!(sb.authority,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
-        // The stored commitment must match exactly, even when settlement resumes later.
-        let rarity=oracle_rarity(&sb.value).ok_or(StoreError::InvalidItem)?;
+        let rarity=validated_box_rarity(receipt.opened, request, &sb, ctx.accounts.owner.key(), Clock::get()?.slot)?;
         let item=&mut ctx.accounts.item;
         item.owner=receipt.owner;item.kind=receipt.kind;item.rarity=rarity;item.equipped=false;
         receipt.opened=true;
@@ -1044,6 +1040,59 @@ fn parse_switchboard(d:&[u8])->Result<SbRoll>{
     require_keys_eq!(Pubkey::new_from_array(d[40..72].try_into().unwrap()),SB_QUEUE,StoreError::InvalidItem);
     Ok(SbRoll{authority:Pubkey::new_from_array(d[8..40].try_into().unwrap()),hash:d[72..104].try_into().unwrap(),seed:u64::from_le_bytes(d[104..112].try_into().unwrap()),oracle:Pubkey::new_from_array(d[112..144].try_into().unwrap()),reveal:u64::from_le_bytes(d[144..152].try_into().unwrap()),value:d[152..184].try_into().unwrap()})
 }
+// Check the original commitment even when settlement resumes in a later slot.
+fn validated_box_rarity(opened: bool, request: &BoxRandomRequest, sb: &SbRoll, owner: Pubkey, slot: u64) -> Result<u8> {
+    require!(!opened, StoreError::InvalidItem);
+    require!(sb.seed==request.seed && sb.hash==request.hash && sb.oracle==request.oracle && sb.reveal<=slot && sb.reveal>sb.seed, StoreError::InvalidItem);
+    require_keys_eq!(sb.authority, owner, StoreError::InvalidDestinations);
+    oracle_rarity(&sb.value).ok_or_else(|| error!(StoreError::InvalidItem))
+}
+
+#[cfg(test)]
+mod box_recovery_tests {
+    use super::*;
+
+    fn fixture() -> (BoxRandomRequest, SbRoll, Pubkey) {
+        let owner = Pubkey::new_unique();
+        let oracle = Pubkey::new_unique();
+        let request = BoxRandomRequest {
+            receipt: Pubkey::new_unique(), seed: 100, hash: [42;32],
+            oracle, randomness: Pubkey::new_unique(), referrer: Pubkey::default(), commission: 0,
+        };
+        let sb = SbRoll { authority: owner, hash: request.hash, seed: 100, oracle, reveal: 101, value: [99;32] };
+        (request, sb, owner)
+    }
+
+    #[test]
+    fn recover_same_result_later_and_reject_duplicate() {
+        let (request, sb, owner) = fixture();
+        assert_eq!(validated_box_rarity(false, &request, &sb, owner, 101).unwrap(), 4);
+        assert_eq!(validated_box_rarity(false, &request, &sb, owner, 10000).unwrap(), 4);
+        assert!(validated_box_rarity(true, &request, &sb, owner, 10000).is_err());
+    }
+
+    #[test]
+    fn reject_wrong_commitment_or_unrevealed_result() {
+        let (request, mut sb, owner) = fixture();
+        assert!(validated_box_rarity(false, &request, &sb, owner, 100).is_err());
+        sb.reveal = 100;
+        assert!(validated_box_rarity(false, &request, &sb, owner, 101).is_err());
+        sb.reveal = 101;
+        sb.seed = 99;
+        assert!(validated_box_rarity(false, &request, &sb, owner, 101).is_err());
+        sb.seed = 100;
+        sb.hash = [43;32];
+        assert!(validated_box_rarity(false, &request, &sb, owner, 101).is_err());
+        sb.hash = request.hash;
+        sb.oracle = Pubkey::new_unique();
+        assert!(validated_box_rarity(false, &request, &sb, owner, 101).is_err());
+        sb.oracle = request.oracle;
+        assert!(validated_box_rarity(false, &request, &sb, Pubkey::new_unique(), 101).is_err());
+        sb.value = [255;32];
+        assert!(validated_box_rarity(false, &request, &sb, owner, 101).is_err());
+    }
+}
+
 fn read_switchboard(info:&AccountInfo)->Result<SbRoll>{
     require_keys_eq!(*info.owner,SB_DEVNET,StoreError::InvalidItem);
     parse_switchboard(&info.try_borrow_data()?)
