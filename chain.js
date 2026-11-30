@@ -503,7 +503,21 @@ const chainControls=()=>'<div class="actions"><button class="action" data-chain=
 const chainView=()=>'<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus">Conecte a carteira e recupere o progresso.</p><div id="hcChainDetails"></div>'+chainControls();
 data.chain[1]=chainView;
 data.servers=['Mineração · Solana Devnet',chainView];
-data.inventory=['Inventário · Solana Devnet',chainView];
+data.inventory=['Inventário · Solana Devnet',()=>chainView()+'<h3>Equipamentos individuais</h3><button class="action" data-inventory-load>Consultar inventário na blockchain</button><div id="hcInventoryItems" role="status"></div>'];
+body.addEventListener('click',async e=>{
+ if(!e.target.closest('[data-inventory-load]')||busy)return;
+ const out=document.getElementById('hcInventoryItems');if(!out)return;
+ busy=true;out.textContent='Consultando Solana Devnet...';
+ try{
+ const c=await context(), discriminator=await disc('account:InventoryItem');
+ const accounts=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:43},{memcmp:{offset:8,bytes:c.owner.toBase58()}}]});
+ if(connected!==c.owner.toBase58()||!out.isConnected)return;
+ const items=accounts.filter(x=>equal(x.account.data.slice(0,8),discriminator)&&x.account.data[40]<2&&x.account.data[41]<5&&x.account.data[42]<2);
+ out.replaceChildren();
+ if(!items.length){out.textContent='Nenhum equipamento individual adquirido. O equipamento inicial permanece no painel de mineração.';return;}
+ for(const x of items){const d=x.account.data, row=document.createElement('div');row.className='item';row.textContent=(d[40]===0?'Hacker':'Laptop')+' · '+['Comum','Raro','Épico','Lendário','Mítico'][d[41]]+' · '+(d[42]?'Equipado':'Disponível')+' · '+x.pubkey.toBase58();out.appendChild(row);}
+ }catch(err){out.textContent=err.message;}finally{busy=false;}
+});
 data.market=['Caixas · Solana Devnet',()=>'<p>Caixa hacker: 10.000 HC ou 1 USDI. Caixa laptop: 25.000 HC ou 2,5 USDI. Taxa adicional de 2%.</p><p>Compras bloqueadas até o contrato de caixas e sorteio verificável estar disponível. Nenhum pagamento será solicitado.</p><button class="action" disabled>Comprar caixa hacker</button><button class="action" disabled>Comprar caixa laptop</button><div class="actions"><button class="action" data-open="chain">Meu inventário Solana</button></div>'];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
