@@ -485,9 +485,10 @@ function syncCityActors(p,owner){
  paintChainHUD();
 }
 let hcWalletBalance=null;
+let personalHC=null;
 function paintChainHUD(){
  const p=cityChainPlayer;
- $('hc').textContent=p?amount(p.hc):'—';
+ $('hc').textContent=p?amount(p.hc+(personalHC??0n)):'—';
  $('usdi').textContent='—';
  $('playerAvatar').hidden=!p?.equipment.some(e=>e.active);
  $('playerStatus').textContent=p?p.equipment.filter(e=>e.active).length+' hackers · Devnet':'Conecte a carteira';
@@ -499,9 +500,12 @@ syncCityActors(null,null);
 async function syncWalletCity(){
  const epoch=++cityChainEpoch,owner=connected;
  if(!owner||walletProvider()?.publicKey?.toString()!==owner){hcWalletBalance=null;if(cityChainOwner||cityChainPlayer)syncCityActors(null,null);return;}
- if(cityChainOwner!==owner){hcWalletBalance=null;syncCityActors(null,owner);}
+ if(cityChainOwner!==owner){personalHC=null;hcWalletBalance=null;syncCityActors(null,owner);}
  try{const c=await context(),p=await load(c);let walletHC=null;try{const accounts=await c.r.getParsedTokenAccountsByOwner(c.owner,{mint:c.mint},'confirmed');walletHC=accounts.value.reduce((sum,a)=>sum+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n);}catch{}if(epoch!==cityChainEpoch||connected!==owner||walletProvider()?.publicKey?.toString()!==owner)return;
- hcWalletBalance=walletHC;const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
+ const [pv]=solanaWeb3.PublicKey.findProgramAddressSync([enc('personal'),c.player.toBytes()],c.program);
+ let personal=null;try{const a=await c.r.getParsedAccountInfo(pv,'confirmed');const i=a.value?.data?.parsed?.info;if(i&&i.mint===c.mint.toBase58()&&i.owner===c.config.toBase58())personal=BigInt(i.tokenAmount.amount);}catch{}
+ if(epoch!==cityChainEpoch||connected!==owner)return;
+ personalHC=personal;hcWalletBalance=walletHC;const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
  if(before!==after)syncCityActors(p,owner);else{cityChainPlayer=p;paintChainHUD();}
  }catch{if(epoch===cityChainEpoch&&connected===owner){hcWalletBalance=null;syncCityActors(null,owner);}}
 }
@@ -686,5 +690,28 @@ body.addEventListener('click',async e=>{
  }catch(err){toast(err.message||String(err));}finally{busy=false;btn.disabled=false;}
 });
 
+
+const migrationWalletView=data.wallet[1];
+data.wallet[1]=()=>migrationWalletView()+(connected===cfg.creator?'<h3>Recuperar depósito anterior</h3><p>Somente administrador Devnet. Transfere 100.000 HC da reserva ao cofre pessoal uma única vez.</p><button class="action" data-recover-hc>Recuperar 100.000 HC</button><p id="hcRecoveryStatus" role="status"></p>':'');
+body.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-recover-hc]');if(!btn)return;
+ const out=document.getElementById('hcRecoveryStatus');btn.disabled=true;
+ try{
+ const c=await context(),P=solanaWeb3.PublicKey;
+ if(!c.owner.equals(c.admin)||await c.r.getGenesisHash()!=='EtWTRABZaYq6iMfeYKouRu166VU2xqa1'||c.mint.toBase58()!=='J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua')throw Error('Somente administrador Devnet.');
+ const pda=(...seeds)=>P.findProgramAddressSync(seeds,c.program)[0];
+ const vault=pda(enc('personal'),c.player.toBytes()),reserve=pda(enc('reserve'),c.config.toBytes()),receipt=pda(enc('migration-100k'),c.config.toBytes());
+ if(await c.r.getAccountInfo(receipt,'confirmed'))throw Error('Migração já registrada. Atualize o saldo.');
+ const historical=await c.r.getParsedTransaction('AqkjxuBKxR4HbwTdqCerUmVcFd42QKv3UsEuurkPJXH3rWQW3gKpsvbHrpVQfqC3e8geWqCh5ig12HwCLPBs2sR',{commitment:'confirmed',maxSupportedTransactionVersion:0});
+ const idx=historical?.transaction.message.accountKeys.findIndex(k=>k.pubkey.equals(reserve));
+ const pre=historical?.meta?.preTokenBalances?.find(b=>b.accountIndex===idx&&b.mint===c.mint.toBase58()),post=historical?.meta?.postTokenBalances?.find(b=>b.accountIndex===idx&&b.mint===c.mint.toBase58());
+ if(!historical||historical.meta?.err||!pre||!post||BigInt(post.uiTokenAmount.amount)-BigInt(pre.uiTokenAmount.amount)!==100000000000n||!historical.transaction.message.accountKeys.some(k=>k.signer&&k.pubkey.equals(c.owner)))throw Error('Depósito original não pôde ser validado pelo RPC.');
+ if(!confirm('Recuperar o depósito confirmado de 100.000 HC? Não será feito novo depósito.'))return;
+ const token=new P('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
+ if(!await c.r.getAccountInfo(vault,'confirmed'))await send(c,'initialize_personal',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(c.mint),meta(vault,false,true),meta(token),meta(sys()),meta(solanaWeb3.SYSVAR_RENT_PUBKEY)]);
+ const sig=await send(c,'migrate_creator_deposit',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(c.mint),meta(reserve,false,true),meta(vault,false,true),meta(receipt,false,true),meta(token),meta(sys())]);
+ out.textContent='Recuperação confirmada: '+sig;await syncWalletCity();
+ }catch(err){out.textContent=err.message;}finally{btn.disabled=false;}
+});
 })();
 
