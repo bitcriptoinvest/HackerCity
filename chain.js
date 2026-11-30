@@ -618,7 +618,7 @@ if(!info){if(action==='withdraw')throw Error('Saldo inexistente');if(k===2)ixs.p
 if(k===2)ixs.push(await dexIx(c,action==='deposit'?'deposit_sol':'withdraw_sol',[owner,config,player,w(vault),w(c.treasury),system],dexU64(n)));else{const ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),external=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ataProgram)[0],reserve=dexP(c,enc(k===0?'reserve':'reserve-usdi'),c.config.toBytes());if(action==='withdraw')ixs.push(new solanaWeb3.TransactionInstruction({programId:ataProgram,keys:[owner,w(external),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}));const keys=k===1?[owner,config,player,m(p.usdi),m(p.mint),w(external),w(vault),w(reserve),token]:action==='deposit'?[owner,config,player,m(p.mint),w(external),w(vault),token]:[owner,config,player,m(p.mint),w(vault),w(reserve),w(external),token];ixs.push(await dexIx(c,k===1?action+'_usdi':action==='deposit'?'deposit_hc':'withdraw_personal',keys,dexU64(n)));}
 const sig=await dexTx(c,ixs);out.textContent='Confirmado: '+sig;await syncWalletCity();
 }catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;}});
-data.market=['Caixas · Solana Devnet',()=>'<div class="hc-crate"><svg viewBox="0 0 240 140" width="100%" style="max-height:160px;filter:drop-shadow(0 0 9px #b65cff)" aria-label="HACKER"><path d="M30 45 65 18H190L218 45 184 72H30Z" fill="#303747" stroke="#b65cff" stroke-width="2"/><path d="M30 45H184V122H30Z" fill="#151a25" stroke="#b65cff" stroke-width="2"/><path d="M184 45 218 45V96L184 122Z" fill="#252c39" stroke="#b65cff" stroke-width="2"/><path d="M40 55H174V112H40Z" fill="#222938" stroke="#596171"/><path d="M48 62H166M48 105H166M194 58V96" stroke="#b65cff" stroke-width="3"/><path d="M62 25 45 42M180 25 163 42" stroke="#b65cff" stroke-width="5"/><rect x="89" y="72" width="36" height="24" rx="3" fill="#10131c" stroke="#b65cff"/><text x="107" y="89" text-anchor="middle" fill="#b65cff" font-size="12" font-weight="bold">HC</text><text x="107" y="135" text-anchor="middle" fill="#b65cff" font-size="10">HACKER</text></svg></div><h3>Caixa Hacker</h3><p>Teste Devnet: hacker comum garantido.</p><div class="actions"><button class="action" data-test-box="0">Comprar teste · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar · 2,5 USDI</button></div><div class="hc-crate"><svg viewBox="0 0 240 140" width="100%" style="max-height:160px;filter:drop-shadow(0 0 9px #38bdf8)" aria-label="LAPTOP"><path d="M30 45 65 18H190L218 45 184 72H30Z" fill="#303747" stroke="#38bdf8" stroke-width="2"/><path d="M30 45H184V122H30Z" fill="#151a25" stroke="#38bdf8" stroke-width="2"/><path d="M184 45 218 45V96L184 122Z" fill="#252c39" stroke="#38bdf8" stroke-width="2"/><path d="M40 55H174V112H40Z" fill="#222938" stroke="#596171"/><path d="M48 62H166M48 105H166M194 58V96" stroke="#38bdf8" stroke-width="3"/><path d="M62 25 45 42M180 25 163 42" stroke="#38bdf8" stroke-width="5"/><rect x="89" y="72" width="36" height="24" rx="3" fill="#10131c" stroke="#38bdf8"/><text x="107" y="89" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="bold">HC</text><text x="107" y="135" text-anchor="middle" fill="#38bdf8" font-size="10">LAPTOP</text></svg></div><h3>Caixa Laptop</h3><p>Teste Devnet: laptop comum garantido.</p><div class="actions"><button class="action" data-test-box="1">Comprar teste · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar · 2,5 USDI</button></div><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Teste com saldo interno, sem sorteio. Requer upgrade do contrato e configuração USDI.</p>'];
+data.market=['Caixas · Solana Devnet',()=>'<div class="hc-crate"><svg viewBox="0 0 240 140" width="100%" style="max-height:160px;filter:drop-shadow(0 0 9px #b65cff)" aria-label="HACKER"><path d="M30 45 65 18H190L218 45 184 72H30Z" fill="#303747" stroke="#b65cff" stroke-width="2"/><path d="M30 45H184V122H30Z" fill="#151a25" stroke="#b65cff" stroke-width="2"/><path d="M184 45 218 45V96L184 122Z" fill="#252c39" stroke="#b65cff" stroke-width="2"/><path d="M40 55H174V112H40Z" fill="#222938" stroke="#596171"/><path d="M48 62H166M48 105H166M194 58V96" stroke="#b65cff" stroke-width="3"/><path d="M62 25 45 42M180 25 163 42" stroke="#b65cff" stroke-width="5"/><rect x="89" y="72" width="36" height="24" rx="3" fill="#10131c" stroke="#b65cff"/><text x="107" y="89" text-anchor="middle" fill="#b65cff" font-size="12" font-weight="bold">HC</text><text x="107" y="135" text-anchor="middle" fill="#b65cff" font-size="10">HACKER</text></svg></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar · 2,5 USDI</button></div><div class="hc-crate"><svg viewBox="0 0 240 140" width="100%" style="max-height:160px;filter:drop-shadow(0 0 9px #38bdf8)" aria-label="LAPTOP"><path d="M30 45 65 18H190L218 45 184 72H30Z" fill="#303747" stroke="#38bdf8" stroke-width="2"/><path d="M30 45H184V122H30Z" fill="#151a25" stroke="#38bdf8" stroke-width="2"/><path d="M184 45 218 45V96L184 122Z" fill="#252c39" stroke="#38bdf8" stroke-width="2"/><path d="M40 55H174V112H40Z" fill="#222938" stroke="#596171"/><path d="M48 62H166M48 105H166M194 58V96" stroke="#38bdf8" stroke-width="3"/><path d="M62 25 45 42M180 25 163 42" stroke="#38bdf8" stroke-width="5"/><rect x="89" y="72" width="36" height="24" rx="3" fill="#10131c" stroke="#38bdf8"/><text x="107" y="89" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="bold">HC</text><text x="107" y="135" text-anchor="middle" fill="#38bdf8" font-size="10">LAPTOP</text></svg></div><h3>Caixa Laptop</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar · 2,5 USDI</button></div><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Requer contrato e SDK Switchboard validados; taxas de rede em SOL adicionais. <button class="action" data-box-pending>Consultar caixas pendentes</button><div id="hcPendingBoxes" role="status"></div></p>'];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
@@ -679,6 +679,61 @@ body.addEventListener('click',e=>{const a=e.target.closest('[data-chain]')?.data
 // Disable the legacy direct transfers and local ownership checks for purchases.
 const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)run('purchase',item);return;}if(a.startsWith('select:'))return oldAct(a);toast('Ação de demonstração desativada na economia Devnet.');};
 purchaseDevnet=async p=>run('purchase',p);
+
+const SB_PID='Aio4gaXjXzJNVLtzwtNVmSqGKpANtXhybbkhtAC94ji2',SB_QUEUE='EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7';
+async function boxSdk(c){
+ const sb=await import('./vendor/switchboard.js').catch(()=>{throw Error('SDK Switchboard ainda não publicado. Nenhuma compra realizada.')});
+ const queue=await sb.getDefaultQueue(c.r.rpcEndpoint);
+ if(queue.pubkey.toString()!==SB_QUEUE||queue.program.programId.toString()!==SB_PID)throw Error('Fila ou programa Switchboard inválido');
+ return {sb,queue};
+}
+async function requireRandomUpgrade(c){
+ const latest=await c.r.getLatestBlockhash('confirmed');
+ const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(await dexIx(c,'reveal_box_random',[]));
+ const sim=await c.r.simulateTransaction(tx);
+ if(!(sim.value.logs||[]).some(l=>l.includes('Instruction: RevealBoxRandom')))throw Error('Upgrade do contrato de sorteio ainda não instalado. Nenhuma compra realizada.');
+}
+async function sbBoxTx(c,ixs,signers=[],status=()=>{}){
+ const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');
+ const latest=await c.r.getLatestBlockhash('confirmed');
+ const copy=ix=>new solanaWeb3.TransactionInstruction({programId:pk(ix.programId.toString()),keys:ix.keys.map(k=>meta(pk(k.pubkey.toString()),k.isSigner,k.isWritable)),data:Uint8Array.from(ix.data)});
+ const message=new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions:[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...ixs.map(copy)]}).compileToV0Message();
+ const tx=new solanaWeb3.VersionedTransaction(message);if(signers.length)tx.sign(signers);
+ const sim=await c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'});
+ if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
+ const expected=tx.message.serialize();status('Aguardando Brave Wallet...');
+ const signed=await provider.signTransaction(tx);if(!equal(expected,signed.message.serialize()))throw Error('Mensagem alterada');
+ const sig=await c.r.sendRawTransaction(signed.serialize());status('Enviada: '+sig);
+ const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
+}
+async function displayBoxItem(c,item,kind){
+ const received=await c.r.getAccountInfo(item,'confirmed');
+ if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Abertura registrada; consulte inventário.');
+ const reveal=document.createElement('div');reveal.setAttribute('role','status');reveal.style.cssText='position:fixed;inset:0;z-index:99999;background:#080b15ed;display:grid;place-content:center;text-align:center;color:#fff;font-size:24px;padding:24px';const title=document.createElement('h2');title.textContent='Abrindo caixa...';reveal.append(title);document.body.append(reveal);if(!matchMedia('(prefers-reduced-motion: reduce)').matches){title.animate([{transform:'scale(.7)',opacity:.4},{transform:'scale(1.15)',opacity:1},{transform:'scale(1)',opacity:1}],{duration:1000});await new Promise(r=>setTimeout(r,1000));}title.textContent=(kind===0?'Hacker':'Laptop')+' '+['Comum','Raro','Épico','Lendário','Mítico'][received.data[41]];const close=document.createElement('button');close.className='action';close.textContent='Ir ao inventário';close.onclick=()=>{reveal.remove();openPanel('inventory')};reveal.append(close);await syncWalletCity();
+}
+async function revealPendingBox(c,receipt,randomnessKey,kind,progress){
+ const {sb,queue}=await boxSdk(c);
+ const request=dexP(c,enc('box-random'),randomnessKey.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
+ const [ra,rr]=await c.r.getMultipleAccountsInfo([request,receipt],'confirmed');
+ if(!ra||!ra.owner.equals(c.program)||ra.data.length!==144||!equal(ra.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(ra.data.slice(8,40)).equals(receipt)||!pk(ra.data.slice(112,144)).equals(randomnessKey)||!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Pedido inválido');
+ if(rr.data[58]===1){await displayBoxItem(c,item,kind);return;}
+ const randomness=new sb.Randomness(queue.program,randomnessKey);let ix;
+ for(let i=0;i<4;i++){try{progress('Consultando oráculo...');ix=await randomness.revealIx(c.owner);break;}catch(err){if(i===3)throw err;await new Promise(r=>setTimeout(r,1500));}}
+ const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
+ await sbBoxTx(c,[ix,open],[],progress);await displayBoxItem(c,item,kind);
+}
+body.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-box-pending],[data-box-reveal]');if(!btn||busy)return;busy=true;btn.disabled=true;
+ const out=document.getElementById('hcPendingBoxes');if(!out){busy=false;btn.disabled=false;return;}const progress=s=>{out.textContent=s;};
+ try{const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');
+ if(btn.hasAttribute('data-box-reveal')){await revealPendingBox(c,pk(btn.dataset.boxReveal),pk(btn.dataset.randomness),Number(btn.dataset.kind),progress);return;}
+ const receipts=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:c.owner.toString()}}]});out.replaceChildren();
+ for(const r of receipts){const d=r.account.data;if(!equal(d.slice(0,8),await disc('account:BoxReceipt'))||d[58]!==0)continue;
+ const requests=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:144},{memcmp:{offset:8,bytes:r.pubkey.toString()}}]});
+ for(const q of requests){if(!equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))continue;const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=pk(q.account.data.slice(112,144)).toString();b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'Hacker':'Laptop')+' · '+r.pubkey.toString().slice(0,8);out.append(b);}}
+ if(!out.children.length)progress('Nenhuma caixa pendente encontrada.');
+ }catch(err){progress(err.message+' — Consulte novamente as caixas pendentes antes de comprar outra.');}finally{busy=false;btn.disabled=false;}
+});
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-test-box]');if(!btn||busy)return;busy=true;btn.disabled=true;
  let signature=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
@@ -693,19 +748,22 @@ body.addEventListener('click',async e=>{
  let ref=null;if(link){if(!link.owner.equals(c.program)||link.data.length!==72||!equal(link.data.slice(0,8),await disc('account:Referral'))||!new P(link.data.slice(8,40)).equals(c.owner))throw Error('Indicação inválida.');ref=new P(link.data.slice(40,72));}
  const source=pool.personal,ecosystem=account(c.treasury),affiliate=ref?account(ref):source,vault=pda(enc(currency===0?'reserve':'reserve-usdi'),c.config.toBytes()),usdi=pda(enc('usdi'),c.config.toBytes());
  const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order),item=pda(enc('item'),receipt.toBytes());
- const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
- if(!confirm('Comprar caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Item comum garantido, mais custos de rede.'))return;
- const latest=await c.r.getLatestBlockhash('confirmed'),tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
- for(const o of [c.treasury,...(ref?[ref]:[])])tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(o),false,true),meta(o),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
- tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),meta(item,false,true),meta(token),meta(sys())],data:Uint8Array.from([...await disc('global:buy_box_internal'),kind,currency,...order])}));
- const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
- progress('Simulando compra na Devnet...');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error(JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));progress('Aguardando assinatura da Brave Wallet...');const expected=tx.serializeMessage(),signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
- progress('Enviando transação...');signature=await c.r.sendRawTransaction(signed.serialize());progress('Aguardando confirmação: '+signature);const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Compra rejeitada: '+signature);
- progress('Compra confirmada: '+signature);const received=await c.r.getAccountInfo(item,'confirmed');if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Compra confirmada; consulte inventário: '+signature);
- const reveal=document.createElement('div');reveal.setAttribute('role','status');reveal.style.cssText='position:fixed;inset:0;z-index:99999;background:#080b15ed;display:grid;place-content:center;text-align:center;color:#fff;font-size:24px;padding:24px';const title=document.createElement('h2');title.textContent='Abrindo caixa...';reveal.append(title);document.body.append(reveal);if(!matchMedia('(prefers-reduced-motion: reduce)').matches){title.animate([{transform:'scale(.7)',opacity:.4},{transform:'scale(1.15)',opacity:1},{transform:'scale(1)',opacity:1}],{duration:1000});await new Promise(r=>setTimeout(r,1000));}title.textContent=(kind===0?'Hacker':'Laptop')+' '+['Comum','Raro','Épico','Lendário','Mítico'][received.data[41]];const close=document.createElement('button');close.className='action';close.textContent='Ir ao inventário';close.onclick=()=>{reveal.remove();openPanel('inventory')};reveal.append(close);await syncWalletCity();
- }catch(err){const msg=stage+' — '+(err.message||String(err))+(signature?'\nTXID: '+signature:'');status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase',err);toast(msg);}finally{busy=false;btn.disabled=false;}
-});
+ await requireRandomUpgrade(c);const {sb,queue}=await boxSdk(c);const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
+ if(!confirm('Comprar caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Sorteio Switchboard. Custos do oráculo e da rede em SOL são adicionais.'))return;
 
+ const rng=solanaWeb3.Keypair.generate();
+ const [randomness,createIx]=await sb.Randomness.create(queue.program,rng,queue.pubkey,c.owner);
+ progress('Criando conta de aleatoriedade (custo em SOL)...');await sbBoxTx(c,[createIx],[rng],progress);
+ const request=pda(enc('box-random'),rng.publicKey.toBytes());
+ const ixs=[];
+ for(const o of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(o),false,true),meta(o),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
+ const commit=await randomness.commitIx(queue.pubkey,c.owner);
+ const purchase=await dexIx(c,'buy_box_random',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),meta(rng.publicKey),meta(request,false,true),meta(token),meta(sys())],[kind,currency,...order]);
+ progress('Registrando compra e compromisso aleatório...');signature=await sbBoxTx(c,[...ixs,commit,purchase],[],progress);
+ progress('Caixa comprada: '+signature+' — abra em Caixas pendentes.');
+ await syncWalletCity();await revealPendingBox(c,receipt,rng.publicKey,kind,progress);
+ }catch(err){const msg=stage+' — '+(err.message||String(err))+(signature?'\nCompra registrada: '+signature+'; consulte Caixas pendentes.':'\nConsulte Caixas pendentes antes de repetir.');status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase',err);toast(msg);}finally{busy=false;btn.disabled=false;}
+});
 
 })();
 
