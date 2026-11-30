@@ -62,6 +62,21 @@ pub mod hc_store {
         link.referrer = ctx.accounts.referrer.owner;
         Ok(())
     }
+    // Independent exchange inventory; no access to mining reserves.
+    pub fn initialize_exchange(ctx: Context<InitializeExchange>, currency: u8) -> Result<()> {
+        require!(ctx.accounts.config.paused, StoreError::Paused);
+        require!(currency < 2 && ctx.accounts.mint.decimals == 6, StoreError::InvalidMint);
+        let expected = if currency == 0 { ctx.accounts.config.mint } else {
+            let info = ctx.accounts.usdi.to_account_info();
+            let (key, _) = Pubkey::find_program_address(&[b"usdi", ctx.accounts.config.key().as_ref()], ctx.program_id);
+            require_keys_eq!(info.key(), key, StoreError::InvalidMint);
+            require_keys_eq!(*info.owner, *ctx.program_id, StoreError::InvalidMint);
+            let data = info.try_borrow_data()?;
+            UsdiConfig::try_deserialize(&mut &data[..])?.mint
+        };
+        require_keys_eq!(ctx.accounts.mint.key(), expected, StoreError::InvalidMint);
+        Ok(())
+    }
     // Separate USDI mint and vault; existing Config and Player layouts are unchanged.
     pub fn initialize_usdi(ctx: Context<InitializeUsdi>) -> Result<()> {
         require!(ctx.accounts.config.paused, StoreError::Paused);
@@ -431,4 +446,18 @@ pub struct UnequipPair<'info> {
     #[account(mut, has_one=owner)] pub hacker: Account<'info, InventoryItem>,
     #[account(mut, has_one=owner)] pub laptop: Account<'info, InventoryItem>,
     #[account(mut, close=owner, has_one=hacker, has_one=laptop, seeds=[b"assignment", player.key().as_ref(), &[slot]], bump)] pub assignment: Account<'info, EquipmentAssignment>,
+}
+
+#[derive(Accounts)]
+#[instruction(currency: u8)]
+pub struct InitializeExchange<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(has_one=admin, seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    pub mint: Account<'info, Mint>,
+    /// CHECK: canonical USDI configuration validated in handler when currency is USDI.
+    pub usdi: UncheckedAccount<'info>,
+    #[account(init, payer=admin, seeds=[b"exchange", config.key().as_ref(), &[currency]], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+    pub rent: Sysvar<'info, Rent>,
 }
