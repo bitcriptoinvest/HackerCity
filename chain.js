@@ -582,18 +582,7 @@ body.addEventListener('click',async e=>{
  if(!existing.owner.equals(c.program)||existing.data.length!==72||!equal(existing.data.slice(0,8),await disc('account:Referral'))||!new P(existing.data.slice(8,40)).equals(c.owner))throw Error('Registro de indicação inválido.');
  out.textContent='Afiliado registrado: '+new P(existing.data.slice(40,72)).toBase58();return;
  }
- if(check){out.textContent='Nenhum afiliado registrado.';return;}
- if(!await load(c)||c.paused)throw Error('Cadastre sua carteira e aguarde a economia ativa.');
- const raw=new URLSearchParams(location.search).get('ref');
- if(!raw)throw Error('Acesse o link de convite do afiliado.');
- const ref=new P(raw);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
- const [refPlayer]=P.findProgramAddressSync([enc('player'),c.config.toBytes(),ref.toBytes()],c.program);
- if(!await c.r.getAccountInfo(refPlayer,'confirmed'))throw Error('Afiliado não cadastrado.');
- if(!confirm('Registrar permanentemente o afiliado '+ref.toBase58()+'? Requer contrato atualizado e taxas de rede Devnet.'))return;
- await send(c,'bind_referral',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(refPlayer),meta(link,false,true),meta(sys())]);
- const saved=await c.r.getAccountInfo(link,'confirmed');
- if(!saved||!saved.owner.equals(c.program)||saved.data.length!==72||!equal(saved.data.slice(0,8),await disc('account:Referral'))||!new P(saved.data.slice(40,72)).equals(ref))throw Error('Vínculo ainda não confirmado.');
- out.textContent='Indicação confirmada: '+ref.toBase58();
+ out.textContent=await load(c)?'Nenhum afiliado registrado. O vínculo só pode ser criado no cadastro inicial.':'Abra o link de convite e cadastre sua carteira para registrar o vínculo.';
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
 data.shop=['Loja · Equipamentos',()=>'<h3>Equipamentos e infraestrutura</h3><div class="item">Kit de ferramentas</div><button class="action" disabled>Comprar kit</button><div class="item">Servidor</div><button class="action" disabled>Comprar servidor</button><p>Compras diretas aguardam integração ao contrato. Nenhum pagamento será solicitado.</p><button class="action" data-open="inventory">Meu inventário</button>'];
@@ -682,7 +671,7 @@ body.addEventListener('click',async e=>{
  const slot=Number(document.getElementById('hcTestSlot').value),hacker=Number(document.getElementById('hcTestHacker').value),laptop=Number(document.getElementById('hcTestLaptop').value);
  if(!Number.isInteger(slot)||slot<0||slot>15||![0,1,2,3,4].includes(hacker)||![0,1,2,3,4].includes(laptop))throw Error('Equipamento inválido.');
  const p=await load({...c,owner,player});if(!p)throw Error('Jogador deve criar conta primeiro.');
- if(!confirm('Conceder equipamento Devnet ao jogador '+owner+' no slot '+slot+'? Substitui equipamento existente nesse slot.'))return;
+ if(!confirm('Conceder equipamento Devnet ao jogador '+owner+' no slot '+slot+'? Somente posições vazias são aceitas pelo contrato.'))return;
  const sig=await send(c,'grant_equipment',[meta(c.owner,true),meta(c.config),meta(player,false,true)],[slot,hacker,laptop]);
  const n=await load({...c,owner,player});if(!n?.equipment[slot]?.active||n.equipment[slot].hacker!==hacker||n.equipment[slot].laptop!==laptop)throw Error('Conferir transação '+sig);out.textContent='Equipamento confirmado: '+sig;
  }catch(err){out.textContent=err.message;}finally{busy=false;}
