@@ -570,6 +570,7 @@ body.addEventListener('click',async e=>{
  out.textContent='Indicação confirmada: '+ref.toBase58();
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
+data.shop=['Loja · Equipamentos',()=>'<h3>Equipamentos e infraestrutura</h3><div class="item">Kit de ferramentas</div><button class="action" disabled>Comprar kit</button><div class="item">Servidor</div><button class="action" disabled>Comprar servidor</button><p>Compras diretas aguardam integração ao contrato. Nenhum pagamento será solicitado.</p><button class="action" data-open="inventory">Meu inventário</button>'];
 data.market=['Caixas · Solana Devnet',()=>'<h3>Caixa Hacker</h3><p>Receba um hacker de raridade aleatória.</p><div class="actions"><button class="action" disabled>Comprar · 25.000 HC</button><button class="action" disabled>Comprar · 2,5 USDI</button></div><h3>Caixa Laptop</h3><p>Receba um laptop de raridade aleatória.</p><div class="actions"><button class="action" disabled>Comprar · 25.000 HC</button><button class="action" disabled>Comprar · 2,5 USDI</button></div><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compras e abertura aguardam integração do sorteio verificável. Nenhum pagamento será solicitado.</p>'];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
