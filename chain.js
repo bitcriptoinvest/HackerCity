@@ -570,7 +570,7 @@ body.addEventListener('click',async e=>{
  out.textContent='Indicação confirmada: '+ref.toBase58();
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-data.market=['Caixas · Solana Devnet',()=>'<p>Caixa hacker: 25.000 HC ou 2,5 USDI. Caixa laptop: 25.000 HC ou 2,5 USDI. Taxa adicional ainda em validação.</p><p>Compras bloqueadas até o contrato de caixas e sorteio verificável estar disponível. Nenhum pagamento será solicitado.</p><button class="action" disabled>Comprar caixa hacker</button><button class="action" disabled>Comprar caixa laptop</button><div class="actions"><button class="action" data-open="inventory">Meu inventário Solana</button><button class="action" data-open="referrals">Afiliados</button></div>'];
+data.market=['Caixas · Solana Devnet',()=>'<h3>Caixa Hacker</h3><p>Receba um hacker de raridade aleatória.</p><div class="actions"><button class="action" disabled>Comprar · 25.000 HC</button><button class="action" disabled>Comprar · 2,5 USDI</button></div><h3>Caixa Laptop</h3><p>Receba um laptop de raridade aleatória.</p><div class="actions"><button class="action" disabled>Comprar · 25.000 HC</button><button class="action" disabled>Comprar · 2,5 USDI</button></div><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compras e abertura aguardam integração do sorteio verificável. Nenhum pagamento será solicitado.</p>'];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
