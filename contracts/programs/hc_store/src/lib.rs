@@ -182,7 +182,10 @@ pub mod hc_store {
         item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
         Ok(())
     }
-    // Deposit actual HC into the canonical reserve and credit the player atomically.
+    // Personal custody is isolated from mining rewards.
+    pub fn initialize_personal(ctx: Context<InitializePersonal>) -> Result<()> {
+        Ok(())
+    }
     pub fn deposit_hc(ctx: Context<DepositHc>, amount: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         require!(amount > 0, StoreError::InvalidItem);
@@ -190,8 +193,20 @@ pub mod hc_store {
             from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
             to: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.owner.to_account_info(),
         }), amount, 6)?;
-        let p = &mut ctx.accounts.player;
-        p.internal_hc = p.internal_hc.checked_add(amount).ok_or(StoreError::Overflow)?;
+        Ok(())
+    }
+    pub fn withdraw_personal(ctx: Context<WithdrawPersonal>, amount: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let fee = amount / 50 + u64::from(amount % 50 != 0);
+        require!(amount > fee && ctx.accounts.vault.amount >= amount, StoreError::InsufficientReserve);
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        for (to, units) in [(ctx.accounts.destination.to_account_info(), amount-fee), (ctx.accounts.reserve.to_account_info(), fee)] {
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+                from: ctx.accounts.vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+                to, authority: ctx.accounts.config.to_account_info(),
+            }, &[seeds]), units, 6)?;
+        }
         Ok(())
     }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
@@ -503,12 +518,34 @@ mod exchange_tests {
 }
 
 #[derive(Accounts)]
+pub struct InitializePersonal<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(init, payer=owner, seeds=[b"personal", player.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+    pub rent: Sysvar<'info, Rent>,
+}
+#[derive(Accounts)]
 pub struct DepositHc<'info> {
     pub owner: Signer<'info>,
     #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
-    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
     #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
     #[account(mut, token::mint=mint, token::authority=owner)] pub source: Account<'info, TokenAccount>,
-    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, seeds=[b"personal", player.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+}
+#[derive(Accounts)]
+pub struct WithdrawPersonal<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, seeds=[b"personal", player.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub reserve: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, token::authority=owner)] pub destination: Account<'info, TokenAccount>,
     pub token_program: Program<'info, Token>,
 }
