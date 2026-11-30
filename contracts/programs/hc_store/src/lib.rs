@@ -148,6 +148,9 @@ pub mod hc_store {
     pub fn buy_box(ctx: Context<BuyBox>, kind: u8, currency: u8, order: u64) -> Result<()> {
         Err(error!(StoreError::InvalidItem))
     }
+    // Map an oracle's uniformly distributed bytes to exact rarity weights.
+    // Reject 200..255 rather than introducing modulo bias.
+    // This helper does not authenticate an oracle; callers must do that separately.
     pub fn buy_box_internal(ctx: Context<BuyBoxInternal>, kind: u8, currency: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         // Devnet test mint only; deterministic common reward, never a paid random draw.
@@ -915,4 +918,23 @@ pub struct WithdrawPoolLiquidity<'info>{
     #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[currency]],bump,token::mint=mint,token::authority=config)] pub token_pool:Account<'info,TokenAccount>,
     #[account(mut,token::mint=mint,token::authority=admin)] pub destination:Account<'info,TokenAccount>,
     pub token_program:Program<'info,Token>,
+}
+
+fn oracle_rarity(value: &[u8;32]) -> Option<u8> {
+    let roll=value.iter().copied().find(|v| *v<200)? % 100;
+    Some(match roll {0..=54=>0,55..=82=>1,83..=94=>2,95..=98=>3,_=>4})
+}
+#[cfg(test)]
+mod oracle_rarity_tests {
+    use super::oracle_rarity;
+    #[test] fn exact_weights(){
+        let mut counts=[0u32;5];
+        for n in 0..200u8 { counts[oracle_rarity(&[n;32]).unwrap() as usize]+=1; }
+        assert_eq!(counts,[110,56,24,8,2]);
+    }
+    #[test] fn rejects_biased_bytes(){
+        assert_eq!(oracle_rarity(&[255;32]),None);
+        let mut data=[255;32];data[31]=99;
+        assert_eq!(oracle_rarity(&data),Some(4));
+    }
 }
