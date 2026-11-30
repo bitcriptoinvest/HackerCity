@@ -248,8 +248,9 @@ pub mod hc_store {
         require_keys_neq!(ctx.accounts.source.key(), ctx.accounts.ecosystem.key(), StoreError::InvalidDestinations);
         let (affiliate, reserve, ecosystem) = box_split(price, referred);
         let fee = price / 50 + u64::from(price % 50 != 0);
-        require!(ctx.accounts.source.amount >= price.checked_add(fee).ok_or(StoreError::Overflow)?, StoreError::InsufficientReserve);
+        require!(ctx.accounts.source.amount >= price, StoreError::InsufficientReserve);
         let reserve = reserve.checked_add(fee).ok_or(StoreError::Overflow)?;
+        let ecosystem = ecosystem.checked_sub(fee).ok_or(StoreError::Overflow)?;
         let bump = [ctx.bumps.config];
         let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
         for (to, amount) in [(ctx.accounts.affiliate.to_account_info(), affiliate), (ctx.accounts.vault.to_account_info(), reserve), (ctx.accounts.ecosystem.to_account_info(), ecosystem)] {
