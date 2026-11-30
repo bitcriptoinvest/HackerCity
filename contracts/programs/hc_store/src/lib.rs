@@ -211,6 +211,35 @@ pub mod hc_store {
         Ok(())
     }
     // Personal custody is isolated from mining rewards.
+    pub fn initialize_sol_wallet(ctx: Context<InitializeSolWallet>) -> Result<()> {
+        ctx.accounts.wallet.owner = ctx.accounts.owner.key();
+        Ok(())
+    }
+    pub fn deposit_sol(ctx: Context<PersonalSol>, amount: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused && amount > 0, StoreError::InvalidItem);
+        system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(), Transfer {
+            from: ctx.accounts.owner.to_account_info(), to: ctx.accounts.wallet.to_account_info(),
+        }), amount)?;
+        Ok(())
+    }
+    pub fn withdraw_sol(ctx: Context<PersonalSol>, amount: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused && amount > 0, StoreError::InvalidItem);
+        let wallet = ctx.accounts.wallet.to_account_info();
+        let owner = ctx.accounts.owner.to_account_info();
+        let rent = Rent::get()?.minimum_balance(wallet.data_len());
+        let remaining = wallet.lamports().checked_sub(amount).ok_or(StoreError::InsufficientReserve)?;
+        require!(remaining >= rent, StoreError::InsufficientReserve);
+        let fee = amount / 50 + u64::from(amount % 50 != 0);
+        require!(amount > fee, StoreError::InvalidItem);
+        let treasury = ctx.accounts.treasury.to_account_info();
+        require_keys_neq!(owner.key(), treasury.key(), StoreError::InvalidDestinations);
+        **wallet.try_borrow_mut_lamports()? = remaining;
+        let owner_after = owner.lamports().checked_add(amount-fee).ok_or(StoreError::Overflow)?;
+        let treasury_after = treasury.lamports().checked_add(fee).ok_or(StoreError::Overflow)?;
+        **owner.try_borrow_mut_lamports()? = owner_after;
+        **treasury.try_borrow_mut_lamports()? = treasury_after;
+        Ok(())
+    }
     pub fn initialize_personal(ctx: Context<InitializePersonal>) -> Result<()> {
         Ok(())
     }
@@ -634,5 +663,25 @@ pub struct ExchangeBuyTest<'info> {
     #[account(mut,token::mint=mint,token::authority=owner)] pub destination: Account<'info,TokenAccount>,
     #[account(mut)] pub treasury: SystemAccount<'info>,
     pub token_program: Program<'info,Token>,
+    pub system_program: Program<'info,System>,
+}
+
+#[account]
+pub struct PersonalSolWallet { pub owner: Pubkey }
+#[derive(Accounts)]
+pub struct InitializeSolWallet<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Account<'info,Player>,
+    #[account(init,payer=owner,space=40,seeds=[b"personal-sol",player.key().as_ref()],bump)] pub wallet: Account<'info,PersonalSolWallet>,
+    pub system_program: Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct PersonalSol<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(has_one=treasury,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Account<'info,Player>,
+    #[account(mut,has_one=owner,seeds=[b"personal-sol",player.key().as_ref()],bump)] pub wallet: Account<'info,PersonalSolWallet>,
+    #[account(mut)] pub treasury: SystemAccount<'info>,
     pub system_program: Program<'info,System>,
 }
