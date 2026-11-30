@@ -732,3 +732,40 @@ pub struct PersonalUsdi<'info> {
     #[account(mut,seeds=[b"reserve-usdi",config.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub reserve: Account<'info,TokenAccount>,
     pub token_program: Program<'info,Token>,
 }
+
+ // Currency identifiers: 0 HC (microtokens), 1 USDI (microtokens), 2 SOL (lamports).
+ // Pure quote arithmetic; custody settlement must enforce the same quote and expiry.
+ fn internal_swap_quote(input: u64, from: u8, to: u8, sol_usd_micro: u64, hc_sol_lamports: u64) -> Result<(u64,u64)> {
+    require!(from < 3 && to < 3 && from != to && input > 0 && sol_usd_micro > 0 && hc_sol_lamports > 0, StoreError::InvalidItem);
+    let fee = input / 50 + u64::from(input % 50 != 0);
+    let n = input.checked_sub(fee).ok_or(StoreError::Overflow)? as u128;
+    let p = sol_usd_micro as u128;
+    let h = hc_sol_lamports as u128;
+    let (mul, div) = match (from,to) {
+        (0,2) => (h,1_000_000),
+        (2,0) => (1_000_000,h),
+        (1,2) => (1_000_000_000,p),
+        (2,1) => (p,1_000_000_000),
+        (0,1) => (h.checked_mul(p).ok_or(StoreError::Overflow)?,1_000_000_000_000_000),
+        (1,0) => (1_000_000_000_000_000,h.checked_mul(p).ok_or(StoreError::Overflow)?),
+        _ => return err!(StoreError::InvalidItem),
+    };
+    let out = n.checked_mul(mul).ok_or(StoreError::Overflow)? / div;
+    require!(out > 0 && out <= u64::MAX as u128, StoreError::Overflow);
+    Ok((out as u64,fee))
+ }
+ #[cfg(test)]
+ mod internal_swap_tests {
+    use super::*;
+    #[test]
+    fn all_six_pairs() {
+        let p=100_000_000; let h=1000;
+        assert_eq!(internal_swap_quote(1_000_000_000,2,0,p,h).unwrap(),(980_000_000_000,20_000_000));
+        assert_eq!(internal_swap_quote(1_000_000_000,2,1,p,h).unwrap().0,98_000_000);
+        assert_eq!(internal_swap_quote(1_000_000_000_000,0,2,p,h).unwrap().0,980_000_000);
+        assert_eq!(internal_swap_quote(100_000_000,1,2,p,h).unwrap().0,980_000_000);
+        assert_eq!(internal_swap_quote(1_000_000_000_000,0,1,p,h).unwrap().0,98_000_000);
+        assert_eq!(internal_swap_quote(100_000_000,1,0,p,h).unwrap().0,980_000_000_000);
+        assert!(internal_swap_quote(100,0,0,p,h).is_err());
+    }
+ }
