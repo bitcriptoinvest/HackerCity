@@ -4,6 +4,10 @@ on:
   push:
     paths:
       - 'chain.js'
+      - 'package.json'
+      - 'build.mjs'
+      - 'vercel.json'
+      - 'index.html'
       - '.github/workflows/switchboard-browser.yml'
 permissions:
   contents: read
@@ -19,40 +23,19 @@ jobs:
         run: |
           node --check chain.js
           node --check app.js
-      - name: Install pinned SDK and bundler
+      - name: Install project dependencies
+        run: npm install --no-audit --no-fund
+      - name: Build identical deployment output
+        run: npm run build
+      - name: Check generated SDK and static output
         run: |
-          mkdir -p sdk-build
-          cd sdk-build
-          npm init -y
-          npm install --save-exact --no-audit --no-fund @switchboard-xyz/on-demand@3.10.1 esbuild@0.25.12 esbuild-plugin-polyfill-node@0.3.0
-      - name: Build local browser module
-        run: |
-          mkdir -p vendor
-          cd sdk-build
-          cat > entry.mjs <<'EOF'
-          export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';
-          EOF
-          cat > build.mjs <<'EOF'
-          import { build } from 'esbuild';
-          import { polyfillNode } from 'esbuild-plugin-polyfill-node';
-          await build({
-            entryPoints: ['entry.mjs'],
-            outfile: '../vendor/switchboard.js',
-            bundle: true,
-            format: 'esm',
-            platform: 'browser',
-            target: 'es2022',
-            plugins: [polyfillNode()],
-            logLevel: 'info'
-          });
-          EOF
-          node build.mjs
-          node --input-type=module --check < ../vendor/switchboard.js
-      - name: Upload SDK for review (no deployment)
+          node --input-type=module --check < dist/vendor/switchboard.js
+          test -s dist/index.html
+          test -s dist/chain.js
+          test -s dist/vendor/switchboard.js
+      - name: Upload deployment candidate
         uses: actions/upload-artifact@v4
         with:
-          name: switchboard-browser-sdk
-          path: |
-            vendor/switchboard.js
-            sdk-build/package-lock.json
+          name: hackercity-web-devnet
+          path: dist/
           if-no-files-found: error
