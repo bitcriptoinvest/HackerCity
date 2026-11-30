@@ -262,6 +262,25 @@ pub mod hc_store {
         }
         Ok(())
     }
+    pub fn swap_tokens_internal(ctx: Context<SwapTokensInternal>, from: u8, to: u8, input: u64, minimum: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused && from < 2 && to < 2 && from != to, StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let age = Clock::get()?.unix_timestamp.saturating_sub(ctx.accounts.quote.timestamp);
+        require!((0..=60).contains(&age), StoreError::InvalidItem);
+        let (output, _) = internal_swap_quote(input,from,to,ctx.accounts.quote.sol_usd_micro,ctx.accounts.quote.hc_sol_lamports_per_token)?;
+        require!(minimum > 0 && output >= minimum && ctx.accounts.source.amount >= input && ctx.accounts.pool_out.amount >= output, StoreError::InsufficientReserve);
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        for (source,dest,mint,units) in [
+            (ctx.accounts.source.to_account_info(),ctx.accounts.pool_in.to_account_info(),ctx.accounts.mint_in.to_account_info(),input),
+            (ctx.accounts.pool_out.to_account_info(),ctx.accounts.destination.to_account_info(),ctx.accounts.mint_out.to_account_info(),output)
+        ] {
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked {
+                from:source,to:dest,mint,authority:ctx.accounts.config.to_account_info()
+            }, &[seeds]),units,6)?;
+        }
+        Ok(())
+    }
     pub fn initialize_personal(ctx: Context<InitializePersonal>) -> Result<()> {
         Ok(())
     }
@@ -769,3 +788,20 @@ pub struct PersonalUsdi<'info> {
         assert!(internal_swap_quote(100,0,0,p,h).is_err());
     }
  }
+
+#[derive(Accounts)]
+#[instruction(from:u8,to:u8)]
+pub struct SwapTokensInternal<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Account<'info,Player>,
+    #[account(seeds=[b"test-quote-v2",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    #[account(seeds=[b"usdi",config.key().as_ref()],bump)] pub usdi: Account<'info,UsdiConfig>,
+    #[account(constraint=mint_in.decimals==6 && mint_in.key()==if from==0 {config.mint} else {usdi.mint} @ StoreError::InvalidMint)] pub mint_in: Account<'info,Mint>,
+    #[account(constraint=mint_out.decimals==6 && mint_out.key()==if to==0 {config.mint} else {usdi.mint} @ StoreError::InvalidMint)] pub mint_out: Account<'info,Mint>,
+    #[account(mut,seeds=[if from==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::mint=mint_in,token::authority=config)] pub source: Account<'info,TokenAccount>,
+    #[account(mut,seeds=[if to==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::mint=mint_out,token::authority=config)] pub destination: Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[from]],bump,token::mint=mint_in,token::authority=config)] pub pool_in: Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[to]],bump,token::mint=mint_out,token::authority=config)] pub pool_out: Account<'info,TokenAccount>,
+    pub token_program: Program<'info,Token>,
+}
