@@ -92,20 +92,7 @@ pub mod hc_store {
         Ok(())
     }
     pub fn exchange_buy_test(ctx: Context<ExchangeBuyTest>, currency: u8, lamports: u64, min_units: u64, max_total: u64) -> Result<()> {
-        require!(!ctx.accounts.config.paused, StoreError::Paused);
-        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
-        let age = Clock::get()?.unix_timestamp.saturating_sub(ctx.accounts.quote.timestamp);
-        require!((0..=60).contains(&age), StoreError::InvalidItem);
-        let (units,total) = exchange_quote(lamports,ctx.accounts.quote.sol_usd_micro,ctx.accounts.quote.hc_sol_lamports_per_token,currency)?;
-        require!(units >= min_units && min_units > 0 && total <= max_total && ctx.accounts.vault.amount >= units, StoreError::InsufficientReserve);
-        require_keys_neq!(ctx.accounts.owner.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
-        system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(), Transfer {from:ctx.accounts.owner.to_account_info(),to:ctx.accounts.treasury.to_account_info()}),total)?;
-        let bump = [ctx.bumps.config];
-        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
-        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
-            from:ctx.accounts.vault.to_account_info(), mint:ctx.accounts.mint.to_account_info(),to:ctx.accounts.destination.to_account_info(),authority:ctx.accounts.config.to_account_info(),
-        }, &[seeds]),units,6)?;
-        Ok(())
+        Err(error!(StoreError::InvalidItem))
     }
     // Separate USDI mint and vault; existing Config and Player layouts are unchanged.
     pub fn initialize_usdi(ctx: Context<InitializeUsdi>) -> Result<()> {
@@ -159,56 +146,7 @@ pub mod hc_store {
     }
     // Purchase an unopened box. Opening is deliberately separate from payment.
     pub fn buy_box(ctx: Context<BuyBox>, kind: u8, currency: u8, order: u64) -> Result<()> {
-        require!(!ctx.accounts.config.paused, StoreError::Paused);
-        // Devnet test mint only; deterministic common reward, never a paid random draw.
-        require!(currency == 0 && ctx.accounts.config.mint == anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
-        let price = box_price(kind, currency)?;
-        let config_key = ctx.accounts.config.key();
-        let owner_key = ctx.accounts.owner.key();
-        let (referral_key, _) = Pubkey::find_program_address(&[b"referral", config_key.as_ref(), owner_key.as_ref()], ctx.program_id);
-        require_keys_eq!(ctx.accounts.referral.key(), referral_key, StoreError::InvalidDestinations);
-        let referral_info = ctx.accounts.referral.to_account_info();
-        let referred = referral_info.owner == ctx.program_id;
-        if referred {
-            let data = referral_info.try_borrow_data()?;
-            let link = Referral::try_deserialize(&mut &data[..])?;
-            require_keys_eq!(link.owner, owner_key, StoreError::InvalidDestinations);
-            require_keys_eq!(ctx.accounts.affiliate.owner, link.referrer, StoreError::InvalidDestinations);
-        } else {
-            require!(referral_info.data_is_empty() && referral_info.owner == &system_program::ID, StoreError::InvalidDestinations);
-        }
-        let mint_key = ctx.accounts.mint.key();
-        let reserve_seed: &[u8] = if currency == 0 {
-            require_keys_eq!(mint_key, ctx.accounts.config.mint, StoreError::InvalidMint);
-            b"reserve"
-        } else {
-            let (key, _) = Pubkey::find_program_address(&[b"usdi", config_key.as_ref()], ctx.program_id);
-            require_keys_eq!(ctx.accounts.usdi.key(), key, StoreError::InvalidMint);
-            let info = ctx.accounts.usdi.to_account_info();
-            require_keys_eq!(*info.owner, *ctx.program_id, StoreError::InvalidMint);
-            let data = info.try_borrow_data()?;
-            let usdi = UsdiConfig::try_deserialize(&mut &data[..])?;
-            require_keys_eq!(mint_key, usdi.mint, StoreError::InvalidMint);
-            b"reserve-usdi"
-        };
-        let (vault, _) = Pubkey::find_program_address(&[reserve_seed, config_key.as_ref()], ctx.program_id);
-        require_keys_eq!(ctx.accounts.vault.key(), vault, StoreError::InvalidDestinations);
-        require_keys_neq!(ctx.accounts.source.key(), ctx.accounts.ecosystem.key(), StoreError::InvalidDestinations);
-        let (affiliate, reserve, ecosystem) = box_split(price, referred);
-        for (to, amount) in [(ctx.accounts.affiliate.to_account_info(), affiliate), (ctx.accounts.vault.to_account_info(), reserve), (ctx.accounts.ecosystem.to_account_info(), ecosystem)] {
-            if amount > 0 {
-                token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(), TransferChecked {
-                    from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
-                    to, authority: ctx.accounts.owner.to_account_info(),
-                }), amount, 6)?;
-            }
-        }
-        let receipt = &mut ctx.accounts.box_receipt;
-        receipt.owner = owner_key; receipt.kind = kind; receipt.currency = currency;
-        receipt.order = order; receipt.price = price; receipt.opened = true;
-        let item = &mut ctx.accounts.item;
-        item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
-        Ok(())
+        Err(error!(StoreError::InvalidItem))
     }
     pub fn buy_box_internal(ctx: Context<BuyBoxInternal>, kind: u8, currency: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
@@ -353,23 +291,7 @@ pub mod hc_store {
         Ok(())
     }
     pub fn swap_tokens_internal(ctx: Context<SwapTokensInternal>, from: u8, to: u8, input: u64, minimum: u64) -> Result<()> {
-        require!(!ctx.accounts.config.paused && from < 2 && to < 2 && from != to, StoreError::InvalidItem);
-        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
-        let age = Clock::get()?.unix_timestamp.saturating_sub(ctx.accounts.quote.timestamp);
-        require!((0..=60).contains(&age), StoreError::InvalidItem);
-        let (output, _) = internal_swap_quote(input,from,to,ctx.accounts.quote.sol_usd_micro,ctx.accounts.quote.hc_sol_lamports_per_token)?;
-        require!(minimum > 0 && output >= minimum && ctx.accounts.source.amount >= input && ctx.accounts.pool_out.amount >= output, StoreError::InsufficientReserve);
-        let bump = [ctx.bumps.config];
-        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
-        for (source,dest,mint,units) in [
-            (ctx.accounts.source.to_account_info(),ctx.accounts.pool_in.to_account_info(),ctx.accounts.mint_in.to_account_info(),input),
-            (ctx.accounts.pool_out.to_account_info(),ctx.accounts.destination.to_account_info(),ctx.accounts.mint_out.to_account_info(),output)
-        ] {
-            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked {
-                from:source,to:dest,mint,authority:ctx.accounts.config.to_account_info()
-            }, &[seeds]),units,6)?;
-        }
-        Ok(())
+        Err(error!(StoreError::InvalidItem))
     }
     pub fn initialize_personal(ctx: Context<InitializePersonal>) -> Result<()> {
         Ok(())
