@@ -1,0 +1,16 @@
+{
+  "name": "hackercity-devnet",
+  "version": "0.4.84",
+  "private": true,
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "@switchboard-xyz/on-demand": "3.10.1",
+    "esbuild": "0.25.12",
+    "esbuild-plugin-polyfill-node": "0.3.0"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
