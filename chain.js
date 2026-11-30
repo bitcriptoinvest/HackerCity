@@ -717,10 +717,16 @@ async function revealPendingBox(c,receipt,randomnessKey,kind,progress){
  const [ra,rr]=await c.r.getMultipleAccountsInfo([request,receipt],'confirmed');
  if(!ra||!ra.owner.equals(c.program)||ra.data.length!==144||!equal(ra.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(ra.data.slice(8,40)).equals(receipt)||!pk(ra.data.slice(112,144)).equals(randomnessKey)||!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Pedido inválido');
  if(rr.data[58]===1){await displayBoxItem(c,item,kind);return;}
- const randomness=new sb.Randomness(queue.program,randomnessKey);let ix;
- for(let i=0;i<4;i++){try{progress('Consultando oráculo...');ix=await randomness.revealIx(c.owner);break;}catch(err){if(i===3)throw err;await new Promise(r=>setTimeout(r,1500));}}
+ const oracle=await c.r.getAccountInfo(randomnessKey,'confirmed');
+ if(!oracle||oracle.owner.toString()!==SB_PID||oracle.data.length!==408||!equal(oracle.data.slice(0,8),Uint8Array.of(10,66,229,135,220,239,217,114))||!pk(oracle.data.slice(40,72)).equals(pk(SB_QUEUE)))throw Error('Conta do oráculo inválida');
+ const view=d=>new DataView(d.buffer,d.byteOffset,d.byteLength),seed=view(oracle.data).getBigUint64(104,true),revealSlot=view(oracle.data).getBigUint64(144,true);
+ if(seed!==view(ra.data).getBigUint64(40,true)||!equal(oracle.data.slice(72,104),ra.data.slice(48,80))||!equal(oracle.data.slice(112,144),ra.data.slice(80,112)))throw Error('Compromisso do oráculo foi alterado; não será realizado um novo sorteio.');
  const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
- await sbBoxTx(c,[ix,open],[],progress);await displayBoxItem(c,item,kind);
+ if(revealSlot>seed){progress('Recuperando resultado já revelado...');await sbBoxTx(c,[open],[],progress);}
+ else {const randomness=new sb.Randomness(queue.program,randomnessKey);let ix;
+ for(let i=0;i<4;i++){try{progress('Consultando oráculo...');ix=await randomness.revealIx(c.owner);break;}catch(err){if(i===3)throw err;await new Promise(r=>setTimeout(r,1500));}}
+ await sbBoxTx(c,[ix,open],[],progress);}
+ await displayBoxItem(c,item,kind);
 }
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-pending],[data-box-reveal]');if(!btn||busy)return;busy=true;btn.disabled=true;
