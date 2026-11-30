@@ -62,6 +62,8 @@ pub mod hc_store {
         link.referrer = ctx.accounts.referrer.owner;
         Ok(())
     }
+    // Quote arithmetic shared by future oracle-verified settlement.
+    // No payment instruction is enabled until the oracle is integrated.
     // Independent exchange inventory; no access to mining reserves.
     pub fn initialize_exchange(ctx: Context<InitializeExchange>, currency: u8) -> Result<()> {
         require!(ctx.accounts.config.paused, StoreError::Paused);
@@ -460,4 +462,26 @@ pub struct InitializeExchange<'info> {
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
     pub rent: Sysvar<'info, Rent>,
+}
+
+fn exchange_quote(lamports: u64, sol_usd_micro: u64, currency: u8) -> Result<(u64,u64)> {
+    require!(lamports > 0 && sol_usd_micro > 0 && currency < 2, StoreError::InvalidItem);
+    let multiplier = if currency == 0 { 10_000u128 } else { 1u128 };
+    let units = (lamports as u128).checked_mul(sol_usd_micro as u128)
+        .and_then(|n| n.checked_mul(multiplier)).ok_or(StoreError::Overflow)? / 1_000_000_000;
+    require!(units > 0 && units <= u64::MAX as u128, StoreError::Overflow);
+    let fee = lamports / 50 + u64::from(lamports % 50 != 0);
+    let total = lamports.checked_add(fee).ok_or(StoreError::Overflow)?;
+    Ok((units as u64,total))
+}
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    #[test] fn quote_and_fee() {
+        assert_eq!(exchange_quote(25_000_000,100_000_000,0).unwrap(),(25_000_000_000,25_500_000));
+        assert_eq!(exchange_quote(25_000_000,100_000_000,1).unwrap(),(2_500_000,25_500_000));
+        assert!(exchange_quote(0,100_000_000,0).is_err());
+        assert!(exchange_quote(1,0,0).is_err());
+        assert!(exchange_quote(u64::MAX,u64::MAX,0).is_err());
+    }
 }
