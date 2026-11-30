@@ -898,6 +898,50 @@ pub struct SwapSolInternal<'info> {
         assert!(amm_output(0,1000,100).is_none());
         assert!(amm_output(1000,1000,1).is_none());
     }
+
+    // These are arithmetic regression tests, not signed transaction tests.
+    #[test]
+    fn six_amm_routes_and_reserve_invariants() {
+        // HC/SOL and USDI/SOL pools, independent reserves in base units.
+        let pools = [(20_000_000u64, 100_000_000u64), (40_000_000u64, 80_000_000u64)];
+        for from in 0..3 {
+            for to in 0..3 {
+                if from == to { continue; }
+                let input = 100_000u64;
+                let legs: Vec<(usize, bool)> = if from == 2 {
+                    vec![(to, true)]
+                } else if to == 2 {
+                    vec![(from, false)]
+                } else {
+                    vec![(from, false), (to, true)]
+                };
+                let mut value = input;
+                for (k, sell_sol) in legs {
+                    let (sol, token) = pools[k];
+                    let (rin, rout) = if sell_sol { (sol, token) } else { (token, sol) };
+                    let (out, fee) = amm_output(rin, rout, value).unwrap();
+                    assert_eq!(fee, value / 50 + u64::from(value % 50 != 0));
+                    assert!(out > 0 && out < rout);
+                    assert!((rin as u128 + value as u128) * (rout - out) as u128
+                        >= rin as u128 * rout as u128);
+                    value = out;
+                }
+                assert!(value > 0);
+            }
+        }
+    }
+
+    #[test]
+    fn amm_rounding_and_boundary_inputs() {
+        assert_eq!(amm_output(1000, 1000, 50), Some((46, 1)));
+        assert_eq!(amm_output(1000, 1000, 51), Some((46, 2)));
+        assert_eq!(amm_output(1000, 0, 100), None);
+        assert_eq!(amm_output(1000, 1000, 0), None);
+        assert_eq!(amm_output(1000, 1, 100), None);
+        let (out, fee) = amm_output(u64::MAX, u64::MAX, u64::MAX).unwrap();
+        assert!(out > 0 && out < u64::MAX);
+        assert_eq!(fee, u64::MAX / 50 + 1);
+    }
  }
 
 #[derive(Accounts)]
