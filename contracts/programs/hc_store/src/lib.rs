@@ -857,3 +857,26 @@ pub struct SwapSolInternal<'info> {
     #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[currency]],bump,token::mint=mint,token::authority=config)] pub token_pool: Account<'info,TokenAccount>,
     pub token_program: Program<'info,Token>,
 }
+
+ // Constant-product AMM arithmetic. Fee retained in input reserve.
+ // Each pool must have independently accounted reserves.
+ fn amm_output(reserve_in:u64,reserve_out:u64,input:u64)->Option<(u64,u64)> {
+    if reserve_in==0 || reserve_out==0 || input==0 {return None;}
+    let fee=input/50+u64::from(input%50!=0);
+    let net=input.checked_sub(fee)? as u128;
+    let out=(reserve_out as u128).checked_mul(net)? / (reserve_in as u128+net);
+    if out==0 || out>=reserve_out as u128 {return None;}
+    Some((out as u64,fee))
+ }
+ #[cfg(test)]
+ mod amm_math_tests {
+    use super::*;
+    #[test]
+    fn constant_product_and_fee(){
+        let (out,fee)=amm_output(1000,1000,100).unwrap();
+        assert_eq!((out,fee),(89,2));
+        assert!(1100u128*(1000-out) as u128>=1_000_000);
+        assert!(amm_output(0,1000,100).is_none());
+        assert!(amm_output(1000,1000,1).is_none());
+    }
+ }
