@@ -487,11 +487,11 @@ function syncCityActors(p,owner){
 let hcWalletBalance=null;
 function paintChainHUD(){
  const p=cityChainPlayer;
- $('hc').textContent=hcWalletBalance!==null?amount(hcWalletBalance):'—';
+ $('hc').textContent=p?amount(p.hc):'—';
  $('usdi').textContent='—';
  $('playerAvatar').hidden=!p?.equipment.some(e=>e.active);
  $('playerStatus').textContent=p?p.equipment.filter(e=>e.active).length+' hackers · Devnet':'Conecte a carteira';
- $('hc').closest('.wallet').querySelector('small').textContent='HC CARTEIRA · DEVNET';
+ $('hc').closest('.wallet').querySelector('small').textContent='HC NO JOGO · DEVNET';
  $('usdi').closest('.wallet').querySelector('small').textContent='USDI · INDISPONÍVEL';
 }
 const localRefresh=refresh;refresh=function(){localRefresh();paintChainHUD();};
