@@ -182,6 +182,18 @@ pub mod hc_store {
         item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
         Ok(())
     }
+    // Deposit actual HC into the canonical reserve and credit the player atomically.
+    pub fn deposit_hc(ctx: Context<DepositHc>, amount: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        require!(amount > 0, StoreError::InvalidItem);
+        token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+            to: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.owner.to_account_info(),
+        }), amount, 6)?;
+        let p = &mut ctx.accounts.player;
+        p.internal_hc = p.internal_hc.checked_add(amount).ok_or(StoreError::Overflow)?;
+        Ok(())
+    }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
@@ -488,4 +500,15 @@ mod exchange_tests {
         assert!(exchange_quote(1,0,0).is_err());
         assert!(exchange_quote(u64::MAX,u64::MAX,0).is_err());
     }
+}
+
+#[derive(Accounts)]
+pub struct DepositHc<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, token::mint=mint, token::authority=owner)] pub source: Account<'info, TokenAccount>,
+    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
 }
