@@ -319,11 +319,11 @@ body.addEventListener('click',async e=>{
  try{
  if(!isCreator())throw Error('Carteira não autorizada.');
  const zip=document.getElementById('hcUpgradeZip').files[0];
- if(!zip||zip.size!==135019)throw Error('Selecione o novo ZIP oficial.');
+ if(!zip||zip.size!==158403)throw Error('Selecione o novo ZIP oficial.');
  const program=pk('7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'),owner=pk(cfg.creator),r=rpc(),loader=pk('BPFLoaderUpgradeab1e11111111111111111111111');
  const archive=new Uint8Array(await zip.arrayBuffer());
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',archive)),n=>n.toString(16).padStart(2,'0')).join('');
- if(digest!=='bde1e742ee29cb5e9b75f0a5d36d23b6704c5d7098d1c0a9783cc01e142eaa35')throw Error('ZIP não oficial.');
+ if(digest!=='1e1e066c7e82f7ef28e823291aa0511d9970dc2931f9fb0b3758eb75c8d588df')throw Error('ZIP não oficial.');
  const v=new DataView(archive.buffer);let elf;
  for(let i=0;i+46<=archive.length;i++){
  if(v.getUint32(i,true)!==0x02014b50)continue;
@@ -344,7 +344,7 @@ body.addEventListener('click',async e=>{
  const extra=Math.max(0,max-(pdAccount.data.length-45));
 
  const [br,pr,dr,balance]=await Promise.all([r.getMinimumBalanceForRentExemption(37+max),r.getMinimumBalanceForRentExemption(36),r.getMinimumBalanceForRentExemption(45+max),r.getBalance(owner)]);
- const storageKey='hc-upgrade-deposit-buffer-'+program.toBase58();
+ const storageKey='hc-upgrade-variable-quote-buffer-'+program.toBase58();
  const saved=document.getElementById('hcUpgradeResume')?.value.trim()||localStorage.getItem(storageKey);
  let existing=null;
  if(saved){
