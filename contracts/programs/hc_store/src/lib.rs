@@ -39,6 +39,7 @@ pub mod hc_store {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         require!(slot < 16 && hacker < 5 && laptop < 5, StoreError::InvalidEquipment);
         let p = &mut ctx.accounts.player;
+        require!(!p.equipment[slot as usize].active, StoreError::InvalidEquipment);
         settle(p, Clock::get()?.unix_timestamp)?;
         p.equipment[slot as usize] = Equipment { active: true, hacker, laptop }; Ok(())
     }
@@ -54,12 +55,14 @@ pub mod hc_store {
         Ok(())
     }
     // Immutable, single-level referral; both parties must be registered.
-    pub fn bind_referral(ctx: Context<BindReferral>) -> Result<()> {
+    pub fn bind_referral(_ctx: Context<BindReferral>) -> Result<()> { Err(error!(StoreError::InvalidItem)) }
+    // A referral is bound only during creation of a new player account.
+    pub fn register_referred(ctx: Context<RegisterReferred>) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
-        require_keys_neq!(ctx.accounts.owner.key(), ctx.accounts.referrer.owner, StoreError::InvalidDestinations);
-        let link = &mut ctx.accounts.referral;
-        link.owner = ctx.accounts.owner.key();
-        link.referrer = ctx.accounts.referrer.owner;
+        require_keys_neq!(ctx.accounts.owner.key(),ctx.accounts.referrer.owner,StoreError::InvalidDestinations);
+        let p=&mut ctx.accounts.player;
+        p.owner=ctx.accounts.owner.key();p.config=ctx.accounts.config.key();p.last_update=Clock::get()?.unix_timestamp;
+        ctx.accounts.referral.owner=p.owner;ctx.accounts.referral.referrer=ctx.accounts.referrer.owner;
         Ok(())
     }
     // Quote arithmetic shared by future oracle-verified settlement.
@@ -201,6 +204,8 @@ pub mod hc_store {
         let request=&mut ctx.accounts.request;
         request.receipt=receipt.key(); request.seed=sb.seed; request.hash=sb.hash; request.oracle=sb.oracle;
         request.randomness=ctx.accounts.randomness.key();
+        request.referrer=if referred {ctx.accounts.affiliate.owner} else {Pubkey::default()};
+        request.commission=affiliate;
         Ok(())
     }
     pub fn reveal_box_random(ctx: Context<RevealBoxRandom>) -> Result<()> {
@@ -965,7 +970,7 @@ pub struct BuyBoxRandom<'info> {
     #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
     /// CHECK: pinned Switchboard owner, queue, discriminator and data checked in handler.
     pub randomness: UncheckedAccount<'info>,
-    #[account(init,payer=owner,space=8+32+8+32+32+32,seeds=[b"box-random",randomness.key().as_ref()],bump)]
+    #[account(init,payer=owner,space=8+32+8+32+32+32+32+8,seeds=[b"box-random",randomness.key().as_ref()],bump)]
     pub request:Account<'info,BoxRandomRequest>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
@@ -973,7 +978,7 @@ pub struct BuyBoxRandom<'info> {
 
 
 #[account]
-pub struct BoxRandomRequest {pub receipt:Pubkey,pub seed:u64,pub hash:[u8;32],pub oracle:Pubkey,pub randomness:Pubkey}
+pub struct BoxRandomRequest {pub receipt:Pubkey,pub seed:u64,pub hash:[u8;32],pub oracle:Pubkey,pub randomness:Pubkey,pub referrer:Pubkey,pub commission:u64}
 #[derive(Accounts)]
 pub struct RevealBoxRandom<'info>{
     #[account(mut)]pub owner:Signer<'info>,
@@ -1009,4 +1014,14 @@ mod sb_layout_tests {
         let r=parse_switchboard(&d).unwrap();assert_eq!(r.seed,42);assert_eq!(r.reveal,43);assert_eq!(oracle_rarity(&r.value),Some(4));
         assert!(parse_switchboard(&d[..407]).is_err());
     }
+}
+
+#[derive(Accounts)]
+pub struct RegisterReferred<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(init,payer=owner,space=Player::SPACE,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(has_one=config,seeds=[b"player",config.key().as_ref(),referrer.owner.as_ref()],bump)] pub referrer:Account<'info,Player>,
+    #[account(init,payer=owner,space=72,seeds=[b"referral",config.key().as_ref(),owner.key().as_ref()],bump)] pub referral:Account<'info,Referral>,
+    pub system_program:Program<'info,System>,
 }
