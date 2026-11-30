@@ -698,7 +698,10 @@ body.addEventListener('click',async e=>{
  const out=document.getElementById('hcRecoveryStatus');btn.disabled=true;
  try{
  const c=await context(),P=solanaWeb3.PublicKey;
- if(!c.owner.equals(c.admin)||await c.r.getGenesisHash()!=='EtWTRABZaYq6iMfeYKouRu166VU2xqa1'||c.mint.toBase58()!=='J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua')throw Error('Somente administrador Devnet.');
+ if(!c.owner.equals(c.admin))throw Error('Carteira não corresponde ao administrador: '+c.owner.toBase58());
+ const genesis=await c.r.getGenesisHash();
+ if(!genesis.startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('RPC não identificado como Devnet: '+genesis);
+ if(c.mint.toBase58()!=='J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua')throw Error('Mint HC diferente do teste: '+c.mint.toBase58());
  const pda=(...seeds)=>P.findProgramAddressSync(seeds,c.program)[0];
  const vault=pda(enc('personal'),c.player.toBytes()),reserve=pda(enc('reserve'),c.config.toBytes()),receipt=pda(enc('migration-100k'),c.config.toBytes());
  if(await c.r.getAccountInfo(receipt,'confirmed'))throw Error('Migração já registrada. Atualize o saldo.');
