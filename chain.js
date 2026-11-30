@@ -518,7 +518,15 @@ body.addEventListener('click',async e=>{
  for(const x of items){const d=x.account.data, row=document.createElement('div');row.className='item';row.textContent=(d[40]===0?'Hacker':'Laptop')+' · '+['Comum','Raro','Épico','Lendário','Mítico'][d[41]]+' · '+(d[42]?'Equipado':'Disponível')+' · '+x.pubkey.toBase58();out.appendChild(row);}
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-data.market=['Caixas · Solana Devnet',()=>'<p>Caixa hacker: 10.000 HC ou 1 USDI. Caixa laptop: 25.000 HC ou 2,5 USDI. Taxa adicional de 2%.</p><p>Compras bloqueadas até o contrato de caixas e sorteio verificável estar disponível. Nenhum pagamento será solicitado.</p><button class="action" disabled>Comprar caixa hacker</button><button class="action" disabled>Comprar caixa laptop</button><div class="actions"><button class="action" data-open="chain">Meu inventário Solana</button></div>'];
+data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas ainda bloqueadas.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p>'];
+body.addEventListener('click',async e=>{
+ if(!e.target.closest('[data-referral-link]'))return;
+ const out=document.getElementById('hcReferralLink');if(!out)return;
+ try{const c=await context();if(!await load(c))throw Error('Cadastre sua carteira primeiro.');if(!out.isConnected||connected!==c.owner.toBase58())return;
+ const url=new URL(location.origin+location.pathname);url.searchParams.set('ref',c.owner.toBase58());out.textContent=url.href;
+ }catch(err){out.textContent=err.message;}
+});
+data.market=['Caixas · Solana Devnet',()=>'<p>Caixa hacker: 25.000 HC ou 2,5 USDI. Caixa laptop: 25.000 HC ou 2,5 USDI. Taxa adicional ainda em validação.</p><p>Compras bloqueadas até o contrato de caixas e sorteio verificável estar disponível. Nenhum pagamento será solicitado.</p><button class="action" disabled>Comprar caixa hacker</button><button class="action" disabled>Comprar caixa laptop</button><div class="actions"><button class="action" data-open="inventory">Meu inventário Solana</button><button class="action" data-open="referrals">Afiliados</button></div>'];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
