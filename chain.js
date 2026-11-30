@@ -535,7 +535,7 @@ body.addEventListener('click',async e=>{
  }catch(err){out.textContent=err.message;}finally{busy=false;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas ainda bloqueadas.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p><label for="hcReferrer">Carteira de quem convidou você</label><input id="hcReferrer" maxlength="44"><button class="action" data-referral-bind>Registrar indicação na Devnet</button><button class="action" data-referral-check>Consultar vínculo</button><p id="hcReferralStatus" role="status"></p>'];
+data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas ainda bloqueadas.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p>'+(new URLSearchParams(location.search).has('ref')?'<button class="action" data-referral-bind>Confirmar convite recebido</button>':'')+'<button class="action" data-referral-check>Consultar vínculo</button><p id="hcReferralStatus" role="status"></p>'];
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-referral-link]'))return;
  const out=document.getElementById('hcReferralLink');if(!out)return;
@@ -558,8 +558,8 @@ body.addEventListener('click',async e=>{
  }
  if(check){out.textContent='Nenhum afiliado registrado.';return;}
  if(!await load(c)||c.paused)throw Error('Cadastre sua carteira e aguarde a economia ativa.');
- const raw=document.getElementById('hcReferrer').value.trim()||new URLSearchParams(location.search).get('ref');
- if(!raw)throw Error('Informe a carteira do afiliado.');
+ const raw=new URLSearchParams(location.search).get('ref');
+ if(!raw)throw Error('Acesse o link de convite do afiliado.');
  const ref=new P(raw);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
  const [refPlayer]=P.findProgramAddressSync([enc('player'),c.config.toBytes(),ref.toBytes()],c.program);
  if(!await c.r.getAccountInfo(refPlayer,'confirmed'))throw Error('Afiliado não cadastrado.');
