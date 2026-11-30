@@ -808,5 +808,40 @@ body.addEventListener('click',async e=>{
  for(const x of entries){const p=document.createElement('div');p.className='item';p.textContent='+'+amount(x.n)+' '+dexNames[x.k]+' · Caixa '+x.receipt.toString().slice(0,12);out.append(p);}
  }catch(err){out.textContent=err.message;}finally{busy=false;b.disabled=false;}
 });
+
+ // Shop ownership is read from a separate on-chain PDA, never localStorage.
+ const hcShopCatalog=[['Kit de ferramentas',510n],['Servidor',1020n],['Laboratório adicional',2040n]];
+ const hcShopPanel=()=>'<h3>Equipamentos e infraestrutura · Devnet</h3><p>Compras com HC do saldo interno. Total inclui 2%; valor destinado à reserva HC. Itens de infraestrutura não alteram a mineração atual.</p>'+hcShopCatalog.map(([name,total],i)=>'<div class="item">'+name+' <strong>'+total+' HC</strong></div><button class="action" data-hc-shop-buy="'+i+'">Comprar</button>').join('')+'<button class="action" data-hc-shop-load>Consultar patrimônio na blockchain</button><p id="hcShopStatus" role="status">Conecte a carteira e consulte seu patrimônio.</p><button class="action" data-open="inventory">Inventário</button><button class="action" data-open="premium">Loja premium · SOL</button>';
+ data.shop=['Loja · Equipamentos',hcShopPanel];
+ const hcBasePanel=data.properties[1];data.properties[1]=()=>hcBasePanel()+'<button class="action" data-open="shop">Laboratório adicional e infraestrutura</button><button class="action" data-open="premium">Propriedades premium</button>';
+ const hcInventoryPanel=data.inventory[1];data.inventory[1]=()=>hcInventoryPanel()+'<button class="action" data-open="shop">Consultar kits, servidores e laboratório</button>';
+ async function hcShopRead(c,shop){
+   const a=await c.r.getAccountInfo(shop,'confirmed');if(!a)return null;
+   const d=a.data;if(!a.owner.equals(c.program)||d.length!==84||!equal(d.slice(0,8),await disc('account:ShopInventory'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Patrimônio inválido');
+   const v=new DataView(d.buffer,d.byteOffset,d.byteLength);return [v.getUint32(72,true),v.getUint32(76,true),v.getUint32(80,true)];
+ }
+ body.addEventListener('click',async e=>{
+   const b=e.target.closest('[data-hc-shop-buy],[data-hc-shop-load]');if(!b||busy)return;
+   const out=document.getElementById('hcShopStatus');if(!out)return;busy=true;b.disabled=true;
+   try{
+     const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')||!await load(c))throw Error('Conta Devnet registrada necessária');
+     const shop=dexP(c,enc('shop'),c.player.toBytes());let counts=await hcShopRead(c,shop);
+     if(b.hasAttribute('data-hc-shop-buy')){
+       if(c.paused)throw Error('Economia pausada');
+       const k=Number(b.dataset.hcShopBuy);if(!Number.isInteger(k)||k<0||k>=hcShopCatalog.length)throw Error('Item inválido');
+       if(k===2&&counts?.[2])throw Error('Laboratório já adquirido');
+       const [name,total]=hcShopCatalog[k],source=dexP(c,enc('personal'),c.player.toBytes()),reserve=dexP(c,enc('reserve'),c.config.toBytes());
+       const balance=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(balance.value.amount)<total*1000000n)throw Error('Saldo HC interno insuficiente');
+       const order=crypto.getRandomValues(new Uint8Array(8)),receipt=dexP(c,enc('shop-receipt'),c.player.toBytes(),order);
+       const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),w=x=>meta(x,false,true),system=meta(sys());
+       const ixs=[];if(!counts)ixs.push(await dexIx(c,'initialize_shop',[owner,config,player,w(shop),system]));
+       ixs.push(await dexIx(c,'purchase_shop',[owner,config,player,w(shop),meta(c.mint),w(source),w(reserve),w(receipt),meta(dexToken()),system],[k,...order]));
+       if(!confirm('Comprar '+name+' por '+total+' HC no total? Custos de rede adicionais em SOL.'))return;
+       const sig=await dexTx(c,ixs);counts=await hcShopRead(c,shop);if(!counts)throw Error('Compra enviada; consulte o recibo '+receipt.toString());
+       out.textContent='Compra confirmada: '+sig+' | ';
+     }else{out.textContent='';}
+     out.textContent+=hcShopCatalog.map(([name],i)=>name+': '+(counts?.[i]||0)).join(' · ');
+   }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
+ });
 })();
 
