@@ -84,6 +84,22 @@ pub mod hc_store {
         receipt.opened = true;
         Ok(())
     }
+    // Equip two owned inventory items in an unused mining slot.
+    pub fn equip_pair(ctx: Context<EquipPair>, slot: u8) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        require!(slot < 16, StoreError::InvalidEquipment);
+        let p = &mut ctx.accounts.player;
+        require!(!p.equipment[slot as usize].active, StoreError::InvalidEquipment);
+        let h = &mut ctx.accounts.hacker;
+        let l = &mut ctx.accounts.laptop;
+        require!(h.kind == 0 && l.kind == 1 && h.rarity < 5 && l.rarity < 5 && !h.equipped && !l.equipped, StoreError::InvalidEquipment);
+        require_keys_neq!(h.key(), l.key(), StoreError::InvalidEquipment);
+        settle(p, Clock::get()?.unix_timestamp)?;
+        p.equipment[slot as usize] = Equipment { active: true, hacker: h.rarity, laptop: l.rarity };
+        h.equipped = true;
+        l.equipped = true;
+        Ok(())
+    }
     // Purchase an unopened box. Opening is deliberately separate from payment.
     pub fn buy_box(ctx: Context<BuyBox>, kind: u8, currency: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
@@ -378,4 +394,13 @@ pub struct FulfillTestBox<'info> {
     #[account(mut, seeds=[b"box", config.key().as_ref(), box_receipt.owner.as_ref(), &box_receipt.order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
     #[account(init, payer=admin, space=8+32+3, seeds=[b"item", box_receipt.key().as_ref()], bump)] pub item: Account<'info, InventoryItem>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+pub struct EquipPair<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(mut, has_one=owner)] pub hacker: Account<'info, InventoryItem>,
+    #[account(mut, has_one=owner)] pub laptop: Account<'info, InventoryItem>,
 }
