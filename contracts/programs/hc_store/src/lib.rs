@@ -228,7 +228,12 @@ pub mod hc_store {
         let fee = amount / 50 + u64::from(amount % 50 != 0);
         require!(amount > fee, StoreError::InvalidItem);
         let treasury = ctx.accounts.treasury.to_account_info();
-        require_keys_neq!(owner.key(), treasury.key(), StoreError::InvalidDestinations);
+        if owner.key()==treasury.key() {
+            let after=owner.lamports().checked_add(amount).ok_or(StoreError::Overflow)?;
+            **wallet.try_borrow_mut_lamports()?=remaining;
+            **owner.try_borrow_mut_lamports()?=after;
+            return Ok(());
+        }
         **wallet.try_borrow_mut_lamports()? = remaining;
         let owner_after = owner.lamports().checked_add(amount-fee).ok_or(StoreError::Overflow)?;
         let treasury_after = treasury.lamports().checked_add(fee).ok_or(StoreError::Overflow)?;
@@ -262,6 +267,22 @@ pub mod hc_store {
         require!(ctx.accounts.config.paused, StoreError::Paused);
         require!(currency < 2, StoreError::InvalidItem);
         ctx.accounts.pool.owner = ctx.accounts.admin.key();
+        Ok(())
+    }
+    // Devnet administrator can recover donated pool liquidity only while paused.
+    pub fn withdraw_pool_liquidity(ctx: Context<WithdrawPoolLiquidity>, currency:u8, sol:u64, units:u64) -> Result<()> {
+        require!(ctx.accounts.config.paused && currency < 2, StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let pool=ctx.accounts.pool.to_account_info();
+        let admin=ctx.accounts.admin.to_account_info();
+        let remaining=pool.lamports().checked_sub(sol).ok_or(StoreError::InsufficientReserve)?;
+        require!(remaining>=Rent::get()?.minimum_balance(pool.data_len()) && units<=ctx.accounts.token_pool.amount, StoreError::InsufficientReserve);
+        let after=admin.lamports().checked_add(sol).ok_or(StoreError::Overflow)?;
+        **pool.try_borrow_mut_lamports()?=remaining;
+        **admin.try_borrow_mut_lamports()?=after;
+        let bump=[ctx.bumps.config];
+        let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        if units>0 {token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.token_pool.to_account_info(),to:ctx.accounts.destination.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),units,6)?;}
         Ok(())
     }
     pub fn swap_sol_internal(ctx: Context<SwapSolInternal>, currency: u8, sell_sol: bool, input: u64, minimum: u64) -> Result<()> {
@@ -882,4 +903,16 @@ pub struct BuyBoxInternal<'info> {
     #[account(init, payer=owner, space=8+32+3, seeds=[b"item", box_receipt.key().as_ref()], bump)] pub item: Account<'info, InventoryItem>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
+}
+
+#[derive(Accounts)]
+#[instruction(currency:u8)]
+pub struct WithdrawPoolLiquidity<'info>{
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(mut,seeds=[b"exchange-sol-v2",config.key().as_ref(),&[currency]],bump)] pub pool:Account<'info,PersonalSolWallet>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Account<'info,Mint>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[currency]],bump,token::mint=mint,token::authority=config)] pub token_pool:Account<'info,TokenAccount>,
+    #[account(mut,token::mint=mint,token::authority=admin)] pub destination:Account<'info,TokenAccount>,
+    pub token_program:Program<'info,Token>,
 }
