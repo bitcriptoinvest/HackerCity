@@ -104,18 +104,7 @@ pub mod hc_store {
     }
     // Devnet-only manual fulfillment by the official operator.
     // Not a random draw: paid box sales remain disabled until verifiable randomness is integrated.
-    pub fn fulfill_test_box(ctx: Context<FulfillTestBox>, rarity: u8) -> Result<()> {
-        require!(rarity < 5, StoreError::InvalidEquipment);
-        let receipt = &mut ctx.accounts.box_receipt;
-        require!(!receipt.opened, StoreError::InvalidEquipment);
-        let item = &mut ctx.accounts.item;
-        item.owner = receipt.owner;
-        item.kind = receipt.kind;
-        item.rarity = rarity;
-        item.equipped = false;
-        receipt.opened = true;
-        Ok(())
-    }
+    pub fn fulfill_test_box(_ctx:Context<FulfillTestBox>,_rarity:u8)->Result<()> {Err(error!(StoreError::InvalidItem))}
     // Equip two owned inventory items in an unused mining slot.
     pub fn equip_pair(ctx: Context<EquipPair>, slot: u8) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
@@ -151,9 +140,13 @@ pub mod hc_store {
     // Map an oracle's uniformly distributed bytes to exact rarity weights.
     // Reject 200..255 rather than introducing modulo bias.
     // This helper does not authenticate an oracle; callers must do that separately.
-    pub fn buy_box_internal(ctx: Context<BuyBoxInternal>, kind: u8, currency: u8, order: u64) -> Result<()> {
+    pub fn buy_box_internal(_ctx: Context<BuyBoxInternal>, _kind:u8,_currency:u8,_order:u64)->Result<()> {Err(error!(StoreError::InvalidItem))}
+    pub fn buy_box_random(ctx: Context<BuyBoxRandom>, kind: u8, currency: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
-        // Devnet test mint only; deterministic common reward, never a paid random draw.
+        let sb = read_switchboard(&ctx.accounts.randomness.to_account_info())?;
+        let slot=Clock::get()?.slot;
+        require!(sb.seed.checked_add(1)==Some(slot) && sb.reveal<sb.seed && sb.seed>0 && sb.oracle!=Pubkey::default(), StoreError::InvalidItem);
+        require_keys_eq!(sb.authority,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
         require!(currency < 2 && ctx.accounts.config.mint == anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let price = box_price(kind, currency)?;
         let config_key = ctx.accounts.config.key();
@@ -204,9 +197,23 @@ pub mod hc_store {
         }
         let receipt = &mut ctx.accounts.box_receipt;
         receipt.owner = owner_key; receipt.kind = kind; receipt.currency = currency;
-        receipt.order = order; receipt.price = price; receipt.opened = true;
-        let item = &mut ctx.accounts.item;
-        item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
+        receipt.order = order; receipt.price = price; receipt.opened = false;
+        let request=&mut ctx.accounts.request;
+        request.receipt=receipt.key(); request.seed=sb.seed; request.hash=sb.hash; request.oracle=sb.oracle;
+        request.randomness=ctx.accounts.randomness.key();
+        Ok(())
+    }
+    pub fn reveal_box_random(ctx: Context<RevealBoxRandom>) -> Result<()> {
+        let receipt=&mut ctx.accounts.box_receipt;
+        require!(!receipt.opened,StoreError::InvalidItem);
+        let sb=read_switchboard(&ctx.accounts.randomness.to_account_info())?;
+        let request=&ctx.accounts.request;
+        require!(sb.seed==request.seed && sb.hash==request.hash && sb.oracle==request.oracle && sb.reveal==Clock::get()?.slot && sb.reveal>sb.seed,StoreError::InvalidItem);
+        require_keys_eq!(sb.authority,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
+        let rarity=oracle_rarity(&sb.value).ok_or(StoreError::InvalidItem)?;
+        let item=&mut ctx.accounts.item;
+        item.owner=receipt.owner;item.kind=receipt.kind;item.rarity=rarity;item.equipped=false;
+        receipt.opened=true;
         Ok(())
     }
     // Personal custody is isolated from mining rewards.
@@ -936,5 +943,69 @@ mod oracle_rarity_tests {
         assert_eq!(oracle_rarity(&[255;32]),None);
         let mut data=[255;32];data[31]=99;
         assert_eq!(oracle_rarity(&data),Some(4));
+    }
+}
+
+#[derive(Accounts)]
+#[instruction(kind:u8,currency:u8,order:u64)]
+pub struct BuyBoxRandom<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    /// CHECK: canonical referral PDA and account contents checked in handler.
+    pub referral: UncheckedAccount<'info>,
+    /// CHECK: canonical USDI config validated for USDI purchases.
+    pub usdi: UncheckedAccount<'info>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, token::mint=mint, seeds=[if currency==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::authority=config)] pub source: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, constraint=ecosystem.owner == config.treasury @ StoreError::InvalidDestinations)] pub ecosystem: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint)] pub affiliate: Account<'info, TokenAccount>,
+    #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
+    /// CHECK: pinned Switchboard owner, queue, discriminator and data checked in handler.
+    pub randomness: UncheckedAccount<'info>,
+    #[account(init,payer=owner,space=8+32+8+32+32+32,seeds=[b"box-random",randomness.key().as_ref()],bump)]
+    pub request:Account<'info,BoxRandomRequest>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+
+#[account]
+pub struct BoxRandomRequest {pub receipt:Pubkey,pub seed:u64,pub hash:[u8;32],pub oracle:Pubkey,pub randomness:Pubkey}
+#[derive(Accounts)]
+pub struct RevealBoxRandom<'info>{
+    #[account(mut)]pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)]pub config:Account<'info,Config>,
+    #[account(mut,has_one=owner,seeds=[b"box",config.key().as_ref(),owner.key().as_ref(),&box_receipt.order.to_le_bytes()],bump)]pub box_receipt:Account<'info,BoxReceipt>,
+    /// CHECK: verified against the committed request and official oracle program.
+    pub randomness:UncheckedAccount<'info>,
+    #[account(seeds=[b"box-random",randomness.key().as_ref()],bump,has_one=randomness,constraint=request.receipt==box_receipt.key() @ StoreError::InvalidItem)]pub request:Account<'info,BoxRandomRequest>,
+    #[account(init,payer=owner,space=43,seeds=[b"item",box_receipt.key().as_ref()],bump)]pub item:Account<'info,InventoryItem>,
+    pub system_program:Program<'info,System>,
+}
+// Fixed Switchboard On-Demand RandomnessAccountData ABI: discriminator + repr(C) fields.
+// Fail closed on unknown versions; no browser-supplied random value.
+const SB_DEVNET:Pubkey=anchor_lang::solana_program::pubkey!("Aio4gaXjXzJNVLtzwtNVmSqGKpANtXhybbkhtAC94ji2");
+const SB_QUEUE:Pubkey=anchor_lang::solana_program::pubkey!("EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7");
+struct SbRoll{authority:Pubkey,hash:[u8;32],seed:u64,oracle:Pubkey,reveal:u64,value:[u8;32]}
+fn parse_switchboard(d:&[u8])->Result<SbRoll>{
+    require!(d.len()==408 && d[..8]==[10,66,229,135,220,239,217,114],StoreError::InvalidItem);
+    require_keys_eq!(Pubkey::new_from_array(d[40..72].try_into().unwrap()),SB_QUEUE,StoreError::InvalidItem);
+    Ok(SbRoll{authority:Pubkey::new_from_array(d[8..40].try_into().unwrap()),hash:d[72..104].try_into().unwrap(),seed:u64::from_le_bytes(d[104..112].try_into().unwrap()),oracle:Pubkey::new_from_array(d[112..144].try_into().unwrap()),reveal:u64::from_le_bytes(d[144..152].try_into().unwrap()),value:d[152..184].try_into().unwrap()})
+}
+fn read_switchboard(info:&AccountInfo)->Result<SbRoll>{
+    require_keys_eq!(*info.owner,SB_DEVNET,StoreError::InvalidItem);
+    parse_switchboard(&info.try_borrow_data()?)
+}
+#[cfg(test)]
+mod sb_layout_tests {
+    use super::*;
+    #[test]fn validates_layout_and_queue(){
+        let mut d=[0u8;408];assert!(parse_switchboard(&d).is_err());
+        d[..8].copy_from_slice(&[10,66,229,135,220,239,217,114]);assert!(parse_switchboard(&d).is_err());
+        d[40..72].copy_from_slice(SB_QUEUE.as_ref());d[104..112].copy_from_slice(&42u64.to_le_bytes());d[144..152].copy_from_slice(&43u64.to_le_bytes());d[152]=99;
+        let r=parse_switchboard(&d).unwrap();assert_eq!(r.seed,42);assert_eq!(r.reveal,43);assert_eq!(oracle_rarity(&r.value),Some(4));
+        assert!(parse_switchboard(&d[..407]).is_err());
     }
 }
