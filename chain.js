@@ -681,6 +681,7 @@ const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premium
 purchaseDevnet=async p=>run('purchase',p);
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-test-box]');if(!btn||busy)return;busy=true;btn.disabled=true;
+ let signature=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
  try{
  const c=await context(),P=solanaWeb3.PublicKey;
  if(c.paused||!await load(c))throw Error('Economia pausada ou jogador não cadastrado.');
@@ -698,11 +699,11 @@ body.addEventListener('click',async e=>{
  for(const o of [c.treasury,...(ref?[ref]:[])])tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(o),false,true),meta(o),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),meta(item,false,true),meta(token),meta(sys())],data:Uint8Array.from([...await disc('global:buy_box_internal'),kind,currency,...order])}));
  const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
- const expected=tx.serializeMessage(),signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
- const signature=await c.r.sendRawTransaction(signed.serialize()),result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Compra rejeitada: '+signature);
- const received=await c.r.getAccountInfo(item,'confirmed');if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Compra confirmada; consulte inventário: '+signature);
+ progress('Simulando compra na Devnet...');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error(JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));progress('Aguardando assinatura da Brave Wallet...');const expected=tx.serializeMessage(),signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ progress('Enviando transação...');signature=await c.r.sendRawTransaction(signed.serialize());progress('Aguardando confirmação: '+signature);const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Compra rejeitada: '+signature);
+ progress('Compra confirmada: '+signature);const received=await c.r.getAccountInfo(item,'confirmed');if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Compra confirmada; consulte inventário: '+signature);
  const reveal=document.createElement('div');reveal.setAttribute('role','status');reveal.style.cssText='position:fixed;inset:0;z-index:99999;background:#080b15ed;display:grid;place-content:center;text-align:center;color:#fff;font-size:24px;padding:24px';const title=document.createElement('h2');title.textContent='Abrindo caixa...';reveal.append(title);document.body.append(reveal);if(!matchMedia('(prefers-reduced-motion: reduce)').matches){title.animate([{transform:'scale(.7)',opacity:.4},{transform:'scale(1.15)',opacity:1},{transform:'scale(1)',opacity:1}],{duration:1000});await new Promise(r=>setTimeout(r,1000));}title.textContent=(kind===0?'Hacker':'Laptop')+' '+['Comum','Raro','Épico','Lendário','Mítico'][received.data[41]];const close=document.createElement('button');close.className='action';close.textContent='Ir ao inventário';close.onclick=()=>{reveal.remove();openPanel('inventory')};reveal.append(close);await syncWalletCity();
- }catch(err){toast(err.message||String(err));}finally{busy=false;btn.disabled=false;}
+ }catch(err){const msg=stage+' — '+(err.message||String(err))+(signature?'\nTXID: '+signature:'');status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase',err);toast(msg);}finally{busy=false;btn.disabled=false;}
 });
 
 
