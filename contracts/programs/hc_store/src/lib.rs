@@ -79,6 +79,33 @@ pub mod hc_store {
         require_keys_eq!(ctx.accounts.mint.key(), expected, StoreError::InvalidMint);
         Ok(())
     }
+    // Devnet operator quote, not a decentralized oracle. Expires after 60 seconds.
+    pub fn publish_test_quote(ctx: Context<PublishTestQuote>, sol_usd_micro: u64) -> Result<()> {
+        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        require!(sol_usd_micro > 0, StoreError::InvalidItem);
+        ctx.accounts.quote.sol_usd_micro = sol_usd_micro;
+        ctx.accounts.quote.timestamp = Clock::get()?.unix_timestamp;
+        Ok(())
+    }
+    pub fn initialize_test_quote(ctx: Context<InitializeTestQuote>) -> Result<()> {
+        Ok(())
+    }
+    pub fn exchange_buy_test(ctx: Context<ExchangeBuyTest>, currency: u8, lamports: u64, min_units: u64, max_total: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let age = Clock::get()?.unix_timestamp.saturating_sub(ctx.accounts.quote.timestamp);
+        require!((0..=60).contains(&age), StoreError::InvalidItem);
+        let (units,total) = exchange_quote(lamports,ctx.accounts.quote.sol_usd_micro,currency)?;
+        require!(units >= min_units && min_units > 0 && total <= max_total && ctx.accounts.vault.amount >= units, StoreError::InsufficientReserve);
+        require_keys_neq!(ctx.accounts.owner.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
+        system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(), Transfer {from:ctx.accounts.owner.to_account_info(),to:ctx.accounts.treasury.to_account_info()}),total)?;
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from:ctx.accounts.vault.to_account_info(), mint:ctx.accounts.mint.to_account_info(),to:ctx.accounts.destination.to_account_info(),authority:ctx.accounts.config.to_account_info(),
+        }, &[seeds]),units,6)?;
+        Ok(())
+    }
     // Separate USDI mint and vault; existing Config and Player layouts are unchanged.
     pub fn initialize_usdi(ctx: Context<InitializeUsdi>) -> Result<()> {
         require!(ctx.accounts.config.paused, StoreError::Paused);
@@ -578,4 +605,33 @@ pub struct MigrateCreatorDeposit<'info> {
     #[account(init, payer=owner, space=40, seeds=[b"migration-100k", config.key().as_ref()], bump)] pub migration: Account<'info, DepositMigration>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
+}
+
+#[account]
+pub struct TestQuote { pub sol_usd_micro: u64, pub timestamp: i64 }
+#[derive(Accounts)]
+pub struct InitializeTestQuote<'info> {
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(init,payer=admin,space=24,seeds=[b"test-quote",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    pub system_program: Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct PublishTestQuote<'info> {
+    #[account(address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(mut,seeds=[b"test-quote",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+}
+#[derive(Accounts)]
+#[instruction(currency:u8)]
+pub struct ExchangeBuyTest<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(has_one=treasury,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(seeds=[b"test-quote",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint: Account<'info,Mint>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[currency]],bump,token::mint=mint,token::authority=config)] pub vault: Account<'info,TokenAccount>,
+    #[account(mut,token::mint=mint,token::authority=owner)] pub destination: Account<'info,TokenAccount>,
+    #[account(mut)] pub treasury: SystemAccount<'info>,
+    pub token_program: Program<'info,Token>,
+    pub system_program: Program<'info,System>,
 }
