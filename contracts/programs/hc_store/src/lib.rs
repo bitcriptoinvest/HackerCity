@@ -132,7 +132,8 @@ pub mod hc_store {
     // Purchase an unopened box. Opening is deliberately separate from payment.
     pub fn buy_box(ctx: Context<BuyBox>, kind: u8, currency: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
-        require!(BOX_SALES_ENABLED, StoreError::Paused);
+        // Devnet test mint only; deterministic common reward, never a paid random draw.
+        require!(currency == 0 && ctx.accounts.config.mint == anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let price = box_price(kind, currency)?;
         let config_key = ctx.accounts.config.key();
         let owner_key = ctx.accounts.owner.key();
@@ -176,7 +177,9 @@ pub mod hc_store {
         }
         let receipt = &mut ctx.accounts.box_receipt;
         receipt.owner = owner_key; receipt.kind = kind; receipt.currency = currency;
-        receipt.order = order; receipt.price = price; receipt.opened = false;
+        receipt.order = order; receipt.price = price; receipt.opened = true;
+        let item = &mut ctx.accounts.item;
+        item.owner = owner_key; item.kind = kind; item.rarity = 0; item.equipped = false;
         Ok(())
     }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
@@ -407,11 +410,12 @@ pub struct BuyBox<'info> {
     #[account(mut, token::mint=mint, constraint=ecosystem.owner == config.treasury @ StoreError::InvalidDestinations)] pub ecosystem: Account<'info, TokenAccount>,
     #[account(mut, token::mint=mint)] pub affiliate: Account<'info, TokenAccount>,
     #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
+    #[account(init, payer=owner, space=8+32+3, seeds=[b"item", box_receipt.key().as_ref()], bump)] pub item: Account<'info, InventoryItem>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
 }
 
-const BOX_SALES_ENABLED: bool = false;
+
 #[account]
 pub struct InventoryItem {
     pub owner: Pubkey, pub kind: u8, pub rarity: u8, pub equipped: bool,
