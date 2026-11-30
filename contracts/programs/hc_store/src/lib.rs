@@ -428,6 +428,8 @@ pub mod hc_store {
     pub fn purchase(ctx: Context<Purchase>, item: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let price = price_for(item)?;
+        // Permanent premium items may only be purchased once. VIP receipts are renewable.
+        require!(item == 6 || ctx.accounts.player.premium[item as usize] == 0, StoreError::InvalidItem);
         require_keys_neq!(ctx.accounts.buyer.key(), ctx.accounts.buyback.key(), StoreError::InvalidDestinations);
         require_keys_neq!(ctx.accounts.buyer.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
         let buyback = price * 80 / 100; let treasury = price - buyback + game_fee(price);
