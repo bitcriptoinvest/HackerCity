@@ -518,13 +518,40 @@ body.addEventListener('click',async e=>{
  for(const x of items){const d=x.account.data, row=document.createElement('div');row.className='item';row.textContent=(d[40]===0?'Hacker':'Laptop')+' · '+['Comum','Raro','Épico','Lendário','Mítico'][d[41]]+' · '+(d[42]?'Equipado':'Disponível')+' · '+x.pubkey.toBase58();out.appendChild(row);}
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas ainda bloqueadas.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p>'];
+data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas ainda bloqueadas.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p><label for="hcReferrer">Carteira de quem convidou você</label><input id="hcReferrer" maxlength="44"><button class="action" data-referral-bind>Registrar indicação na Devnet</button><button class="action" data-referral-check>Consultar vínculo</button><p id="hcReferralStatus" role="status"></p>'];
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-referral-link]'))return;
  const out=document.getElementById('hcReferralLink');if(!out)return;
  try{const c=await context();if(!await load(c))throw Error('Cadastre sua carteira primeiro.');if(!out.isConnected||connected!==c.owner.toBase58())return;
  const url=new URL(location.origin+location.pathname);url.searchParams.set('ref',c.owner.toBase58());out.textContent=url.href;
  }catch(err){out.textContent=err.message;}
+});
+body.addEventListener('click',async e=>{
+ const bind=e.target.closest('[data-referral-bind]'),check=e.target.closest('[data-referral-check]');
+ if((!bind&&!check)||busy)return;
+ const out=document.getElementById('hcReferralStatus');if(!out)return;
+ busy=true;
+ try{
+ const c=await context(),P=solanaWeb3.PublicKey;
+ const [link]=P.findProgramAddressSync([enc('referral'),c.config.toBytes(),c.owner.toBytes()],c.program);
+ const existing=await c.r.getAccountInfo(link,'confirmed');
+ if(existing){
+ if(!existing.owner.equals(c.program)||existing.data.length!==72||!equal(existing.data.slice(0,8),await disc('account:Referral'))||!new P(existing.data.slice(8,40)).equals(c.owner))throw Error('Registro de indicação inválido.');
+ out.textContent='Afiliado registrado: '+new P(existing.data.slice(40,72)).toBase58();return;
+ }
+ if(check){out.textContent='Nenhum afiliado registrado.';return;}
+ if(!await load(c)||c.paused)throw Error('Cadastre sua carteira e aguarde a economia ativa.');
+ const raw=document.getElementById('hcReferrer').value.trim()||new URLSearchParams(location.search).get('ref');
+ if(!raw)throw Error('Informe a carteira do afiliado.');
+ const ref=new P(raw);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
+ const [refPlayer]=P.findProgramAddressSync([enc('player'),c.config.toBytes(),ref.toBytes()],c.program);
+ if(!await c.r.getAccountInfo(refPlayer,'confirmed'))throw Error('Afiliado não cadastrado.');
+ if(!confirm('Registrar permanentemente o afiliado '+ref.toBase58()+'? Requer contrato atualizado e taxas de rede Devnet.'))return;
+ await send(c,'bind_referral',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(refPlayer),meta(link,false,true),meta(sys())]);
+ const saved=await c.r.getAccountInfo(link,'confirmed');
+ if(!saved||!saved.owner.equals(c.program)||saved.data.length!==72||!equal(saved.data.slice(0,8),await disc('account:Referral'))||!new P(saved.data.slice(40,72)).equals(ref))throw Error('Vínculo ainda não confirmado.');
+ out.textContent='Indicação confirmada: '+ref.toBase58();
+ }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
 data.market=['Caixas · Solana Devnet',()=>'<p>Caixa hacker: 25.000 HC ou 2,5 USDI. Caixa laptop: 25.000 HC ou 2,5 USDI. Taxa adicional ainda em validação.</p><p>Compras bloqueadas até o contrato de caixas e sorteio verificável estar disponível. Nenhum pagamento será solicitado.</p><button class="action" disabled>Comprar caixa hacker</button><button class="action" disabled>Comprar caixa laptop</button><div class="actions"><button class="action" data-open="inventory">Meu inventário Solana</button><button class="action" data-open="referrals">Afiliados</button></div>'];
 function showChainDetails(p,c){
