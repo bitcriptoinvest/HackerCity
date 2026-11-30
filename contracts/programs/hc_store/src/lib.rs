@@ -262,6 +262,36 @@ pub mod hc_store {
         }
         Ok(())
     }
+    pub fn initialize_sol_pool(ctx: Context<InitializeSolPool>) -> Result<()> {
+        require!(ctx.accounts.config.paused, StoreError::Paused);
+        ctx.accounts.pool.owner = ctx.accounts.admin.key();
+        Ok(())
+    }
+    pub fn swap_sol_internal(ctx: Context<SwapSolInternal>, currency: u8, sell_sol: bool, input: u64, minimum: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused && currency < 2, StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let age = Clock::get()?.unix_timestamp.saturating_sub(ctx.accounts.quote.timestamp);
+        require!((0..=60).contains(&age), StoreError::InvalidItem);
+        let (from,to) = if sell_sol {(2,currency)} else {(currency,2)};
+        let (output,_) = internal_swap_quote(input,from,to,ctx.accounts.quote.sol_usd_micro,ctx.accounts.quote.hc_sol_lamports_per_token)?;
+        require!(minimum > 0 && output >= minimum, StoreError::InvalidItem);
+        let (sol_source,sol_dest,sol_amount,token_source,token_dest,token_amount,available) = if sell_sol {
+            (ctx.accounts.wallet.to_account_info(),ctx.accounts.pool.to_account_info(),input,ctx.accounts.token_pool.to_account_info(),ctx.accounts.personal.to_account_info(),output,ctx.accounts.token_pool.amount)
+        } else {
+            (ctx.accounts.pool.to_account_info(),ctx.accounts.wallet.to_account_info(),output,ctx.accounts.personal.to_account_info(),ctx.accounts.token_pool.to_account_info(),input,ctx.accounts.personal.amount)
+        };
+        let remaining = sol_source.lamports().checked_sub(sol_amount).ok_or(StoreError::InsufficientReserve)?;
+        require!(remaining >= Rent::get()?.minimum_balance(sol_source.data_len()) && available >= token_amount, StoreError::InsufficientReserve);
+        let dest_after = sol_dest.lamports().checked_add(sol_amount).ok_or(StoreError::Overflow)?;
+        **sol_source.try_borrow_mut_lamports()? = remaining;
+        **sol_dest.try_borrow_mut_lamports()? = dest_after;
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked {
+            from:token_source,to:token_dest,mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()
+        }, &[seeds]),token_amount,6)?;
+        Ok(())
+    }
     pub fn swap_tokens_internal(ctx: Context<SwapTokensInternal>, from: u8, to: u8, input: u64, minimum: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused && from < 2 && to < 2 && from != to, StoreError::InvalidItem);
         require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
@@ -803,5 +833,27 @@ pub struct SwapTokensInternal<'info> {
     #[account(mut,seeds=[if to==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::mint=mint_out,token::authority=config)] pub destination: Account<'info,TokenAccount>,
     #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[from]],bump,token::mint=mint_in,token::authority=config)] pub pool_in: Account<'info,TokenAccount>,
     #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[to]],bump,token::mint=mint_out,token::authority=config)] pub pool_out: Account<'info,TokenAccount>,
+    pub token_program: Program<'info,Token>,
+}
+
+#[derive(Accounts)]
+pub struct InitializeSolPool<'info> {
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(init,payer=admin,space=40,seeds=[b"exchange-sol",config.key().as_ref()],bump)] pub pool: Account<'info,PersonalSolWallet>,
+    pub system_program: Program<'info,System>,
+}
+#[derive(Accounts)]
+#[instruction(currency:u8)]
+pub struct SwapSolInternal<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Account<'info,Player>,
+    #[account(seeds=[b"test-quote-v2",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    #[account(mut,has_one=owner,seeds=[b"personal-sol",player.key().as_ref()],bump)] pub wallet: Account<'info,PersonalSolWallet>,
+    #[account(mut,seeds=[b"exchange-sol",config.key().as_ref()],bump)] pub pool: Account<'info,PersonalSolWallet>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint: Account<'info,Mint>,
+    #[account(mut,seeds=[if currency==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub personal: Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[currency]],bump,token::mint=mint,token::authority=config)] pub token_pool: Account<'info,TokenAccount>,
     pub token_program: Program<'info,Token>,
 }
