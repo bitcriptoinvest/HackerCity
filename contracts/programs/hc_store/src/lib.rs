@@ -240,6 +240,28 @@ pub mod hc_store {
         **treasury.try_borrow_mut_lamports()? = treasury_after;
         Ok(())
     }
+    pub fn initialize_personal_usdi(_ctx: Context<InitializePersonalUsdi>) -> Result<()> { Ok(()) }
+    pub fn deposit_usdi(ctx: Context<PersonalUsdi>, amount: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused && amount > 0, StoreError::InvalidItem);
+        token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.external.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+            to: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.owner.to_account_info(),
+        }), amount, 6)
+    }
+    pub fn withdraw_usdi(ctx: Context<PersonalUsdi>, amount: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let fee = amount / 50 + u64::from(amount % 50 != 0);
+        require!(amount > fee && ctx.accounts.vault.amount >= amount, StoreError::InsufficientReserve);
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        for (to, units) in [(ctx.accounts.external.to_account_info(), amount-fee), (ctx.accounts.reserve.to_account_info(), fee)] {
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+                from: ctx.accounts.vault.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+                to, authority: ctx.accounts.config.to_account_info(),
+            }, &[seeds]), units, 6)?;
+        }
+        Ok(())
+    }
     pub fn initialize_personal(ctx: Context<InitializePersonal>) -> Result<()> {
         Ok(())
     }
@@ -684,4 +706,29 @@ pub struct PersonalSol<'info> {
     #[account(mut,has_one=owner,seeds=[b"personal-sol",player.key().as_ref()],bump)] pub wallet: Account<'info,PersonalSolWallet>,
     #[account(mut)] pub treasury: SystemAccount<'info>,
     pub system_program: Program<'info,System>,
+}
+
+#[derive(Accounts)]
+pub struct InitializePersonalUsdi<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Account<'info,Player>,
+    #[account(has_one=mint,seeds=[b"usdi",config.key().as_ref()],bump)] pub usdi: Account<'info,UsdiConfig>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint: Account<'info,Mint>,
+    #[account(init,payer=owner,seeds=[b"personal-usdi",player.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub vault: Account<'info,TokenAccount>,
+    pub token_program: Program<'info,Token>,
+    pub system_program: Program<'info,System>,
+    pub rent: Sysvar<'info,Rent>,
+}
+#[derive(Accounts)]
+pub struct PersonalUsdi<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Account<'info,Player>,
+    #[account(has_one=mint,seeds=[b"usdi",config.key().as_ref()],bump)] pub usdi: Account<'info,UsdiConfig>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint: Account<'info,Mint>,
+    #[account(mut,token::mint=mint,token::authority=owner)] pub external: Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"personal-usdi",player.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub vault: Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"reserve-usdi",config.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub reserve: Account<'info,TokenAccount>,
+    pub token_program: Program<'info,Token>,
 }
