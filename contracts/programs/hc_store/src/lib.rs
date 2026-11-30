@@ -195,6 +195,21 @@ pub mod hc_store {
         }), amount, 6)?;
         Ok(())
     }
+    // One-time Devnet correction, authorized by the original depositor.
+    // Historical transfer must be independently verified before signing.
+    pub fn migrate_creator_deposit(ctx: Context<MigrateCreatorDeposit>) -> Result<()> {
+        require_keys_eq!(ctx.accounts.mint.key(), anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let amount = 100_000_000_000u64;
+        require!(ctx.accounts.reserve.amount >= amount, StoreError::InsufficientReserve);
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.reserve.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+            to: ctx.accounts.vault.to_account_info(), authority: ctx.accounts.config.to_account_info(),
+        }, &[seeds]), amount, 6)?;
+        ctx.accounts.migration.owner = ctx.accounts.owner.key();
+        Ok(())
+    }
     pub fn withdraw_personal(ctx: Context<WithdrawPersonal>, amount: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let fee = amount / 50 + u64::from(amount % 50 != 0);
@@ -548,4 +563,19 @@ pub struct WithdrawPersonal<'info> {
     #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub reserve: Account<'info, TokenAccount>,
     #[account(mut, token::mint=mint, token::authority=owner)] pub destination: Account<'info, TokenAccount>,
     pub token_program: Program<'info, Token>,
+}
+
+#[account]
+pub struct DepositMigration { pub owner: Pubkey }
+#[derive(Accounts)]
+pub struct MigrateCreatorDeposit<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint, constraint=config.admin == owner.key())] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub reserve: Account<'info, TokenAccount>,
+    #[account(mut, seeds=[b"personal", player.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(init, payer=owner, space=40, seeds=[b"migration-100k", config.key().as_ref()], bump)] pub migration: Account<'info, DepositMigration>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
 }
