@@ -208,8 +208,9 @@ pub mod hc_store {
         require!(!receipt.opened,StoreError::InvalidItem);
         let sb=read_switchboard(&ctx.accounts.randomness.to_account_info())?;
         let request=&ctx.accounts.request;
-        require!(sb.seed==request.seed && sb.hash==request.hash && sb.oracle==request.oracle && sb.reveal==Clock::get()?.slot && sb.reveal>sb.seed,StoreError::InvalidItem);
+        require!(sb.seed==request.seed && sb.hash==request.hash && sb.oracle==request.oracle && sb.reveal<=Clock::get()?.slot && sb.reveal>sb.seed,StoreError::InvalidItem);
         require_keys_eq!(sb.authority,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
+        // The stored commitment must match exactly, even when settlement resumes later.
         let rarity=oracle_rarity(&sb.value).ok_or(StoreError::InvalidItem)?;
         let item=&mut ctx.accounts.item;
         item.owner=receipt.owner;item.kind=receipt.kind;item.rarity=rarity;item.equipped=false;
