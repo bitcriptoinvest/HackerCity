@@ -503,7 +503,7 @@ const chainControls=()=>'<div class="actions"><button class="action" data-chain=
 const chainView=()=>'<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus">Conecte a carteira e recupere o progresso.</p><div id="hcChainDetails"></div>'+chainControls();
 data.chain[1]=chainView;
 data.servers=['Mineração · Solana Devnet',chainView];
-data.inventory=['Inventário · Solana Devnet',()=>chainView()+'<h3>Equipamentos individuais</h3><button class="action" data-inventory-load>Consultar inventário na blockchain</button><div id="hcInventoryItems" role="status"></div>'];
+data.inventory=['Inventário · Solana Devnet',()=>'<p>Equipamentos adquiridos na Solana Devnet.</p><h3>Equipamentos individuais</h3><button class="action" data-inventory-load>Consultar inventário na blockchain</button><div id="hcInventoryItems" role="status"></div>'];
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-inventory-load]')||busy)return;
  const out=document.getElementById('hcInventoryItems');if(!out)return;
@@ -578,7 +578,7 @@ function showChainDetails(p,c){
  el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b>'+amount(rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+ (c.paused?'Economia pausada':'Economia ativa')+'</p>'+active.map(e=>'<div class="item">Slot '+e.i+' · Hacker '+rarityNames[e.hacker]+' · Laptop '+rarityNames[e.laptop]+'</div>').join('');
  const tick=()=>{const target=document.getElementById('hcChainEstimate');if(!target||!el.isConnected)return;const elapsed=BigInt(Math.max(0,Math.min(28800,Math.floor(Date.now()/1000)-Number(p.last))));target.textContent=amount(p.pending+(rate*elapsed+p.remainder)/3600n)+' HC';setTimeout(tick,1000);};tick();
 }
-data.profile[1]=()=>'<p>Hackers confirmados na Solana.</p>'+Array.from({length:actors.filter(a=>!a.vehicle).length},(_,i)=>'<div class="item">Hacker '+(i+1)+' <button class="action" data-action="select:'+i+'">Selecionar</button></div>').join('')+chainControls();
+data.profile[1]=()=>'<p>Hackers confirmados na Solana.</p>'+Array.from({length:actors.filter(a=>!a.vehicle).length},(_,i)=>'<div class="item">Hacker '+(i+1)+' <button class="action" data-action="select:'+i+'">Selecionar</button></div>').join('')+'<p>Gerencie os equipamentos pelo inventário.</p><button class="action" data-open="inventory">Abrir inventário</button>';
 const oldWallet=data.wallet[1];data.wallet[1]=()=>oldWallet()+`<div class="actions"><button class="action" data-open="chain">Progresso Solana</button>${isCreator()?'<button class="action" data-open="admin">Painel administrativo</button>':''}</div>`;
 async function claimHC(c){
  if(c.mint.equals(sys()))throw Error('Mint não registrado.');
