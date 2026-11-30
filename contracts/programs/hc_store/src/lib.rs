@@ -98,6 +98,18 @@ pub mod hc_store {
         p.equipment[slot as usize] = Equipment { active: true, hacker: h.rarity, laptop: l.rarity };
         h.equipped = true;
         l.equipped = true;
+        ctx.accounts.assignment.hacker = h.key();
+        ctx.accounts.assignment.laptop = l.key();
+        Ok(())
+    }
+    pub fn unequip_pair(ctx: Context<UnequipPair>, slot: u8) -> Result<()> {
+        require!(slot < 16, StoreError::InvalidEquipment);
+        let p = &mut ctx.accounts.player;
+        require!(p.equipment[slot as usize].active && ctx.accounts.hacker.equipped && ctx.accounts.laptop.equipped, StoreError::InvalidEquipment);
+        settle(p, Clock::get()?.unix_timestamp)?;
+        p.equipment[slot as usize] = Equipment::default();
+        ctx.accounts.hacker.equipped = false;
+        ctx.accounts.laptop.equipped = false;
         Ok(())
     }
     // Purchase an unopened box. Opening is deliberately separate from payment.
@@ -397,10 +409,26 @@ pub struct FulfillTestBox<'info> {
 }
 
 #[derive(Accounts)]
+#[instruction(slot: u8)]
 pub struct EquipPair<'info> {
-    pub owner: Signer<'info>,
+    #[account(mut)] pub owner: Signer<'info>,
     #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
     #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
     #[account(mut, has_one=owner)] pub hacker: Account<'info, InventoryItem>,
     #[account(mut, has_one=owner)] pub laptop: Account<'info, InventoryItem>,
+    #[account(init, payer=owner, space=8+64, seeds=[b"assignment", player.key().as_ref(), &[slot]], bump)] pub assignment: Account<'info, EquipmentAssignment>,
+    pub system_program: Program<'info, System>,
+}
+
+#[account]
+pub struct EquipmentAssignment { pub hacker: Pubkey, pub laptop: Pubkey }
+#[derive(Accounts)]
+#[instruction(slot: u8)]
+pub struct UnequipPair<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(mut, has_one=owner)] pub hacker: Account<'info, InventoryItem>,
+    #[account(mut, has_one=owner)] pub laptop: Account<'info, InventoryItem>,
+    #[account(mut, close=owner, has_one=hacker, has_one=laptop, seeds=[b"assignment", player.key().as_ref(), &[slot]], bump)] pub assignment: Account<'info, EquipmentAssignment>,
 }
