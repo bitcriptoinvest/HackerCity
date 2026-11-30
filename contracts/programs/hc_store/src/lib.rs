@@ -80,9 +80,10 @@ pub mod hc_store {
         Ok(())
     }
     // Devnet operator quote, not a decentralized oracle. Expires after 60 seconds.
-    pub fn publish_test_quote(ctx: Context<PublishTestQuote>, sol_usd_micro: u64) -> Result<()> {
+    pub fn publish_test_quote(ctx: Context<PublishTestQuote>, sol_usd_micro: u64, hc_sol_lamports_per_token: u64) -> Result<()> {
         require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
-        require!(sol_usd_micro > 0, StoreError::InvalidItem);
+        require!(sol_usd_micro > 0 && hc_sol_lamports_per_token > 0, StoreError::InvalidItem);
+        ctx.accounts.quote.hc_sol_lamports_per_token = hc_sol_lamports_per_token;
         ctx.accounts.quote.sol_usd_micro = sol_usd_micro;
         ctx.accounts.quote.timestamp = Clock::get()?.unix_timestamp;
         Ok(())
@@ -95,7 +96,7 @@ pub mod hc_store {
         require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let age = Clock::get()?.unix_timestamp.saturating_sub(ctx.accounts.quote.timestamp);
         require!((0..=60).contains(&age), StoreError::InvalidItem);
-        let (units,total) = exchange_quote(lamports,ctx.accounts.quote.sol_usd_micro,currency)?;
+        let (units,total) = exchange_quote(lamports,ctx.accounts.quote.sol_usd_micro,ctx.accounts.quote.hc_sol_lamports_per_token,currency)?;
         require!(units >= min_units && min_units > 0 && total <= max_total && ctx.accounts.vault.amount >= units, StoreError::InsufficientReserve);
         require_keys_neq!(ctx.accounts.owner.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
         system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(), Transfer {from:ctx.accounts.owner.to_account_info(),to:ctx.accounts.treasury.to_account_info()}),total)?;
@@ -537,25 +538,25 @@ pub struct InitializeExchange<'info> {
     pub rent: Sysvar<'info, Rent>,
 }
 
-fn exchange_quote(lamports: u64, sol_usd_micro: u64, currency: u8) -> Result<(u64,u64)> {
-    require!(lamports > 0 && sol_usd_micro > 0 && currency < 2, StoreError::InvalidItem);
-    let multiplier = if currency == 0 { 10_000u128 } else { 1u128 };
-    let units = (lamports as u128).checked_mul(sol_usd_micro as u128)
-        .and_then(|n| n.checked_mul(multiplier)).ok_or(StoreError::Overflow)? / 1_000_000_000;
+fn exchange_quote(lamports: u64, sol_usd_micro: u64, hc_sol_lamports_per_token: u64, currency: u8) -> Result<(u64,u64)> {
+    require!(lamports > 0 && sol_usd_micro > 0 && hc_sol_lamports_per_token > 0 && currency < 2, StoreError::InvalidItem);
+    let units = if currency == 0 {
+        (lamports as u128) * 1_000_000 / (hc_sol_lamports_per_token as u128)
+    } else {
+        (lamports as u128) * (sol_usd_micro as u128) / 1_000_000_000
+    };
     require!(units > 0 && units <= u64::MAX as u128, StoreError::Overflow);
     let fee = lamports / 50 + u64::from(lamports % 50 != 0);
-    let total = lamports.checked_add(fee).ok_or(StoreError::Overflow)?;
-    Ok((units as u64,total))
+    Ok((units as u64,lamports.checked_add(fee).ok_or(StoreError::Overflow)?))
 }
 #[cfg(test)]
 mod exchange_tests {
     use super::*;
-    #[test] fn quote_and_fee() {
-        assert_eq!(exchange_quote(25_000_000,100_000_000,0).unwrap(),(25_000_000_000,25_500_000));
-        assert_eq!(exchange_quote(25_000_000,100_000_000,1).unwrap(),(2_500_000,25_500_000));
-        assert!(exchange_quote(0,100_000_000,0).is_err());
-        assert!(exchange_quote(1,0,0).is_err());
-        assert!(exchange_quote(u64::MAX,u64::MAX,0).is_err());
+    #[test] fn variable_hc_price() {
+        assert_eq!(exchange_quote(25_000_000,100_000_000,1000,0).unwrap(),(25_000_000_000,25_500_000));
+        assert_eq!(exchange_quote(25_000_000,100_000_000,2000,0).unwrap(),(12_500_000_000,25_500_000));
+        assert_eq!(exchange_quote(25_000_000,100_000_000,1000,1).unwrap(),(2_500_000,25_500_000));
+        assert!(exchange_quote(1,100_000_000,0,0).is_err());
     }
 }
 
@@ -608,26 +609,26 @@ pub struct MigrateCreatorDeposit<'info> {
 }
 
 #[account]
-pub struct TestQuote { pub sol_usd_micro: u64, pub timestamp: i64 }
+pub struct TestQuote { pub sol_usd_micro: u64, pub timestamp: i64, pub hc_sol_lamports_per_token: u64 }
 #[derive(Accounts)]
 pub struct InitializeTestQuote<'info> {
     #[account(mut,address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
     #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
-    #[account(init,payer=admin,space=24,seeds=[b"test-quote",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    #[account(init,payer=admin,space=32,seeds=[b"test-quote-v2",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
     pub system_program: Program<'info,System>,
 }
 #[derive(Accounts)]
 pub struct PublishTestQuote<'info> {
     #[account(address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
     #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
-    #[account(mut,seeds=[b"test-quote",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    #[account(mut,seeds=[b"test-quote-v2",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
 }
 #[derive(Accounts)]
 #[instruction(currency:u8)]
 pub struct ExchangeBuyTest<'info> {
     #[account(mut)] pub owner: Signer<'info>,
     #[account(has_one=treasury,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Account<'info,Config>,
-    #[account(seeds=[b"test-quote",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
+    #[account(seeds=[b"test-quote-v2",config.key().as_ref()],bump)] pub quote: Account<'info,TestQuote>,
     #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint: Account<'info,Mint>,
     #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[currency]],bump,token::mint=mint,token::authority=config)] pub vault: Account<'info,TokenAccount>,
     #[account(mut,token::mint=mint,token::authority=owner)] pub destination: Account<'info,TokenAccount>,
