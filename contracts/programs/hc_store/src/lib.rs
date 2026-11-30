@@ -343,8 +343,8 @@ pub struct InitializeUsdi<'info> {
 // not included here until the box fee policy is finalized.
 fn box_price(kind: u8, currency: u8) -> Result<u64> {
     Ok(match (kind, currency) {
-        (0,0)=>10_000_000_000, (1,0)=>25_000_000_000,
-        (0,1)=>1_000_000, (1,1)=>2_500_000,
+        (0,0)=>25_000_000_000, (1,0)=>25_000_000_000,
+        (0,1)=>2_500_000, (1,1)=>2_500_000,
         _=>return err!(StoreError::InvalidItem),
     })
 }
@@ -358,9 +358,9 @@ fn box_split(price: u64, referred: bool) -> (u64,u64,u64) {
 mod box_tests {
     use super::*;
     #[test] fn approved_splits() {
-        assert_eq!(box_split(box_price(0,0).unwrap(),true),(1_000_000_000,1_800_000_000,7_200_000_000));
+        assert_eq!(box_split(box_price(0,0).unwrap(),true),(2_500_000_000,4_500_000_000,18_000_000_000));
         assert_eq!(box_split(box_price(1,0).unwrap(),true),(2_500_000_000,4_500_000_000,18_000_000_000));
-        assert_eq!(box_split(box_price(0,1).unwrap(),true),(100_000,180_000,720_000));
+        assert_eq!(box_split(box_price(0,1).unwrap(),true),(250_000,450_000,1_800_000));
         assert_eq!(box_split(box_price(1,1).unwrap(),true),(250_000,450_000,1_800_000));
         for kind in 0..2 { for currency in 0..2 {
             let price=box_price(kind,currency).unwrap();
