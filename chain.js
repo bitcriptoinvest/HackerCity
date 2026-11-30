@@ -691,30 +691,5 @@ body.addEventListener('click',async e=>{
 });
 
 
-const migrationWalletView=data.wallet[1];
-data.wallet[1]=()=>migrationWalletView()+(connected===cfg.creator?'<h3>Recuperar depósito anterior</h3><p>Somente administrador Devnet. Transfere 100.000 HC da reserva ao cofre pessoal uma única vez.</p><button class="action" data-recover-hc>Recuperar 100.000 HC</button><p id="hcRecoveryStatus" role="status"></p>':'');
-body.addEventListener('click',async e=>{
- const btn=e.target.closest('[data-recover-hc]');if(!btn)return;
- const out=document.getElementById('hcRecoveryStatus');btn.disabled=true;
- try{
- const c=await context(),P=solanaWeb3.PublicKey;
- if(!c.owner.equals(c.admin))throw Error('Carteira não corresponde ao administrador: '+c.owner.toBase58());
- const genesis=await c.r.getGenesisHash();
- if(!genesis.startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('RPC não identificado como Devnet: '+genesis);
- if(c.mint.toBase58()!=='J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua')throw Error('Mint HC diferente do teste: '+c.mint.toBase58());
- const pda=(...seeds)=>P.findProgramAddressSync(seeds,c.program)[0];
- const vault=pda(enc('personal'),c.player.toBytes()),reserve=pda(enc('reserve'),c.config.toBytes()),receipt=pda(enc('migration-100k'),c.config.toBytes());
- if(await c.r.getAccountInfo(receipt,'confirmed'))throw Error('Migração já registrada. Atualize o saldo.');
- const historical=await c.r.getParsedTransaction('AqkjxuBKxR4HbwTdqCerUmVcFd42QKv3UsEuurkPJXH3rWQW3gKpsvbHrpVQfqC3e8geWqCh5ig12HwCLPBs2sR',{commitment:'confirmed',maxSupportedTransactionVersion:0});
- const idx=historical?.transaction.message.accountKeys.findIndex(k=>k.pubkey.equals(reserve));
- const pre=historical?.meta?.preTokenBalances?.find(b=>b.accountIndex===idx&&b.mint===c.mint.toBase58()),post=historical?.meta?.postTokenBalances?.find(b=>b.accountIndex===idx&&b.mint===c.mint.toBase58());
- if(!historical||historical.meta?.err||!pre||!post||BigInt(post.uiTokenAmount.amount)-BigInt(pre.uiTokenAmount.amount)!==100000000000n||!historical.transaction.message.accountKeys.some(k=>k.signer&&k.pubkey.equals(c.owner)))throw Error('Depósito original não pôde ser validado pelo RPC.');
- if(!confirm('Recuperar o depósito confirmado de 100.000 HC? Não será feito novo depósito.'))return;
- const token=new P('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA');
- if(!await c.r.getAccountInfo(vault,'confirmed'))await send(c,'initialize_personal',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(c.mint),meta(vault,false,true),meta(token),meta(sys()),meta(solanaWeb3.SYSVAR_RENT_PUBKEY)]);
- const sig=await send(c,'migrate_creator_deposit',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(c.mint),meta(reserve,false,true),meta(vault,false,true),meta(receipt,false,true),meta(token),meta(sys())]);
- out.textContent='Recuperação confirmada: '+sig;await syncWalletCity();
- }catch(err){out.textContent=err.message;}finally{btn.disabled=false;}
-});
 })();
 
