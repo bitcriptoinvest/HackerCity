@@ -516,6 +516,23 @@ body.addEventListener('click',async e=>{
  out.replaceChildren();
  if(!items.length){out.textContent='Nenhum equipamento individual adquirido. O equipamento inicial permanece no painel de mineração.';return;}
  for(const x of items){const d=x.account.data, row=document.createElement('div');row.className='item';row.textContent=(d[40]===0?'Hacker':'Laptop')+' · '+['Comum','Raro','Épico','Lendário','Mítico'][d[41]]+' · '+(d[42]?'Equipado':'Disponível')+' · '+x.pubkey.toBase58();out.appendChild(row);}
+ const free=items.filter(x=>!x.account.data[42]);
+ const h=free.filter(x=>x.account.data[40]===0),l=free.filter(x=>x.account.data[40]===1);
+ const p=await load(c);if(!p||!h.length||!l.length||c.paused||!out.isConnected)return;
+ const slot=p.equipment.findIndex(x=>!x.active);if(slot<0)return;
+ const hs=document.createElement('select'),ls=document.createElement('select');
+ for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();opt.textContent=['Comum','Raro','Épico','Lendário','Mítico'][x.account.data[41]]+' · '+opt.value;select.appendChild(opt);}
+ const button=document.createElement('button');button.className='action';button.textContent='Equipar hacker e laptop';
+ out.append('Hacker: ',hs,' Laptop: ',ls,button);
+ button.onclick=async()=>{if(busy)return;busy=true;try{
+ const fresh=await context();if(!fresh.owner.equals(c.owner)||!fresh.config.equals(c.config))throw Error('Carteira alterada.');
+ const player=await load(fresh);if(!player||player.equipment[slot].active||fresh.paused)throw Error('Posição indisponível. Atualize o inventário.');
+ const P=solanaWeb3.PublicKey;
+ const [assignment]=P.findProgramAddressSync([enc('assignment'),fresh.player.toBytes(),Uint8Array.of(slot)],fresh.program);
+ if(!confirm('Equipar na posição '+(slot+1)+'? Requer contrato atualizado e taxas Devnet.'))return;
+ await send(fresh,'equip_pair',[meta(fresh.owner,true,true),meta(fresh.config),meta(fresh.player,false,true),meta(new P(hs.value),false,true),meta(new P(ls.value),false,true),meta(assignment,false,true),meta(sys())],[Uint8Array.of(slot)]);
+ out.textContent='Transação enviada. Consulte novamente o inventário.';
+ }catch(err){out.textContent=err.message;}finally{busy=false;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
 data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas ainda bloqueadas.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p><label for="hcReferrer">Carteira de quem convidou você</label><input id="hcReferrer" maxlength="44"><button class="action" data-referral-bind>Registrar indicação na Devnet</button><button class="action" data-referral-check>Consultar vínculo</button><p id="hcReferralStatus" role="status"></p>'];
