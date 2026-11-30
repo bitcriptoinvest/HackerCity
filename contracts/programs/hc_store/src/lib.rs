@@ -398,6 +398,33 @@ pub mod hc_store {
         p.internal_hc = 0; p.pending_hc = 0;
         Ok(())
     }
+    // Independent PDA: preserves the deployed Player account layout.
+    pub fn initialize_shop(ctx: Context<InitializeShop>) -> Result<()> {
+        ctx.accounts.shop.owner = ctx.accounts.owner.key();
+        ctx.accounts.shop.config = ctx.accounts.config.key();
+        Ok(())
+    }
+    pub fn purchase_shop(ctx: Context<PurchaseShop>, item: u8, order: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let total = shop_total(item)?;
+        let shop = &mut ctx.accounts.shop;
+        require!(item != 2 || shop.counts[2] == 0, StoreError::InvalidItem);
+        let next = shop.counts[item as usize].checked_add(1).ok_or(StoreError::Overflow)?;
+        require!(ctx.accounts.source.amount >= total, StoreError::InsufficientReserve);
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config", OFFICIAL_CREATOR.as_ref(), &bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(), TransferChecked {
+            from: ctx.accounts.source.to_account_info(), mint: ctx.accounts.mint.to_account_info(),
+            to: ctx.accounts.reserve.to_account_info(), authority: ctx.accounts.config.to_account_info(),
+        }, &[seeds]), total, 6)?;
+        shop.counts[item as usize] = next;
+        let receipt = &mut ctx.accounts.receipt;
+        receipt.owner = ctx.accounts.owner.key();
+        receipt.item = item;
+        receipt.order = order;
+        receipt.total = total;
+        Ok(())
+    }
     pub fn purchase(ctx: Context<Purchase>, item: u8, order: u64) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let price = price_for(item)?;
@@ -1117,4 +1144,50 @@ pub struct RegisterReferred<'info>{
     #[account(has_one=config,seeds=[b"player",config.key().as_ref(),referrer.owner.as_ref()],bump)] pub referrer:Account<'info,Player>,
     #[account(init,payer=owner,space=72,seeds=[b"referral",config.key().as_ref(),owner.key().as_ref()],bump)] pub referral:Account<'info,Referral>,
     pub system_program:Program<'info,System>,
+}
+
+
+fn shop_total(item: u8) -> Result<u64> {
+    let price = match item { 0 => 500_000_000u64, 1 => 1_000_000_000, 2 => 2_000_000_000, _ => return err!(StoreError::InvalidItem) };
+    price.checked_add(game_fee(price)).ok_or_else(|| error!(StoreError::Overflow))
+}
+
+#[account]
+pub struct ShopInventory { pub owner: Pubkey, pub config: Pubkey, pub counts: [u32; 3] }
+#[account]
+pub struct ShopReceipt { pub owner: Pubkey, pub item: u8, pub order: u64, pub total: u64 }
+
+#[derive(Accounts)]
+pub struct InitializeShop<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(init, payer=owner, space=84, seeds=[b"shop", player.key().as_ref()], bump)] pub shop: Account<'info, ShopInventory>,
+    pub system_program: Program<'info, System>,
+}
+#[derive(Accounts)]
+#[instruction(item:u8, order:u64)]
+pub struct PurchaseShop<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"shop", player.key().as_ref()], bump)] pub shop: Account<'info, ShopInventory>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, seeds=[b"personal", player.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub source: Account<'info, TokenAccount>,
+    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub reserve: Account<'info, TokenAccount>,
+    #[account(init, payer=owner, space=57, seeds=[b"shop-receipt", player.key().as_ref(), &order.to_le_bytes()], bump)] pub receipt: Account<'info, ShopReceipt>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+#[cfg(test)]
+mod shop_price_tests {
+    use super::*;
+    #[test]
+    fn fixed_catalog_in_micro_hc() {
+        assert_eq!(shop_total(0).unwrap(), 510_000_000);
+        assert_eq!(shop_total(1).unwrap(), 1_020_000_000);
+        assert_eq!(shop_total(2).unwrap(), 2_040_000_000);
+        assert!(shop_total(3).is_err());
+        assert!(shop_total(255).is_err());
+    }
 }
