@@ -1004,25 +1004,49 @@ function startBoxPresentation(kind){
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
  }};
 }
-async function prepareBoxOpening(receipt,randomnessKey,kind){
+const ORAO_PID='VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y';
+function oraoP(...seeds){return solanaWeb3.PublicKey.findProgramAddressSync(seeds,pk(ORAO_PID))[0]}
+async function oraoSetup(c,receipt){
+ const seed=crypto.getRandomValues(new Uint8Array(32));
+ const network=oraoP(enc('orao-vrf-network-configuration')),randomness=oraoP(enc('orao-vrf-randomness-request'),seed),request=dexP(c,enc('box-orao'),receipt.toBytes());
+ const state=await c.r.getAccountInfo(network,'confirmed');
+ if(!state||!state.owner.equals(pk(ORAO_PID))||state.data.length<80||!equal(state.data.slice(0,8),Uint8Array.of(212,237,148,56,97,245,51,169)))throw Error('ORAO Devnet indisponível: configuração não encontrada.');
+ const treasury=pk(state.data.slice(40,72));
+ return {seed,randomness,request,keys:[meta(network,false,true),meta(treasury,false,true),meta(randomness,false,true),meta(pk(ORAO_PID)),meta(request,false,true)]};
+}
+async function prepareBoxOpening(receipt,oldKey,kind,scene){
  const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');
- const request=dexP(c,enc('box-random'),randomnessKey.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
- const [ra,rr]=await c.r.getMultipleAccountsInfo([request,receipt],'confirmed');
- if(!ra||!ra.owner.equals(c.program)||ra.data.length!==184||!equal(ra.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(ra.data.slice(8,40)).equals(receipt)||!pk(ra.data.slice(112,144)).equals(randomnessKey)||!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Pedido inválido');
+ const request=dexP(c,enc('box-orao'),receipt.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
+ const rr=await c.r.getAccountInfo(receipt,'confirmed');
+ if(!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Recibo inválido.');
  if(rr.data[58]===1)return {c,item,ixs:[]};
- const oracle=await c.r.getAccountInfo(randomnessKey,'confirmed');
- if(!validSbAccount(oracle,c.owner))throw Error('Conta do oráculo inválida');
- const view=d=>new DataView(d.buffer,d.byteOffset,d.byteLength),seed=view(oracle.data).getBigUint64(104,true),revealSlot=view(oracle.data).getBigUint64(144,true);
- if(seed!==view(ra.data).getBigUint64(40,true)||!equal(oracle.data.slice(72,104),ra.data.slice(48,80))||!equal(oracle.data.slice(112,144),ra.data.slice(80,112)))throw Error('Compromisso do oráculo foi alterado; não será realizado um novo sorteio.');
- const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
- if(revealSlot>seed)return {c,item,ixs:[open]};
- const response=await fetch('/api/box-reveal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({owner:c.owner.toString(),randomness:randomnessKey.toString()})});
- const result=await response.json();
- if(!response.ok)throw Error(result.error||'Gateway indisponível; tente a mesma caixa novamente.');
- if(result.programId!==SB_PID||!Array.isArray(result.keys)||!Array.isArray(result.data)||!result.data.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Resposta do oráculo inválida');
- const ix=new solanaWeb3.TransactionInstruction({programId:pk(result.programId),keys:result.keys.map(k=>meta(pk(k.pubkey),k.isSigner===true,k.isWritable===true)),data:Uint8Array.from(result.data)});
- if(ix.keys.some(k=>k.isSigner&&!k.pubkey.equals(c.owner)))throw Error('Assinante inesperado');
- return {c,item,ixs:[ix,open]};
+ let ra=await c.r.getAccountInfo(request,'confirmed');
+ if(!ra){
+  if(!oldKey)throw Error('Pedido de sorteio não localizado.');
+  const oldRequest=dexP(c,enc('box-random'),oldKey.toBytes());
+  const [legacy,oracle]=await c.r.getMultipleAccountsInfo([oldRequest,oldKey],'confirmed');
+  if(!legacy||!legacy.owner.equals(c.program)||legacy.data.length!==184||!equal(legacy.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(legacy.data.slice(8,40)).equals(receipt)||!pk(legacy.data.slice(112,144)).equals(oldKey)||!validSbAccount(oracle,c.owner))throw Error('Compromisso antigo inválido. Nenhuma nova cobrança realizada.');
+  const view=new DataView(oracle.data.buffer,oracle.data.byteOffset,oracle.data.byteLength);
+  if(view.getBigUint64(144,true)>view.getBigUint64(104,true))return {c,item,ixs:[await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(oldKey),meta(oldRequest),meta(request),meta(item,false,true),meta(sys())])]};
+  if(!confirm('Migrar esta caixa comprada para ORAO? Não haverá nova cobrança em HC ou USDI. A solicitação exige taxa do oráculo e rede em SOL Devnet.'))throw Error('Migração cancelada. Sua caixa continua disponível.');
+  const o=await oraoSetup(c,receipt);
+  const migrate=await dexIx(c,'migrate_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt),meta(oldKey),meta(oldRequest),...o.keys,meta(sys())],Array.from(o.seed));
+  await sbBoxTx(c,[migrate],[],undefined,scene.onSigning);
+  ra=await c.r.getAccountInfo(request,'confirmed');
+ }
+ if(!ra||!ra.owner.equals(c.program)||ra.data.length!==104||!equal(ra.data.slice(0,8),await disc('account:BoxOraoRequest'))||!pk(ra.data.slice(8,40)).equals(receipt))throw Error('Pedido ORAO inválido; consulte Minhas caixas.');
+ const seed=ra.data.slice(40,72),randomness=pk(ra.data.slice(72,104));
+ if(!randomness.equals(oraoP(enc('orao-vrf-randomness-request'),seed)))throw Error('Conta ORAO inválida.');
+ scene.onSigning(false);
+ for(let i=0;i<20;i++){
+  const oracle=await boxDeadline(c.r.getAccountInfo(randomness,'confirmed'),8000,'RPC indisponível. Sua caixa continua disponível.');
+  if(oracle&&oracle.owner.equals(pk(ORAO_PID))&&oracle.data.length>=73&&equal(oracle.data.slice(0,8),Uint8Array.of(139,239,184,215,227,86,191,226))&&oracle.data[8]===1){
+   if(oracle.data.length<137||!pk(oracle.data.slice(9,41)).equals(c.owner)||!equal(oracle.data.slice(41,73),seed))throw Error('Resultado ORAO inválido.');
+   return {c,item,ixs:[await dexIx(c,'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys())])]};
+  }
+  await new Promise(resolve=>setTimeout(resolve,1500));
+ }
+ throw Error('ORAO ainda não confirmou o sorteio. Abra a mesma caixa novamente, sem nova cobrança de compra.');
 }
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
@@ -1035,8 +1059,14 @@ async function refreshBoxShelf(){
  const c=await context();
  const receipts=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:c.owner.toString()}}]});const buttons=document.createDocumentFragment();
  for(const r of receipts){const d=r.account.data;if(!equal(d.slice(0,8),await disc('account:BoxReceipt'))||d[58]!==0)continue;
+ const marker=await c.r.getAccountInfo(dexP(c,enc('box-orao'),r.pubkey.toBytes()),'confirmed');
+ let oldKey='';
+ if(!marker){
  const requests=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:8,bytes:r.pubkey.toString()}}]});
- for(const q of requests){if(!equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))continue;const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=pk(q.account.data.slice(112,144)).toString();b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'Hacker':'Notebook')+' · '+r.pubkey.toString().slice(0,8);buttons.append(b);}}
+ const q=requests.find(q=>q.account.data.length===184&&q.account.owner.equals(c.program));
+ if(q&&equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))oldKey=pk(q.account.data.slice(112,144)).toString();
+ }
+ const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=oldKey;b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'Hacker':'Notebook')+' · '+r.pubkey.toString().slice(0,8);buttons.append(b);}
  if(current()){if(buttons.childNodes.length)out.replaceChildren(buttons);else out.textContent='Você ainda não tem caixas para abrir.';}
  }catch(err){if(current())out.textContent='Não foi possível carregar suas caixas. '+err.message;}
 }
@@ -1045,8 +1075,7 @@ body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-reveal]');if(!btn||busy)return;
  const kind=Number(btn.dataset.kind),scene=startBoxPresentation(kind);busy=true;btn.disabled=true;
  try{
- const prepared=prepareBoxOpening(pk(btn.dataset.boxReveal),pk(btn.dataset.randomness),kind);
- const {c,item,ixs}=await boxDeadline(prepared,35000,'A abertura está demorando. Sua caixa continua em Minhas caixas. Você pode tentar abrir a mesma caixa novamente.');
+ const {c,item,ixs}=await prepareBoxOpening(pk(btn.dataset.boxReveal),btn.dataset.randomness?pk(btn.dataset.randomness):null,kind,scene);
  if(ixs.length)await sbBoxTx(c,ixs,[],undefined,scene.onSigning);
  const reward=await boxDeadline(readBoxReward(c,item,kind),15000,'A abertura foi registrada. Consulte seu inventário.');
  scene.finish(reward);void syncWalletCity();
@@ -1067,19 +1096,13 @@ body.addEventListener('click',async e=>{
  let ref=null;if(link){if(!link.owner.equals(c.program)||link.data.length!==72||!equal(link.data.slice(0,8),await disc('account:Referral'))||!new P(link.data.slice(8,40)).equals(c.owner))throw Error('Indicação inválida.');ref=new P(link.data.slice(40,72));}
  const source=pool.personal,ecosystem=account(c.treasury),affiliate=ref?account(ref):source,vault=pda(enc(currency===0?'reserve':'reserve-usdi'),c.config.toBytes()),usdi=pda(enc('usdi'),c.config.toBytes());
  const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order),item=pda(enc('item'),receipt.toBytes());
- await requireRandomUpgrade(c);const {sb,queue}=await boxSdk(c);const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
- if(!confirm('Comprar caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Sorteio Switchboard. Custos do oráculo e da rede em SOL são adicionais.'))return;
-
- const rng=solanaWeb3.Keypair.generate();
- const [randomness,createIx]=await sb.Randomness.create(queue.program,rng,queue.pubkey,c.owner);
- progress('Criando conta de aleatoriedade (custo em SOL)...');await sbBoxTx(c,[createIx],[rng],progress);
- const created=await c.r.getAccountInfo(rng.publicKey,'confirmed');if(!validSbAccount(created,c.owner))throw Error('Formato de conta Switchboard não reconhecido. Compra não executada. Conta criada: '+rng.publicKey.toString());
- const request=pda(enc('box-random'),rng.publicKey.toBytes());
+ const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
+ if(!confirm('Comprar caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Sorteio ORAO. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ const o=await oraoSetup(c,receipt);
  const ixs=[];
- for(const o of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(o),false,true),meta(o),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
- const commit=await randomness.commitIx(queue.pubkey,c.owner);
- const purchase=await dexIx(c,'buy_box_random',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),meta(rng.publicKey),meta(request,false,true),meta(token),meta(sys())],[kind,currency,...order]);
- progress('Registrando compra e compromisso aleatório...');signature=await sbBoxTx(c,[...ixs,commit,purchase],[],progress);
+ for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
+ const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys())],[kind,currency,...order,...o.seed]);
+ progress('Registrando compra e sorteio ORAO em uma transação...');signature=await sbBoxTx(c,[...ixs,purchase],[],progress);
  progress('Caixa comprada com sucesso! '+signature+' — escolha Abrir caixa em Minhas caixas.');
  await syncWalletCity();
  }catch(err){const msg=stage+' — '+(err.message||String(err))+(signature?'\nCompra registrada: '+signature:'');status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase',err);toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
