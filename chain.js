@@ -1198,15 +1198,57 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  const p=await dexPool(c,1);const balance=await c.r.getTokenAccountBalance(reserve,'confirmed');out.textContent='USDI: '+p.mint.toString()+' | Reserva: '+amount(BigInt(balance.value.amount))+' USDI';
  }catch(e){const logs=Array.isArray(e.logs)?'\n'+e.logs.slice(-12).join('\n'):'';out.textContent=stage+': '+(e.message||String(e))+logs+(proposed?'\nMint proposto: '+proposed:'')+(sig?'\nTransação: '+sig+'\nConsulte USDI e reservas antes de tentar novamente.':'');console.error('USDI admin',e);}finally{busy=false;b.disabled=false;}});
 
-body.addEventListener('click',async e=>{
- const b=e.target.closest('[data-commission-load]');if(!b||busy)return;const out=document.getElementById('hcCommissionHistory');if(!out)return;busy=true;b.disabled=true;out.textContent='Consultando...';try{
- const c=await context(),d=await disc('account:BoxRandomRequest'),rd=await disc('account:BoxReceipt'),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:144,bytes:c.owner.toString()}}]});
- const totals=[0n,0n],entries=[];for(const row of rows){const v=row.account.data;if(!equal(v.slice(0,8),d)||!pk(v.slice(144,176)).equals(c.owner)||!dexP(c,enc('box-random'),v.slice(112,144)).equals(row.pubkey))continue;const receipt=pk(v.slice(8,40)),a=await c.r.getAccountInfo(receipt,'confirmed');if(!a||!a.owner.equals(c.program)||a.data.length!==59||!equal(a.data.slice(0,8),rd)||a.data[41]>1||!dexP(c,enc('box'),c.config.toBytes(),a.data.slice(8,40),a.data.slice(42,50)).equals(receipt))continue;
- const n=new DataView(v.buffer,v.byteOffset,v.byteLength).getBigUint64(176,true);if(n===0n)continue;const k=a.data[41];totals[k]+=n;entries.push({n,k,receipt});}
- out.replaceChildren();const summary=document.createElement('p');summary.textContent='Comissões registradas nesta versão: '+amount(totals[0])+' HC / '+amount(totals[1])+' USDI';out.append(summary);
- for(const x of entries){const p=document.createElement('div');p.className='item';p.textContent='+'+amount(x.n)+' '+dexNames[x.k]+' · Caixa '+x.receipt.toString().slice(0,12);out.append(p);}
- }catch(err){out.textContent=err.message;}finally{busy=false;b.disabled=false;}
-});
+
+ // ORAO commissions are verified from successful purchase instructions and actual SPL transfers.
+ function hcDecode58(raw){
+  const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';let n=0n;
+  for(const ch of raw){const digit=alphabet.indexOf(ch);if(digit<0)throw Error('Base58 inválido');n=n*58n+BigInt(digit);}
+  const bytes=[];while(n){bytes.unshift(Number(n&255n));n>>=8n;}for(const ch of raw){if(ch!=='1')break;bytes.unshift(0);}return Uint8Array.from(bytes);
+ }
+ async function hcOraoCommissionPage(c,k,mint,limit=25){
+  const token=dexToken(),ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
+  const dest=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),token.toBytes(),mint.toBytes()],ataProgram)[0];
+  const rows=await c.r.getSignaturesForAddress(dest,{limit},'confirmed'),d=await disc('global:buy_box_orao'),entries=[];let partial=rows.length===limit;
+  const expected=k===0?2500000000n:250000n;
+  for(let i=0;i<rows.length;i+=5){
+   const batch=rows.slice(i,i+5).filter(x=>!x.err);
+   if(!batch.length)continue;
+   let txs;try{txs=await c.r.getParsedTransactions(batch.map(x=>x.signature),{commitment:'confirmed',maxSupportedTransactionVersion:0});}catch{partial=true;continue;}
+   for(let j=0;j<batch.length;j++){
+    const tx=txs[j];if(!tx||!tx.meta){partial=true;continue;}if(tx.meta.err)continue;
+    const instructions=tx.transaction.message.instructions;
+    for(let ixIndex=0;ixIndex<instructions.length;ixIndex++){
+     const ix=instructions[ixIndex];
+     if(ix.programId.toString()!==c.program.toString()||!ix.data||!Array.isArray(ix.accounts))continue;
+     let raw;try{raw=hcDecode58(ix.data);}catch{continue;}
+     if(raw.length!==50||!equal(raw.slice(0,8),d)||raw[8]>1||raw[9]!==k||ix.accounts.length<11)continue;
+     const a=ix.accounts.map(x=>x.toString()),buyer=pk(a[0]);
+     if(a[1]!==c.config.toString()||a[5]!==mint.toString()||a[9]!==dest.toString()||buyer.equals(c.owner))continue;
+     if(a[3]!==dexP(c,enc('referral'),c.config.toBytes(),buyer.toBytes()).toString()||a[10]!==dexP(c,enc('box'),c.config.toBytes(),buyer.toBytes(),raw.slice(10,18)).toString())continue;
+     const transfers=tx.meta.innerInstructions?.find(x=>x.index===ixIndex)?.instructions;
+     if(!transfers){partial=true;continue;}
+     const paid=transfers.some(x=>{const p=x.parsed,info=p?.info;return x.programId.toString()===token.toString()&&p?.type==='transferChecked'&&info?.source===a[6]&&info?.destination===dest.toString()&&info?.mint===mint.toString()&&info?.authority===c.config.toString()&&info?.tokenAmount?.amount===expected.toString()&&info?.tokenAmount?.decimals===6;});
+     if(paid)entries.push({n:expected,k,receipt:pk(a[10]),signature:batch[j].signature});
+    }
+   }
+  }
+  return {entries,partial};
+ }
+ body.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-commission-load]');if(!b||busy)return;const out=document.getElementById('hcCommissionHistory');if(!out)return;busy=true;b.disabled=true;out.textContent='Consultando pagamentos na Devnet…';try{
+   const c=await context(),entries=[];let partial=false;
+   try{
+    const d=await disc('account:BoxRandomRequest'),rd=await disc('account:BoxReceipt'),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:144,bytes:c.owner.toString()}}]});
+    for(const row of rows){const v=row.account.data;if(!equal(v.slice(0,8),d)||!pk(v.slice(144,176)).equals(c.owner)||!dexP(c,enc('box-random'),v.slice(112,144)).equals(row.pubkey))continue;const receipt=pk(v.slice(8,40)),a=await c.r.getAccountInfo(receipt,'confirmed');if(!a||!a.owner.equals(c.program)||a.data.length!==59||!equal(a.data.slice(0,8),rd)||a.data[41]>1||!dexP(c,enc('box'),c.config.toBytes(),a.data.slice(8,40),a.data.slice(42,50)).equals(receipt))continue;const n=new DataView(v.buffer,v.byteOffset,v.byteLength).getBigUint64(176,true);if(n>0n)entries.push({n,k:a.data[41],receipt});}
+   }catch{partial=true;}
+   for(const k of [0,1]){try{const p=await dexPool(c,k),page=await hcOraoCommissionPage(c,k,p.mint);entries.push(...page.entries);partial=partial||page.partial;}catch{partial=true;}}
+   if(!out.isConnected||connected!==c.owner.toString())return;
+   const totals=[0n,0n],seen=new Set(),unique=[];for(const x of entries){const key=x.receipt.toString();if(seen.has(key))continue;seen.add(key);totals[x.k]+=x.n;unique.push(x);}
+   out.replaceChildren();const summary=document.createElement('p');summary.textContent='Comissões identificadas: '+amount(totals[0])+' HC / '+amount(totals[1])+' USDI';out.append(summary);
+   const note=document.createElement('small');note.textContent='ORAO: transferências verificadas nas últimas 25 transações de cada conta de token; Switchboard: recibos antigos. '+(partial?'Consulta parcial: pode haver pagamentos mais antigos ou indisponíveis.':'Consulta concluída dentro desse limite.')+' Não representa saldo atual.';out.append(note);
+   for(const x of unique){const p=document.createElement('div');p.className='item';p.textContent='+'+amount(x.n)+' '+dexNames[x.k]+' · Caixa '+x.receipt.toString().slice(0,12);if(x.signature){const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+x.signature+'?cluster=devnet';a.target='_blank';a.rel='noopener noreferrer';a.textContent=' Ver pagamento';p.append(a);}out.append(p);}
+  }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
+ });
 
  // Shop ownership is read from a separate on-chain PDA, never localStorage.
  const hcShopCatalog=[['Kit de ferramentas',510n],['Servidor',1020n],['Laboratório adicional',2040n]];
