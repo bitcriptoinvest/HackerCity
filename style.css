@@ -255,3 +255,5 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 
 /* Show both real balance categories on small screens. */
 .dex-asset>div{min-width:0;overflow-wrap:anywhere}.dex-asset small{line-height:1.5}.hc-wallet-live .dex-actions{margin:12px 0}@media(max-width:480px){.dex-asset small{display:block;font-size:9px}.dex-asset{align-content:flex-start}.dex-asset>div{width:100%}}
+
+#modalBody .dex-status.dex-warning{background:#322718;border:1px solid #a78342;border-radius:9px;color:#ffdb98;padding:10px 12px;line-height:1.5}
