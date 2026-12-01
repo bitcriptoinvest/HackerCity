@@ -803,6 +803,8 @@ const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premium
 purchaseDevnet=async p=>run('purchase',p);
 
 const SB_PID='Aio4gaXjXzJNVLtzwtNVmSqGKpANtXhybbkhtAC94ji2',SB_QUEUE='EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7';
+const SB_LAYOUT_MIN=408;
+function validSbAccount(a,owner){return !!a&&a.owner.toString()===SB_PID&&a.data.length>=SB_LAYOUT_MIN&&equal(a.data.slice(0,8),Uint8Array.of(10,66,229,135,220,239,217,114))&&pk(a.data.slice(8,40)).equals(owner)&&pk(a.data.slice(40,72)).equals(pk(SB_QUEUE));}
 async function boxSdk(c){
  const sb=await import('./vendor/switchboard.js').catch(()=>{throw Error('SDK Switchboard ainda não publicado. Nenhuma compra realizada.')});
  const queue=await sb.getDefaultQueue(c.r.rpcEndpoint);
@@ -811,9 +813,9 @@ async function boxSdk(c){
 }
 async function requireRandomUpgrade(c){
  const latest=await c.r.getLatestBlockhash('confirmed');
- const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(await dexIx(c,'check_box_layout_v2',[meta(c.config)]));
+ const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(await dexIx(c,'check_box_layout_v3',[meta(c.config)]));
  const sim=await c.r.simulateTransaction(tx);
- if(sim.value.err||!(sim.value.logs||[]).some(l=>l.includes('Instruction: CheckBoxLayoutV2')))throw Error('Caixas temporariamente indisponíveis: atualização de compatibilidade do Switchboard pendente. Nenhuma conta foi criada nem compra realizada.');
+ if(sim.value.err||!(sim.value.logs||[]).some(l=>l.includes('Instruction: CheckBoxLayoutV3')))throw Error('Caixas temporariamente indisponíveis: atualização de compatibilidade do Switchboard pendente. Nenhuma conta foi criada nem compra realizada.');
 }
 async function sbBoxTx(c,ixs,signers=[],status=()=>{}){
  const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');
@@ -840,7 +842,7 @@ async function revealPendingBox(c,receipt,randomnessKey,kind,progress){
  if(!ra||!ra.owner.equals(c.program)||ra.data.length!==184||!equal(ra.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(ra.data.slice(8,40)).equals(receipt)||!pk(ra.data.slice(112,144)).equals(randomnessKey)||!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Pedido inválido');
  if(rr.data[58]===1){await displayBoxItem(c,item,kind);return;}
  const oracle=await c.r.getAccountInfo(randomnessKey,'confirmed');
- if(!oracle||oracle.owner.toString()!==SB_PID||![408,480].includes(oracle.data.length)||!equal(oracle.data.slice(0,8),Uint8Array.of(10,66,229,135,220,239,217,114))||!pk(oracle.data.slice(40,72)).equals(pk(SB_QUEUE)))throw Error('Conta do oráculo inválida');
+ if(!validSbAccount(oracle,c.owner))throw Error('Conta do oráculo inválida');
  const view=d=>new DataView(d.buffer,d.byteOffset,d.byteLength),seed=view(oracle.data).getBigUint64(104,true),revealSlot=view(oracle.data).getBigUint64(144,true);
  if(seed!==view(ra.data).getBigUint64(40,true)||!equal(oracle.data.slice(72,104),ra.data.slice(48,80))||!equal(oracle.data.slice(112,144),ra.data.slice(80,112)))throw Error('Compromisso do oráculo foi alterado; não será realizado um novo sorteio.');
  const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
@@ -882,7 +884,7 @@ body.addEventListener('click',async e=>{
  const rng=solanaWeb3.Keypair.generate();
  const [randomness,createIx]=await sb.Randomness.create(queue.program,rng,queue.pubkey,c.owner);
  progress('Criando conta de aleatoriedade (custo em SOL)...');await sbBoxTx(c,[createIx],[rng],progress);
- const created=await c.r.getAccountInfo(rng.publicKey,'confirmed');if(!created||created.owner.toString()!==SB_PID||![408,480].includes(created.data.length)||!equal(created.data.slice(0,8),Uint8Array.of(10,66,229,135,220,239,217,114))||!pk(created.data.slice(8,40)).equals(c.owner)||!pk(created.data.slice(40,72)).equals(pk(SB_QUEUE)))throw Error('Formato de conta Switchboard não reconhecido. Compra não executada. Conta criada: '+rng.publicKey.toString());
+ const created=await c.r.getAccountInfo(rng.publicKey,'confirmed');if(!validSbAccount(created,c.owner))throw Error('Formato de conta Switchboard não reconhecido. Compra não executada. Conta criada: '+rng.publicKey.toString());
  const request=pda(enc('box-random'),rng.publicKey.toBytes());
  const ixs=[];
  for(const o of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(o),false,true),meta(o),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));

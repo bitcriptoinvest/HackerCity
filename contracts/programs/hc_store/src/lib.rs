@@ -471,6 +471,7 @@ pub mod hc_store {
     }
     // Read-only capability probe: clients must check before paying to create randomness.
     pub fn check_box_layout_v2(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
+    pub fn check_box_layout_v3(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
 }
 #[derive(Accounts)]
 pub struct CheckBoxLayoutV2<'info> {
@@ -1099,8 +1100,9 @@ const SB_DEVNET:Pubkey=anchor_lang::solana_program::pubkey!("Aio4gaXjXzJNVLtzwtN
 const SB_QUEUE:Pubkey=anchor_lang::solana_program::pubkey!("EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7");
 struct SbRoll{authority:Pubkey,hash:[u8;32],seed:u64,oracle:Pubkey,reveal:u64,value:[u8;32]}
 fn parse_switchboard(d:&[u8])->Result<SbRoll>{
-    // The official parser reads the stable 408-byte prefix; Devnet allocates 480 bytes.
-    require!(matches!(d.len(),408|480) && d[..8]==[10,66,229,135,220,239,217,114],StoreError::InvalidItem);
+    // Match the official RandomnessAccountData parser: minimum size, not exact allocation.
+    // Compatible with appended reserved bytes only; a changed discriminator or field ABI requires review.
+    require!(d.len()>=408 && d[..8]==[10,66,229,135,220,239,217,114],StoreError::InvalidItem);
     require_keys_eq!(Pubkey::new_from_array(d[40..72].try_into().unwrap()),SB_QUEUE,StoreError::InvalidItem);
     Ok(SbRoll{authority:Pubkey::new_from_array(d[8..40].try_into().unwrap()),hash:d[72..104].try_into().unwrap(),seed:u64::from_le_bytes(d[104..112].try_into().unwrap()),oracle:Pubkey::new_from_array(d[112..144].try_into().unwrap()),reveal:u64::from_le_bytes(d[144..152].try_into().unwrap()),value:d[152..184].try_into().unwrap()})
 }
@@ -1172,7 +1174,15 @@ mod sb_layout_tests {
         assert!(parse_switchboard(&d[..407]).is_err());
         let mut padded=[0u8;480];padded[..408].copy_from_slice(&d);
         let r=parse_switchboard(&padded).unwrap();assert_eq!(r.seed,42);assert_eq!(r.reveal,43);assert_eq!(oracle_rarity(&r.value),Some(4));
-        assert!(parse_switchboard(&padded[..479]).is_err());
+        assert!(parse_switchboard(&padded[..479]).is_ok());
+        for size in [408usize,409,480,512,1024,4096] {
+            let mut extended=vec![0xA5;size];extended[..408].copy_from_slice(&d);
+            let parsed=parse_switchboard(&extended).unwrap();
+            assert_eq!(parsed.seed,42);assert_eq!(parsed.reveal,43);assert_eq!(parsed.hash,r.hash);assert_eq!(parsed.value,r.value);
+            extended[0]^=1;assert!(parse_switchboard(&extended).is_err());extended[0]^=1;
+            extended[40]^=1;assert!(parse_switchboard(&extended).is_err());
+        }
+        for size in [0usize,7,8,183,184,407] {assert!(parse_switchboard(&d[..size]).is_err());}
         padded[0]^=1;assert!(parse_switchboard(&padded).is_err());padded[0]^=1;
         padded[40]^=1;assert!(parse_switchboard(&padded).is_err());
     }
