@@ -1367,14 +1367,16 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   title.textContent='Cadastro HackerCity · Devnet';account.textContent='Carteira conectada: '+owner+' | Convite: '+(incomingInvite||'incompleto');
   status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent='Verificando cadastro…';
   register.className=retry.className=close.className=faucet.className='action';
-  register.textContent='Criar conta e vincular afiliado';register.disabled=true;retry.textContent='Verificar novamente';close.textContent='Voltar ao jogo';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.hidden=true;
+  register.textContent='Criar conta e vincular afiliado';register.disabled=true;retry.textContent='Tentar novamente';retry.hidden=true;retry.style.display='none';close.textContent='Voltar ao jogo';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.hidden=true;
   dialog.append(title,account,status,receipt,register,retry,faucet,close);document.body.append(dialog);
   dialog.onclose=()=>{dialog.remove();if(inviteDialog===dialog)inviteDialog=null;};close.onclick=()=>dialog.close();
   try{dialog.showModal();}catch{dialog.setAttribute('open','');dialog.style.cssText+=';position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483647;max-height:80vh;overflow:auto;';}
   let c,ref,ready=false,checking=false,submitted=false;
   const progress=message=>{if(current()&&dialog.open)status.textContent=message;};
+  const showRetry=(label='Tentar novamente')=>{retry.textContent=label;retry.hidden=false;retry.style.removeProperty('display');};
+  const hideRetry=()=>{retry.hidden=true;retry.style.display='none';};
   async function verify(){
-   if(checking||!current()||!dialog.open)return;checking=true;ready=false;register.disabled=true;retry.disabled=true;faucet.hidden=true;
+   if(checking||!current()||!dialog.open)return;checking=true;ready=false;register.disabled=true;retry.disabled=true;hideRetry();faucet.hidden=true;
    try{
     progress('Consultando contrato e carteira…');c=await context();if(!current()||!dialog.open)return;
     if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
@@ -1392,17 +1394,17 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     const [balance,pr,rr]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),c.r.getMinimumBalanceForRentExemption(72)]);
     if(!current()||!dialog.open)return;
     const needed=pr+rr+5000;faucet.hidden=balance>=needed;
-    if(submitted){progress('Transação anterior enviada, mas cadastro ainda não localizado. Verifique a assinatura abaixo antes de tentar novamente.');return;}
-    progress('Carteira sem cadastro. Afiliado: '+ref.toBase58()+' | SOL disponível: '+(balance/1e9).toFixed(9)+' | mínimo estimado: '+(needed/1e9).toFixed(9)+(faucet.hidden?' — clique para criar a conta com este vínculo permanente.':' — obtenha SOL Devnet e clique em Verificar novamente.'));
-    ready=faucet.hidden;register.disabled=!ready;
-   }catch(err){progress('Falha na verificação: '+String(err.message||err));}
+    if(submitted){progress('Transação anterior enviada, mas cadastro ainda não localizado. Verifique a assinatura abaixo antes de tentar novamente.');showRetry('Consultar confirmação');return;}
+    progress('Carteira sem cadastro. Afiliado: '+ref.toBase58()+' | SOL disponível: '+(balance/1e9).toFixed(9)+' | mínimo estimado: '+(needed/1e9).toFixed(9)+(faucet.hidden?' — clique para criar a conta com este vínculo permanente.':' — obtenha SOL Devnet e atualize o saldo.'));
+    ready=faucet.hidden;register.disabled=!ready;if(!ready)showRetry('Atualizar saldo');
+   }catch(err){progress('Falha na verificação: '+String(err.message||err));showRetry();}
    finally{checking=false;retry.disabled=false;}
   }
   retry.onclick=()=>void verify();
   register.onclick=async()=>{
    if(!current()||!ready||checking||submitted)return;
    if(busy){progress('Outra operação em andamento. Tente novamente.');return;}
-   busy=true;ready=false;register.disabled=true;retry.disabled=true;close.disabled=true;dialog.oncancel=e=>e.preventDefault();
+   busy=true;ready=false;register.disabled=true;retry.disabled=true;hideRetry();close.disabled=true;dialog.oncancel=e=>e.preventDefault();
    try{
     const selected=ref.toBase58();
     if(incomingInvite!==selected)throw Error('Convite mudou; reabra o cadastro.');
@@ -1411,7 +1413,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     }});
     if(!current()||!dialog.open)return;
     progress('Cadastro confirmado! Afiliado registrado: '+selected);register.hidden=true;close.textContent='Começar a jogar';void syncWalletCity();
-   }catch(err){progress('Falha no cadastro: '+String(err.message||err)+(submitted?' — transação enviada: verifique a assinatura e clique em Verificar novamente.':' — clique em Verificar novamente para tentar.'));}
+   }catch(err){progress('Falha no cadastro: '+String(err.message||err)+(submitted?' — transação enviada: verifique a assinatura e consulte a confirmação.':' — tente novamente.'));showRetry(submitted?'Consultar confirmação':'Tentar novamente');}
    finally{busy=false;retry.disabled=false;close.disabled=false;dialog.oncancel=null;}
   };
   await verify();
