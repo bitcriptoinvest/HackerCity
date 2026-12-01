@@ -35,17 +35,17 @@ async function context(){
 }
 async function load(c){const a=await c.r.getAccountInfo(c.player);if(!a)return null;const d=a.data;if(!a.owner.equals(c.program)||d.length!==180||!equal(d.slice(0,8),await disc('account:Player'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Conta de jogador inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);return {last:v.getBigInt64(72,true),remainder:v.getBigUint64(96,true),hc:v.getBigUint64(88,true),pending:v.getBigUint64(80,true),equipment:Array.from({length:16},(_,i)=>({active:d[104+i*3]===1,hacker:d[105+i*3],laptop:d[106+i*3]})),premium:Array.from({length:7},(_,i)=>v.getUint32(152+i*4,true))};}
 const meta=(pubkey,isSigner=false,isWritable=false)=>({pubkey,isSigner,isWritable});
-async function send(c,name,keys,args=[]){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');const registration=name==='register_player';let registeredRef=null;if(registration){if(!hasInvite()&&!confirm('Nenhum convite foi detectado. Criar conta SEM afiliado? O vínculo não poderá ser adicionado depois. Se recebeu um convite, cancele e abra o link completo.'))throw Error('Cadastro cancelado. Abra o link de indicação.');const [balance,playerRent,refRent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),hasInvite()?c.r.getMinimumBalanceForRentExemption(72):Promise.resolve(0)]);if(balance<playerRent+refRent+5000)throw Error('SOL Devnet insuficiente para cadastro. Obtenha SOL de teste em faucet.solana.com e tente novamente.');}const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
+async function send(c,name,keys,args=[],options={}){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');const registration=name==='register_player';let registeredRef=null;if(registration){if(!hasInvite()&&!confirm('Nenhum convite foi detectado. Criar conta SEM afiliado? O vínculo não poderá ser adicionado depois. Se recebeu um convite, cancele e abra o link completo.'))throw Error('Cadastro cancelado. Abra o link de indicação.');const [balance,playerRent,refRent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),hasInvite()?c.r.getMinimumBalanceForRentExemption(72):Promise.resolve(0)]);if(balance<playerRent+refRent+5000)throw Error('SOL Devnet insuficiente para cadastro. Obtenha SOL de teste em faucet.solana.com e tente novamente.');}const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
  const raw=incomingInvite;
  if(hasInvite()){const P=solanaWeb3.PublicKey;if(!raw)throw Error('Link de indicação incompleto. Abra o convite original.');const ref=new P(raw);registeredRef=ref;if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
  const refPlayer=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes());
  const refAccount=await c.r.getAccountInfo(refPlayer,'confirmed');if(!refAccount||!refAccount.owner.equals(c.program)||refAccount.data.length!==180||!equal(refAccount.data.slice(0,8),await disc('account:Player'))||!pk(refAccount.data.slice(8,40)).equals(ref)||!pk(refAccount.data.slice(40,72)).equals(c.config))throw Error('Convite inválido: afiliado não cadastrado.');
- if(!confirm('Registrar conta com afiliado '+ref.toBase58()+'? O vínculo é permanente.'))throw Error('Cadastro cancelado.');
+ if(options.confirmedRef!==ref.toBase58()&&!confirm('Registrar conta com afiliado '+ref.toBase58()+'? O vínculo é permanente.'))throw Error('Cadastro cancelado.');
  name='register_referred';keys=[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(refPlayer),meta(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),false,true),meta(sys())];args=[];
  }}
  tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])}));
- const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
- if(connected!==c.owner.toBase58()||provider.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira mudou.');const expected=tx.serializeMessage();const signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada.');if(registeredRef){await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
+ options.progress?.('Simulando '+name+' na Devnet…');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
+ if(connected!==c.owner.toBase58()||provider.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira mudou.');options.progress?.('Aguardando assinatura na carteira '+c.owner.toBase58()+'…');const expected=tx.serializeMessage();const signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');options.progress?.('Enviando transação assinada à Devnet…');const signature=await c.r.sendRawTransaction(signed.serialize());options.submitted?.(signature);options.progress?.('Transação enviada. Aguardando confirmação…');const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));if(registeredRef){options.progress?.('Verificando vínculo na blockchain…');await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
 const sys=()=>solanaWeb3.SystemProgram.programId;
 const amount=n=>`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`;
 const usdiDisplay=n=>n===null?'—':n>0n&&n<10000n?'<0,01':(n/1000000n).toLocaleString('pt-BR')+','+((n%1000000n)/10000n).toString().padStart(2,'0');
@@ -1364,52 +1364,76 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
  });
 
- // Present the invitation immediately after wallet connection. Never sign without explicit consent.
+ // Invite onboarding is retryable; the actual purchase/registration still needs wallet consent.
  let invitationEpoch=0,invitationOwner=null,inviteDialog=null;
  const originalGate=setWalletGate;
- setWalletGate=function(){originalGate();const owner=connected;if(owner===invitationOwner)return;invitationOwner=owner;const epoch=++invitationEpoch;if(inviteDialog?.open)inviteDialog.close();if(owner&&hasInvite())queueMicrotask(()=>{void presentInvitation(owner,epoch);});};
+ function showInviteAgain(){
+  if(!connected||!hasInvite()||inviteDialog?.open)return;
+  invitationOwner=connected;const epoch=++invitationEpoch;
+  void presentInvitation(connected,epoch);
+ }
+ setWalletGate=function(){originalGate();const owner=connected;if(owner!==invitationOwner){invitationOwner=owner;++invitationEpoch;if(inviteDialog?.open)inviteDialog.close();}if(owner&&hasInvite()&&!inviteDialog?.open)queueMicrotask(showInviteAgain);};
+ const previousTeamPanel=data.profile[1];
+ data.profile[1]=()=> (hasInvite()?'<button class="action" data-invite-reopen>Reabrir cadastro por convite</button>':'')+previousTeamPanel();
+ const previousChainPanel=data.chain[1];
+ data.chain[1]=()=> (hasInvite()?'<button class="action" data-invite-reopen>Reabrir cadastro por convite</button>':'')+previousChainPanel();
+ body.addEventListener('click',e=>{if(e.target.closest('[data-invite-reopen]'))showInviteAgain();});
  async function presentInvitation(owner,epoch){
   const current=()=>epoch===invitationEpoch&&connected===owner&&walletProvider()?.publicKey?.toString()===owner;
   if(!current())return;
   const dialog=document.createElement('dialog');inviteDialog=dialog;dialog.style.cssText='background:#0b1020;color:white;border:1px solid #7560bb;border-radius:16px;width:min(460px,90vw);overflow-wrap:anywhere';
-  const title=document.createElement('h2'),status=document.createElement('p'),register=document.createElement('button'),close=document.createElement('button'),faucet=document.createElement('a');
-  title.textContent='Convite HackerCity';status.setAttribute('role','status');status.textContent='Verificando convite e cadastro na Devnet…';
-  register.className=close.className=faucet.className='action';register.textContent='Criar conta e vincular afiliado';register.disabled=true;close.textContent='Voltar ao jogo';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.hidden=true;
-  dialog.append(title,status,register,faucet,close);document.body.append(dialog);dialog.showModal();
+  const title=document.createElement('h2'),account=document.createElement('p'),status=document.createElement('p'),register=document.createElement('button'),retry=document.createElement('button'),close=document.createElement('button'),faucet=document.createElement('a'),receipt=document.createElement('p');
+  title.textContent='Cadastro HackerCity · Devnet';account.textContent='Carteira conectada: '+owner+' | Convite: '+(incomingInvite||'incompleto');
+  status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent='Verificando cadastro…';
+  register.className=retry.className=close.className=faucet.className='action';
+  register.textContent='Criar conta e vincular afiliado';register.disabled=true;retry.textContent='Verificar novamente';close.textContent='Voltar ao jogo';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.hidden=true;
+  dialog.append(title,account,status,receipt,register,retry,faucet,close);document.body.append(dialog);
   dialog.onclose=()=>{dialog.remove();if(inviteDialog===dialog)inviteDialog=null;};close.onclick=()=>dialog.close();
-  let c,ref;
+  try{dialog.showModal();}catch{dialog.setAttribute('open','');dialog.style.cssText+=';position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483647;max-height:80vh;overflow:auto;';}
+  let c,ref,ready=false,checking=false,submitted=false;
+  const progress=message=>{if(current()&&dialog.open)status.textContent=message;};
   async function verify(){
-   register.disabled=true;faucet.hidden=true;
-   c=await context();if(!current()||!dialog.open)return;
-   if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
-   const p=await load(c);if(!current()||!dialog.open)return;
-   if(p){const link=await c.r.getAccountInfo(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),'confirmed');if(!current()||!dialog.open)return;
-    if(link&&link.owner.equals(c.program)&&link.data.length===72&&equal(link.data.slice(0,8),await disc('account:Referral'))&&pk(link.data.slice(8,40)).equals(c.owner))status.textContent='Conta existente. Afiliado registrado: '+pk(link.data.slice(40,72)).toBase58();
-    else status.textContent='Esta carteira já possui conta. Não é possível alterar ou adicionar um afiliado após o cadastro.';
-    return;
-   }
-   if(!incomingInvite)throw Error('Link de indicação incompleto. Abra o convite original.');ref=pk(incomingInvite);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
-   const refOwner=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes());
-   const a=await c.r.getAccountInfo(refOwner,'confirmed');
-   if(!a||!a.owner.equals(c.program)||a.data.length!==180||!equal(a.data.slice(0,8),await disc('account:Player'))||!pk(a.data.slice(8,40)).equals(ref)||!pk(a.data.slice(40,72)).equals(c.config))throw Error('Convite inválido: afiliado não cadastrado.');
-   if(c.paused)throw Error('Economia pausada.');
-   const [balance,pr,rr]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),c.r.getMinimumBalanceForRentExemption(72)]);
-   if(!current()||!dialog.open)return;
-   status.textContent='Você foi convidado por '+ref.toBase58()+'. O vínculo é permanente. '+(balance<pr+rr+5000?'SOL Devnet insuficiente para cadastrar. Obtenha SOL de teste e tente novamente.':'Confirme a criação da sua conta. Apenas aluguel e taxa de rede em SOL Devnet.');
-   faucet.hidden=balance>=pr+rr+5000;register.textContent=faucet.hidden?'Criar conta e vincular afiliado':'Verificar saldo novamente';register.disabled=false;
+   if(checking||!current()||!dialog.open)return;checking=true;ready=false;register.disabled=true;retry.disabled=true;faucet.hidden=true;
+   try{
+    progress('Consultando contrato e carteira…');c=await context();if(!current()||!dialog.open)return;
+    if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+    const p=await load(c);if(!current()||!dialog.open)return;
+    if(p){const link=await c.r.getAccountInfo(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),'confirmed');if(!current()||!dialog.open)return;
+     if(link&&link.owner.equals(c.program)&&link.data.length===72&&equal(link.data.slice(0,8),await disc('account:Referral'))&&pk(link.data.slice(8,40)).equals(c.owner)){
+      const actual=pk(link.data.slice(40,72)).toBase58();progress('Conta confirmada. Afiliado registrado: '+actual);if(actual===incomingInvite)clearPendingInvite();
+     }else progress('Esta carteira já possui conta sem afiliado. Não é possível alterar o vínculo.');
+     register.hidden=true;close.textContent='Voltar ao jogo';return;
+    }
+    if(!incomingInvite)throw Error('Link de indicação incompleto. Abra o convite original.');ref=pk(incomingInvite);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
+    const refOwner=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes()),a=await c.r.getAccountInfo(refOwner,'confirmed');
+    if(!a||!a.owner.equals(c.program)||a.data.length!==180||!equal(a.data.slice(0,8),await disc('account:Player'))||!pk(a.data.slice(8,40)).equals(ref)||!pk(a.data.slice(40,72)).equals(c.config))throw Error('Convite inválido: afiliado não cadastrado.');
+    if(c.paused)throw Error('Economia pausada.');
+    const [balance,pr,rr]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),c.r.getMinimumBalanceForRentExemption(72)]);
+    if(!current()||!dialog.open)return;
+    const needed=pr+rr+5000;faucet.hidden=balance>=needed;
+    if(submitted){progress('Transação anterior enviada, mas cadastro ainda não localizado. Verifique a assinatura abaixo antes de tentar novamente.');return;}
+    progress('Carteira sem cadastro. Afiliado: '+ref.toBase58()+' | SOL disponível: '+(balance/1e9).toFixed(9)+' | mínimo estimado: '+(needed/1e9).toFixed(9)+(faucet.hidden?' — clique para criar a conta com este vínculo permanente.':' — obtenha SOL Devnet e clique em Verificar novamente.'));
+    ready=faucet.hidden;register.disabled=!ready;
+   }catch(err){progress('Falha na verificação: '+String(err.message||err));}
+   finally{checking=false;retry.disabled=false;}
   }
-  register.onclick=async()=>{if(busy||!current())return;busy=true;register.disabled=true;close.disabled=true;dialog.oncancel=e=>e.preventDefault();try{
-   if(!faucet.hidden){await verify();return;}
-   if(!c||!ref)throw Error('Convite ainda não verificado.');
-   status.textContent='Confirme o cadastro na sua carteira…';
-   const sig=await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);
-   const link=await c.r.getAccountInfo(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),'confirmed');
-   if(!current()||!dialog.open)return;
-   if(!link||!link.owner.equals(c.program)||link.data.length!==72||!equal(link.data.slice(0,8),await disc('account:Referral'))||!pk(link.data.slice(8,40)).equals(c.owner)||!pk(link.data.slice(40,72)).equals(ref))throw Error('Cadastro enviado. Consulte vínculo antes de repetir. '+sig);
-   status.textContent='Cadastro confirmado! Afiliado registrado: '+ref.toBase58();register.hidden=true;close.textContent='Começar a jogar';void syncWalletCity();
-  }catch(err){if(current()&&dialog.open){status.textContent=String(err.message||err)+' — consulte o vínculo antes de repetir.';register.disabled=false;}}finally{busy=false;close.disabled=false;dialog.oncancel=null;}};
-  try{await verify();}catch(err){if(current()&&dialog.open)status.textContent=String(err.message||err);}
+  retry.onclick=()=>void verify();
+  register.onclick=async()=>{
+   if(!current()||!ready||checking||submitted)return;
+   if(busy){progress('Outra operação em andamento. Tente novamente.');return;}
+   busy=true;ready=false;register.disabled=true;retry.disabled=true;close.disabled=true;dialog.oncancel=e=>e.preventDefault();
+   try{
+    const selected=ref.toBase58();
+    if(incomingInvite!==selected)throw Error('Convite mudou; reabra o cadastro.');
+    const sig=await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())],[],{confirmedRef:selected,progress,submitted:signature=>{
+      submitted=true;if(!current()||!dialog.open)return;const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+signature+'?cluster=devnet';a.target='_blank';a.rel='noopener noreferrer';a.textContent='Transação: '+signature;receipt.replaceChildren(a);
+    }});
+    if(!current()||!dialog.open)return;
+    progress('Cadastro confirmado! Afiliado registrado: '+selected);register.hidden=true;close.textContent='Começar a jogar';void syncWalletCity();
+   }catch(err){progress('Falha no cadastro: '+String(err.message||err)+(submitted?' — transação enviada: verifique a assinatura e clique em Verificar novamente.':' — clique em Verificar novamente para tentar.'));}
+   finally{busy=false;retry.disabled=false;close.disabled=false;dialog.oncancel=null;}
+  };
+  await verify();
  }
- if(connected&&hasInvite()){invitationOwner=connected;const epoch=++invitationEpoch;queueMicrotask(()=>void presentInvitation(connected,epoch));}
+ if(connected&&hasInvite())queueMicrotask(showInviteAgain);
 })();
-
