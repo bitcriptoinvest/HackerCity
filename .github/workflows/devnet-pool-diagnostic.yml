@@ -68,7 +68,7 @@ jobs:
           raw=base64.b64decode(a['data'][0])
           print('PROGRAM_DATA',pd,'slot',struct.unpack_from('<Q',raw,4)[0],'bytes',len(raw),'authority',b58(raw[13:45]))
           admin=addresses['admin']
-          addr='CTwtKN1yoJuDajii6uC7ZSE1FRFtJbozThzATUgoMsDs'
+          addr='AcJBzqRPgJY1DC9ait6omeY8qdEMxxT79VKE16bL3MCh'
           b=rpc('getAccountInfo',[addr,{'encoding':'base64','commitment':'confirmed'}])['value']
           if b:
               raw=base64.b64decode(b['data'][0])
