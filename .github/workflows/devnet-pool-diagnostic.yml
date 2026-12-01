@@ -56,7 +56,19 @@ jobs:
                   raw=base64.b64decode(oracle['data'][0])
                   print('ORACLE',json.dumps({'owner':oracle['owner'],'length':len(raw),'discriminator':raw[:8].hex(),'verification':raw[40] if len(raw)>40 else None,'feed':raw[41:73].hex(),'price':struct.unpack_from('<q',raw,73)[0] if len(raw)>=101 else None,'publish_time':struct.unpack_from('<q',raw,93)[0] if len(raw)>=101 else None,'now':int(time.time())}))
           except Exception as e: print('ORACLE ERROR',str(e))
-          for label in ('USDI SOL','USDI tokens'):
-              tx=rpc('getSignaturesForAddress',[addresses[label],{'limit':5,'commitment':'confirmed'}])
-              print('RECENT',label,json.dumps(tx))
+          sb='Aio4gaXjXzJNVLtzwtNVmSqGKpANtXhybbkhtAC94ji2'
+          admin=addresses['admin']
+          txs=rpc('getSignaturesForAddress',[admin,{'limit':15,'commitment':'confirmed'}])
+          for entry in txs:
+              tx=rpc('getTransaction',[entry['signature'],{'encoding':'json','maxSupportedTransactionVersion':0,'commitment':'confirmed'}])
+              if not tx: continue
+              keys=tx['transaction']['message']['accountKeys']
+              if sb not in keys: continue
+              print('SWITCHBOARD_TX',entry['signature'],'err',entry['err'])
+              accounts=rpc('getMultipleAccounts',[keys[:30],{'encoding':'base64','commitment':'confirmed'}])['value']
+              for k,a in zip(keys,accounts):
+                  if a and a['owner']==sb:
+                      data=base64.b64decode(a['data'][0])
+                      print('SB_ACCOUNT',k,'bytes',len(data),'disc',list(data[:8]),'authority_matches_admin',data[8:40]==base64.b64decode('')) if False else print('SB_ACCOUNT',k,'bytes',len(data),'disc',list(data[:8]),'prefix',data[:184].hex())
+              break
           PY
