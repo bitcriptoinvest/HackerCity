@@ -861,9 +861,33 @@ async function readBoxReward(c,item,kind){
  return {rarity,name:(kind===0?'Hacker':'Notebook')+' '+['Comum','Raro','Épico','Lendário','Mítico'][rarity]};
 }
 // The lid contour follows the seam in the Hacker and Notebook crate artwork.
+const boxRarityColors = ['#c4d0df', '#49aaff', '#bb65ff', '#ffcf28', '#ff4c79'];
+
+// Recolor the illuminated panels while preserving brushed metal, shadows and transparency.
+function makeRarityBoxArt(art, rarity, surface) {
+  surface.width=art.naturalWidth || art.width;
+  surface.height=art.naturalHeight || art.height;
+  const ctx=surface.getContext('2d');
+  ctx.drawImage(art,0,0);
+  const pixels=ctx.getImageData(0,0,surface.width,surface.height), rgba=pixels.data;
+  const rgb=boxRarityColors[rarity].slice(1).match(/../g).map(value=>parseInt(value,16));
+  for(let i=0;i<rgba.length;i+=4){
+    if(!rgba[i+3])continue;
+    const red=rgba[i],green=rgba[i+1],blue=rgba[i+2];
+    const strength=Math.min(1,Math.max(0,(blue-Math.min(red,green)-8)/48));
+    if(!strength)continue;
+    const high=Math.max(red,green,blue), low=Math.min(red,green,blue);
+    for(let channel=0;channel<3;channel++){
+      const tinted=low+(high-low)*rgb[channel]/255;
+      rgba[i+channel]+=(tinted-rgba[i+channel])*strength;
+    }
+  }
+  ctx.putImageData(pixels,0,0);
+  return surface;
+}
+
 function paintBoxOpening(ctx, art, seconds, progress, rarity) {
-  const colors = ['#c4d0df', '#49aaff', '#bb65ff', '#ffcf28', '#ff4c79'];
-  const color = colors[rarity] || '#edf2ff';
+  const color = boxRarityColors[rarity] || '#edf2ff';
   const seam = [[0,104],[15,112],[61,151],[85,154],[104,151],[119,132],[163,125],[174,135],[198,133],[199,155],[214,162],[239,155],[246,147],[249,123],[304,115],[321,130],[337,129],[350,122],[360,121]];
   const polygon = points => {
     ctx.beginPath();
@@ -943,11 +967,12 @@ function startBoxPresentation(kind){
  dialog.append(canvas,title,status,close);document.body.append(dialog);dialog.showModal();
  dialog.oncancel=e=>{if(close.hidden)e.preventDefault()};
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
- const start=performance.now();let reward=null,openedAt=null,frame=0,failed=false;
+ const start=performance.now();let reward=null,openedAt=null,frame=0,failed=false,rarityArt=null;
  function render(now){
   const elapsed=openedAt===null?0:Math.min(1,(now-openedAt)/850);
   const progress=openedAt===null?0:reduced?1:1-(1-elapsed)**3;
-  if(ctx&&art.naturalWidth)paintBoxOpening(ctx,art,reduced?0:(now-start)/1000,progress,reward?.rarity);
+  if(reward&&art.naturalWidth&&!rarityArt)rarityArt=makeRarityBoxArt(art,reward.rarity,document.createElement('canvas'));
+  if(ctx&&art.naturalWidth)paintBoxOpening(ctx,progress>0&&rarityArt?rarityArt:art,reduced?0:(now-start)/1000,progress,reward?.rarity);
   if(progress===1&&close.hidden){
    title.textContent='Você ganhou '+reward.name+'!';status.hidden=false;status.textContent='Item recebido no inventário.';
    close.hidden=false;close.textContent='Ir ao inventário';close.focus();
