@@ -13,7 +13,22 @@ export default async function handler(req,res){
  const P=queue.pubkey.constructor, key=new P(randomness), authority=new P(owner);
  const account=await queue.program.provider.connection.getAccountInfo(key,'confirmed');
  if(!account||account.owner.toString()!==programId||account.data.length<408||!new P(account.data.slice(8,40)).equals(authority)||!new P(account.data.slice(40,72)).equals(queue.pubkey))return res.status(400).json({error:'Conta de sorteio inválida'});
- const ix=await new Randomness(queue.program,key).revealIx(authority);
+ const committed=new DataView(account.data.buffer,account.data.byteOffset,account.data.byteLength).getBigUint64(104,true);
+ const slot=await queue.program.provider.connection.getSlot('confirmed');
+ let ix,last;
+ for(let attempt=0;attempt<3;attempt++){
+  try{ix=await new Randomness(queue.program,key).revealIx(authority);break;}
+  catch(e){
+   last=e;
+   const details=[];let x=e;
+   for(let depth=0;x&&depth<5;depth++,x=x.cause){
+    details.push({name:x.name,message:String(x.message||'').slice(0,300),code:x.code,status:x.response?.status,oracleResponse:typeof x.response?.data==='string'?x.response.data.slice(0,400):undefined});
+   }
+   console.error('Box reveal failed',JSON.stringify({randomness,seedSlot:String(committed),currentSlot:slot,oracle:new P(account.data.slice(112,144)).toString(),attempt:attempt+1,details}));
+   if(attempt<2)await new Promise(resolve=>setTimeout(resolve,750*(attempt+1)));
+  }
+ }
+ if(!ix)throw last;
  return res.status(200).json({programId:ix.programId.toString(),keys:ix.keys.map(k=>({pubkey:k.pubkey.toString(),isSigner:k.isSigner,isWritable:k.isWritable})),data:Array.from(ix.data)});
  }catch(e){return res.status(502).json({error:'Switchboard: '+String(e.message||e).slice(0,300)});}
 }
