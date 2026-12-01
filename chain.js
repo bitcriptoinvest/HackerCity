@@ -7,6 +7,7 @@ const pk=x=>new solanaWeb3.PublicKey(x), enc=x=>new TextEncoder().encode(x);
 const disc=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc(x))).slice(0,8);
 const equal=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
 let busy=false;
+const incomingInvite=new URLSearchParams(location.search).get('ref');
 async function context(){
  if(!cfg.program||!cfg.config)throw Error('Contrato oficial Devnet ainda não configurado.');
  if(!connected)throw Error('Conecte a carteira.');
@@ -21,8 +22,8 @@ async function context(){
 }
 async function load(c){const a=await c.r.getAccountInfo(c.player);if(!a)return null;const d=a.data;if(!a.owner.equals(c.program)||d.length!==180||!equal(d.slice(0,8),await disc('account:Player'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Conta de jogador inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);return {last:v.getBigInt64(72,true),remainder:v.getBigUint64(96,true),hc:v.getBigUint64(88,true),pending:v.getBigUint64(80,true),equipment:Array.from({length:16},(_,i)=>({active:d[104+i*3]===1,hacker:d[105+i*3],laptop:d[106+i*3]})),premium:Array.from({length:7},(_,i)=>v.getUint32(152+i*4,true))};}
 const meta=(pubkey,isSigner=false,isWritable=false)=>({pubkey,isSigner,isWritable});
-async function send(c,name,keys,args=[]){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
- const raw=new URLSearchParams(location.search).get('ref');
+async function send(c,name,keys,args=[]){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');if(name==='register_player'){const [balance,playerRent,refRent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),incomingInvite?c.r.getMinimumBalanceForRentExemption(72):Promise.resolve(0)]);if(balance<playerRent+refRent+5000)throw Error('SOL Devnet insuficiente para cadastro. Obtenha SOL de teste em faucet.solana.com e tente novamente.');}const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
+ const raw=incomingInvite;
  if(raw){const P=solanaWeb3.PublicKey,ref=new P(raw);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
  const refPlayer=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes());
  if(!await c.r.getAccountInfo(refPlayer,'confirmed'))throw Error('Convite inválido: afiliado não cadastrado.');
@@ -38,7 +39,7 @@ let personalUSDI=null;
 data.chain=['Progresso Solana · Devnet',()=>`<p>Conta independente do modo local. Créditos sem valor real.</p><p id="chainStatus">${cfg.program?'Consulte sua conta.':'Aguardando implantação oficial.'}</p><div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="starter">Receber hacker e laptop inicial</button><button class="action" data-chain="harvest">Colher HC de teste</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div><small>Mineração Devnet: equipamentos concedidos pelo administrador para testes. Taxa de 2% na colheita e no saque.</small>`];
 data.admin=['Painel administrativo · 4.55',()=>!isCreator()?`<p>Acesso administrativo restrito.</p>`:`<div class="hc-admin">
 <div class="admin-banner"><strong>DEVNET · Ambiente de testes</strong><p>Nenhum dinheiro real. ${cfg.program&&cfg.config?'Consulte o contrato para começar.':'Contrato ainda não implantado/configurado. As operações estão bloqueadas.'}</p></div>
-<section><h2>Abastecer reserva de mineração</h2><div class="admin-metrics"><div>HC na carteira administradora<strong id="hcAdminWalletHC">Não consultado</strong></div><div>Reserva HC atual<strong id="hcReserveBalance">Não consultada</strong></div><div>SOL arrecadado<strong>Indisponível</strong></div><div>HC recomprado<strong>Indisponível</strong></div></div><label for="hcReserveAmount">Quantidade de HC da carteira administradora para depositar na reserva</label><input id="hcReserveAmount" inputmode="numeric" placeholder="Informe a quantidade"><div class="actions"><button class="action" data-reserve="load">Consultar reserva HC</button><button class="action" data-reserve="init">Criar reserva de mineração</button><button class="action" data-reserve="deposit">ABASTECER RESERVA HC</button></div><p id="hcReserveStatus" role="status"></p><small>Depósitos não são reversíveis pelo painel. Depósitos na reserva existente podem ser realizados com a economia ativa.</small></section><section><h2>HC grátis para testes · Devnet</h2><p>Distribua HC do estoque da carteira administradora para outra carteira de teste. Não utiliza a reserva de mineração.</p><label for="hcFaucetDest">Carteira pública de destino</label><input id="hcFaucetDest" placeholder="Endereço Solana da carteira de teste"><label for="hcFaucetAmount">Quantidade HC</label><input id="hcFaucetAmount" type="number" min="1" max="1000000" step="1" value="100000"><button class="action" data-hc-faucet>Enviar HC grátis</button><p id="hcFaucetStatus" role="status"></p></section><section><h2>Atualizar contrato existente · Devnet</h2><p>Upgrade do contrato consolidado: Switchboard, caixas, DEX e mineração. Não requer JSON da chave do programa.</p><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46579376990/artifacts/15454760539" target="_blank" rel="noopener noreferrer">Baixar ZIP oficial do upgrade (226061 bytes)</a></p><small>Build 452920f · V3 · 18 testes Rust aprovados. Switchboard: prefixo compatível de 408 bytes ou maior. Compra e abertura ainda precisam de validação na Devnet. Use o ZIP original, sem extrair ou recomprimir.</small><label for="hcUpgradeZip">1. Selecione o ZIP oficial baixado</label><input type="file" id="hcUpgradeZip" accept=".zip,application/zip"><p id="hcUpgradeFileStatus" role="status">Nenhum ZIP selecionado. O arquivo é lido localmente, sem upload ao servidor.</p><input id="hcUpgradeResume" placeholder="Buffer de upgrade (opcional)"><button type="button" class="action dex-primary" data-upgrade-execute="1">2. ATUALIZAR CONTRATO (UPGRADE · 10 KiB)</button><button type="button" class="action" data-upgrade-execute="1" data-upgrade-fresh="1">INICIAR NOVO UPGRADE (NOVO BUFFER)</button><small>Use o novo buffer se o anterior for incompatível. A referência antiga e a chave temporária serão preservadas; o novo buffer exigirá SOL Devnet para aluguel e taxas.</small><p id="hcUpgradeProgress" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere">Selecione o ZIP e clique em atualizar. A carteira solicitará assinatura após as verificações.</p><small>Experimental, somente Devnet. Pode exigir expansão e custos de rede.</small></section><section><h2>0. Implantação Devnet</h2><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions" target="_blank" rel="noopener noreferrer">Abrir central de compilação GitHub Actions</a></p><p>Build aprovado no GitHub. Antes de implantar, verifique o endereço declarado do programa e a autoridade.</p><p class="admin-address">7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP</p><button class="action" data-deploy-check="1">Verificar prontidão na Devnet</button><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46306210756/artifacts/15327784061" target="_blank" rel="noopener noreferrer">Baixar contrato compilado (ZIP oficial)</a></p><label for="hcProgramKey">JSON da chave do programa (somente local)</label><input type="file" id="hcProgramKey" accept=".json,application/json"><label for="hcBuildZip">ZIP original do GitHub Actions</label><input type="file" id="hcBuildZip" accept=".zip,application/zip"><button class="action" data-deploy-validate="1">Validar arquivos de implantação</button><button class="action" data-deploy-execute="1">Implantar contrato na Devnet (experimental)</button><label for="hcRecoverBuffer">Endereço do buffer interrompido</label><input id="hcRecoverBuffer" placeholder="Endereço do buffer interrompido"><button type="button" class="action" data-buffer-known>Selecionar buffer administrativo (1,68 SOL)</button><button type="button" class="action" data-buffer-fill>Selecionar outro buffer salvo</button><button type="button" class="action" data-buffer-history>Selecionar buffer anterior arquivado</button><button type="button" class="action" data-buffer-inspect>Consultar buffer e autoridade</button><button type="button" class="action" data-buffer-recover="1">Recuperar SOL do buffer Devnet</button><p id="hcRecoverStatus" role="status"></p><label for="hcResumeBuffer">Retomar buffer (opcional)</label><input id="hcResumeBuffer" placeholder="Endereço do buffer existente"><p id="hcDeployProgress" role="status"></p><p id="hcDeployValidation" role="status"></p><small>Nenhum arquivo é enviado ao servidor. Não selecione a chave da sua carteira Phantom.</small><button class="action" data-init-devnet="1">Inicializar contrato implantado</button><p id="hcInitStatus" role="status"></p><small>Preencha as duas carteiras de destino na seção 2. Disponível somente após implantação e verificação do programa.</small><p id="deployCheckStatus" role="status" aria-live="polite">Nenhuma consulta realizada.</p><small>Consulta somente leitura. Não solicita assinatura nem movimenta SOL. Implantação experimental disponível; ainda não validada em transações reais.</small></section><section><h2>1. Sua conta administrativa</h2><label for="adminCreator">Carteira criadora oficial</label><input id="adminCreator" readonly value="${cfg.creator}"><small>Preenchida automaticamente. Somente esta carteira pode autorizar alterações.</small><p id="adminStatus" role="status" aria-live="polite">Configuração ainda não consultada.</p><button class="action" data-admin="load">Consultar configuração na Solana</button></section>
+<section><h2>Abastecer reserva de mineração</h2><div class="admin-metrics"><div>HC na carteira administradora<strong id="hcAdminWalletHC">Não consultado</strong></div><div>Reserva HC atual<strong id="hcReserveBalance">Não consultada</strong></div><div>SOL arrecadado<strong>Indisponível</strong></div><div>HC recomprado<strong>Indisponível</strong></div></div><label for="hcReserveAmount">Quantidade de HC da carteira administradora para depositar na reserva</label><input id="hcReserveAmount" inputmode="numeric" placeholder="Informe a quantidade"><div class="actions"><button class="action" data-reserve="load">Consultar reserva HC</button><button class="action" data-reserve="init">Criar reserva de mineração</button><button class="action" data-reserve="deposit">ABASTECER RESERVA HC</button></div><p id="hcReserveStatus" role="status"></p><small>Depósitos não são reversíveis pelo painel. Depósitos na reserva existente podem ser realizados com a economia ativa.</small></section><section><h2>HC grátis para testes · Devnet</h2><p>Distribua HC do estoque da carteira administradora para outra carteira de teste. Não utiliza a reserva de mineração.</p><label for="hcFaucetDest">Carteira pública de destino</label><input id="hcFaucetDest" placeholder="Endereço Solana da carteira de teste"><label for="hcFaucetAmount">Quantidade HC</label><input id="hcFaucetAmount" type="number" min="1" max="1000000" step="1" value="100000"><button class="action" data-hc-faucet>Enviar HC grátis</button><p id="hcFaucetStatus" role="status"></p></section><section><h2>Atualizar contrato existente · Devnet</h2><p>Upgrade do contrato consolidado: ORAO VRF V2, caixas, DEX e mineração. Não requer JSON da chave do programa.</p><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46644487119/artifacts/15487001822" target="_blank" rel="noopener noreferrer">Baixar ZIP oficial do upgrade (244028 bytes)</a></p><small>Build e144943 · ORAO VRF V2 · compilação e testes Rust concluídos. Compra, migração e abertura ainda precisam de validação na Devnet. Use o ZIP original, sem extrair ou recomprimir.</small><label for="hcUpgradeZip">1. Selecione o ZIP oficial baixado</label><input type="file" id="hcUpgradeZip" accept=".zip,application/zip"><p id="hcUpgradeFileStatus" role="status">Nenhum ZIP selecionado. O arquivo é lido localmente, sem upload ao servidor.</p><input id="hcUpgradeResume" placeholder="Buffer de upgrade (opcional)"><button type="button" class="action dex-primary" data-upgrade-execute="1">2. ATUALIZAR CONTRATO (UPGRADE · 10 KiB)</button><button type="button" class="action" data-upgrade-execute="1" data-upgrade-fresh="1">INICIAR NOVO UPGRADE (NOVO BUFFER)</button><small>Use o novo buffer se o anterior for incompatível. A referência antiga e a chave temporária serão preservadas; o novo buffer exigirá SOL Devnet para aluguel e taxas.</small><p id="hcUpgradeProgress" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere">Selecione o ZIP e clique em atualizar. A carteira solicitará assinatura após as verificações.</p><small>Experimental, somente Devnet. Pode exigir expansão e custos de rede.</small></section><section><h2>0. Implantação Devnet</h2><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions" target="_blank" rel="noopener noreferrer">Abrir central de compilação GitHub Actions</a></p><p>Build aprovado no GitHub. Antes de implantar, verifique o endereço declarado do programa e a autoridade.</p><p class="admin-address">7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP</p><button class="action" data-deploy-check="1">Verificar prontidão na Devnet</button><p><a href="https://github.com/bitcriptoinvest/HackerCity/actions/runs/46306210756/artifacts/15327784061" target="_blank" rel="noopener noreferrer">Baixar contrato compilado (ZIP oficial)</a></p><label for="hcProgramKey">JSON da chave do programa (somente local)</label><input type="file" id="hcProgramKey" accept=".json,application/json"><label for="hcBuildZip">ZIP original do GitHub Actions</label><input type="file" id="hcBuildZip" accept=".zip,application/zip"><button class="action" data-deploy-validate="1">Validar arquivos de implantação</button><button class="action" data-deploy-execute="1">Implantar contrato na Devnet (experimental)</button><label for="hcRecoverBuffer">Endereço do buffer interrompido</label><input id="hcRecoverBuffer" placeholder="Endereço do buffer interrompido"><button type="button" class="action" data-buffer-known>Selecionar buffer administrativo (1,68 SOL)</button><button type="button" class="action" data-buffer-fill>Selecionar outro buffer salvo</button><button type="button" class="action" data-buffer-history>Selecionar buffer anterior arquivado</button><button type="button" class="action" data-buffer-inspect>Consultar buffer e autoridade</button><button type="button" class="action" data-buffer-recover="1">Recuperar SOL do buffer Devnet</button><p id="hcRecoverStatus" role="status"></p><label for="hcResumeBuffer">Retomar buffer (opcional)</label><input id="hcResumeBuffer" placeholder="Endereço do buffer existente"><p id="hcDeployProgress" role="status"></p><p id="hcDeployValidation" role="status"></p><small>Nenhum arquivo é enviado ao servidor. Não selecione a chave da sua carteira Phantom.</small><button class="action" data-init-devnet="1">Inicializar contrato implantado</button><p id="hcInitStatus" role="status"></p><small>Preencha as duas carteiras de destino na seção 2. Disponível somente após implantação e verificação do programa.</small><p id="deployCheckStatus" role="status" aria-live="polite">Nenhuma consulta realizada.</p><small>Consulta somente leitura. Não solicita assinatura nem movimenta SOL. Implantação experimental disponível; ainda não validada em transações reais.</small></section><section><h2>1. Sua conta administrativa</h2><label for="adminCreator">Carteira criadora oficial</label><input id="adminCreator" readonly value="${cfg.creator}"><small>Preenchida automaticamente. Somente esta carteira pode autorizar alterações.</small><p id="adminStatus" role="status" aria-live="polite">Configuração ainda não consultada.</p><button class="action" data-admin="load">Consultar configuração na Solana</button></section>
 <section><h2>2. Destino das compras em SOL</h2><div class="admin-split"><span>80% · Recompra</span><span>20% · Cofre</span></div><label for="adminBuyback">Carteira de recompra (80%)</label><input id="adminBuyback" placeholder="Cole o endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe SOL destinado à futura recompra de HC. A recompra automática ainda não está ativa.</small><label for="adminTreasury">Carteira de receita (20%)</label><input id="adminTreasury" placeholder="Cole outro endereço público Solana" autocomplete="off" spellcheck="false"><small>Recebe a receita do jogo. Use duas carteiras distintas existentes na Devnet.</small><button class="action" data-admin="destinations" disabled>Salvar carteiras na blockchain</button><small>Consulte e pause a economia antes de salvar. A carteira solicitará sua assinatura.</small></section>
 <section><h2>3. Token HackerCity (HC)</h2><small>Mint registrado na Devnet:</small><p id="adminMint" class="admin-address">Não consultado</p><label for="adminMintInput">Endereço Mint do token de teste</label><input id="adminMintInput" placeholder="Cole o Mint SPL de teste" autocomplete="off" spellcheck="false"><small>Não é o endereço da sua carteira. Não use o futuro Mint Mainnet aqui. O registro é permanente neste contrato e a origem Pump.fun ainda exige verificação manual.</small><button class="action" data-admin="bind" disabled>Registrar Mint de teste</button></section>
 <section><h2>4. Pump.fun — Devnet</h2><p>Prepare seu token de teste antes do lançamento oficial.</p><label for="pumpName">Nome do token</label><input id="pumpName" value="HackerCity Test" maxlength="32"><label for="pumpSymbol">Símbolo</label><input id="pumpSymbol" value="HC" maxlength="10"><label for="pumpUri">URI dos metadados (JSON público)</label><input id="pumpUri" placeholder="https://..." maxlength="200"><small>Os dados são apenas uma preparação local. Nenhum token é criado ao preencher.</small><div class="actions"><button class="action" data-pump="check">Consultar saldo SOL Devnet</button><button class="action" data-pump="copy">Copiar configuração do token</button></div><p id="pumpStatus" role="status" aria-live="polite">Aguardando consulta.</p><div class="actions"><button type="button" class="action" data-test-mint="1">Criar Mint HC de teste (SPL Devnet)</button><small>Mint SPL clássico sem metadados ou mercado Pump.fun. Oferta fixa escolhida por você; registro separado e permanente.</small><label for="hcTestSupply">Oferta total HC de teste (inteiros)</label><input id="hcTestSupply" inputmode="numeric" value="1000000000" readonly><p id="hcTestMintStatus" role="status"></p><button class="action" disabled>Comprar HC de teste</button><button class="action" disabled>Vender HC de teste</button><button class="action" disabled>Executar buyback</button><button class="action" disabled>Consultar taxas do criador</button></div><small>Operações bloqueadas até integração e validação do SDK oficial. <a href="https://github.com/pump-fun/pump-public-docs" target="_blank" rel="noopener noreferrer">Documentação oficial</a>.</small></section><section><h2>Equipamentos de teste Devnet</h2><label for="hcTestPlayer">Carteira pública do jogador (conta já criada)</label><input id="hcTestPlayer" value="${cfg.creator}" placeholder="Endereço público" autocomplete="off" spellcheck="false"><label for="hcTestSlot">Slot (0–15)</label><input id="hcTestSlot" type="number" min="0" max="15" value="0"><label for="hcTestHacker">Raridade hacker</label><select id="hcTestHacker"><option value="0">Comum</option><option value="1">Raro</option><option value="2">Épico</option><option value="3">Lendário</option><option value="4">Mítico</option></select><label for="hcTestLaptop">Raridade laptop</label><select id="hcTestLaptop"><option value="0">Comum</option><option value="1">Raro</option><option value="2">Épico</option><option value="3">Lendário</option><option value="4">Mítico</option></select><button class="action" data-grant-test="1">Conceder equipamento de teste</button><p id="hcGrantStatus" role="status"></p><small>Somente Devnet, economia ativa. Não representa compra de caixa.</small></section>
@@ -319,7 +320,7 @@ body.addEventListener('click',async e=>{
 body.addEventListener('change',e=>{
  if(e.target.id!=='hcUpgradeZip')return;
  const file=e.target.files?.[0],out=document.getElementById('hcUpgradeFileStatus');
- if(out)out.textContent=!file?'Nenhum ZIP selecionado.':file.size===226061?file.name+' · '+file.size+' bytes · Tamanho correto. Clique em atualizar para verificar a integridade.':file.name+' · '+file.size+' bytes · ZIP incorreto: esperado 226061 bytes. Baixe o ZIP oficial.';
+ if(out)out.textContent=!file?'Nenhum ZIP selecionado.':file.size===244028?file.name+' · '+file.size+' bytes · Tamanho correto. Clique em atualizar para verificar a integridade.':file.name+' · '+file.size+' bytes · ZIP incorreto: esperado 244028 bytes. Baixe o ZIP oficial.';
 });
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-upgrade-execute]');if(!btn)return;
@@ -330,12 +331,12 @@ body.addEventListener('click',async e=>{
  if(!isCreator())throw Error('Carteira não autorizada.');
  const zip=document.getElementById('hcUpgradeZip').files[0];
  if(!zip)throw Error('Selecione o ZIP oficial do upgrade.');
- if(zip.size!==226061)throw Error('ZIP incorreto: esperado 226061 bytes (build 46579376990), recebido '+zip.size+'. Baixe o arquivo oficial indicado acima.');
+ if(zip.size!==244028)throw Error('ZIP incorreto: esperado 244028 bytes (build 46644487119), recebido '+zip.size+'. Baixe o arquivo oficial indicado acima.');
  const program=pk('7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'),owner=pk(cfg.creator),r=rpc(),loader=pk('BPFLoaderUpgradeab1e11111111111111111111111');
  out.textContent='Lendo ZIP: '+zip.name+' ('+zip.size+' bytes)…';
  const archive=new Uint8Array(await zip.arrayBuffer());
  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',archive)),n=>n.toString(16).padStart(2,'0')).join('');
- if(digest!=='21b977d04a09c9ed515ac45ff32946eb699d7ad55b412e458328dde13202347b')throw Error('ZIP não oficial.');
+ if(digest!=='70c3aa6878488f745fcebd1ac545596bf1f14d13c33f45d454b3b4f9a94a825c')throw Error('ZIP não oficial.');
  out.textContent='SHA-256 confirmado. Extraindo binário do contrato…';
  const v=new DataView(archive.buffer);let elf;
  for(let i=0;i+46<=archive.length;i++){
@@ -771,7 +772,7 @@ if(!info){if(action==='withdraw')throw Error('Saldo inexistente');if(k===2)ixs.p
 if(k===2)ixs.push(await dexIx(c,action==='deposit'?'deposit_sol':'withdraw_sol',[owner,config,player,w(vault),w(c.treasury),system],dexU64(n)));else{const ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),external=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ataProgram)[0],reserve=dexP(c,enc(k===0?'reserve':'reserve-usdi'),c.config.toBytes());if(action==='withdraw')ixs.push(new solanaWeb3.TransactionInstruction({programId:ataProgram,keys:[owner,w(external),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}));const keys=k===1?[owner,config,player,m(p.usdi),m(p.mint),w(external),w(vault),w(reserve),token]:action==='deposit'?[owner,config,player,m(p.mint),w(external),w(vault),token]:[owner,config,player,m(p.mint),w(vault),w(reserve),w(external),token];ixs.push(await dexIx(c,k===1?action+'_usdi':action==='deposit'?'deposit_hc':'withdraw_personal',keys,dexU64(n)));}
 const sig=await dexTx(c,ixs);out.textContent='Confirmado: '+sig;await syncWalletCity();
 }catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;refreshDexSnapshot();}});
-data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa Hacker" width="900" height="900" decoding="async"></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar · 2,5 USDI</button></div><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-notebook.webp?v=1" alt="Caixa Notebook" width="900" height="900" decoding="async"></div><h3>Caixa Notebook</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar · 2,5 USDI</button></div><h3>Como abrir</h3><p>Escolha Abrir caixa para iniciar o sorteio. O prêmio aparece durante a apresentação, após a confirmação.</p><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Requer contrato e SDK Switchboard validados; taxas de rede em SOL adicionais.</p><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status"></div>'}];
+data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa Hacker" width="900" height="900" decoding="async"></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar e abrir · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar e abrir · 2,5 USDI</button></div><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-notebook.webp?v=1" alt="Caixa Notebook" width="900" height="900" decoding="async"></div><h3>Caixa Notebook</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar e abrir · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar e abrir · 2,5 USDI</button></div><h3>Como funciona</h3><p>A abertura inicia automaticamente após a compra confirmada. Autorize a entrega na carteira quando o ORAO concluir o sorteio. Se interromper o processo, retome a mesma caixa em Minhas caixas sem pagar seu preço novamente.</p><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Sorteio ORAO na Devnet; taxas do oráculo e da rede em SOL adicionais.</p><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status"></div>'}];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
@@ -998,31 +999,77 @@ function startBoxPresentation(kind){
  art.onload=()=>{cancelAnimationFrame(frame);if(dialog.open&&!failed)render(performance.now());};
  frame=requestAnimationFrame(render);
  close.onclick=()=>dialog.close();dialog.onclose=()=>{cancelAnimationFrame(frame);dialog.remove();if(reward)openPanel('inventory')};
- return {onSigning:active=>{status.textContent=active?'Confirme a abertura na carteira.':'';status.hidden=!active},finish:(result,error)=>{
+ return {setStatus:message=>{status.textContent=message;status.hidden=false;},onSigning:active=>{status.textContent=active?'Confirme a abertura na carteira.':'Confirmando transação na Devnet…';status.hidden=false;},finish:(result,error)=>{
   cancelAnimationFrame(frame);
   if(result){reward=result;failed=true;canvas.hidden=true;gif.hidden=false;gif.alt=result.name;gif.src='assets/caixas/'+(kind===0?'hacker':'notebook')+'-'+['comum','raro','epico','lendario','mitico'][result.rarity]+'.gif';gif.onerror=()=>{gif.hidden=true;};title.textContent='Você ganhou '+result.name+'!';status.hidden=false;status.textContent='Item recebido no inventário.';close.hidden=false;close.textContent='Ir ao inventário';close.focus();}
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
  }};
 }
-async function prepareBoxOpening(receipt,randomnessKey,kind){
+const ORAO_PID='VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y';
+function oraoP(...seeds){return solanaWeb3.PublicKey.findProgramAddressSync(seeds,pk(ORAO_PID))[0]}
+async function oraoSetup(c,receipt){
+ const seed=crypto.getRandomValues(new Uint8Array(32));
+ const network=oraoP(enc('orao-vrf-network-configuration')),randomness=oraoP(enc('orao-vrf-randomness-request'),seed),request=dexP(c,enc('box-orao'),receipt.toBytes());
+ const state=await c.r.getAccountInfo(network,'confirmed');
+ if(!state||!state.owner.equals(pk(ORAO_PID))||state.data.length<80||!equal(state.data.slice(0,8),Uint8Array.of(212,237,148,56,97,245,51,169)))throw Error('ORAO Devnet indisponível: configuração não encontrada.');
+ const treasury=pk(state.data.slice(40,72));
+ return {seed,randomness,request,keys:[meta(network,false,true),meta(treasury,false,true),meta(randomness,false,true),meta(pk(ORAO_PID)),meta(request,false,true)]};
+}
+// WebSocket notification is the fast path; bounded RPC polling is the fallback.
+function waitOraoResult(c,randomness,seed){
+ return new Promise((resolve,reject)=>{
+  let done=false,subscription=null,pollTimer=null,deadline=null;
+  const finish=(err,value)=>{
+   if(done)return;done=true;clearTimeout(pollTimer);clearTimeout(deadline);
+   if(subscription!==null){try{Promise.resolve(c.r.removeAccountChangeListener(subscription)).catch(()=>{});}catch{}}
+   if(err)reject(err);else resolve(value);
+  };
+  function inspect(oracle){
+   if(done||!oracle)return;
+   if(!oracle.owner.equals(pk(ORAO_PID))||oracle.data.length<73||!equal(oracle.data.slice(0,8),Uint8Array.of(139,239,184,215,227,86,191,226)))return;
+   if(oracle.data[8]!==1)return;
+   if(oracle.data.length<137||!pk(oracle.data.slice(9,41)).equals(c.owner)||!equal(oracle.data.slice(41,73),seed)){finish(Error('Resultado ORAO inválido.'));return;}
+   finish(null,true);
+  }
+  async function poll(){
+   if(done)return;
+   try{inspect(await boxDeadline(c.r.getAccountInfo(randomness,'confirmed'),5000,'RPC temporariamente indisponível.'));}catch{}
+   if(!done)pollTimer=setTimeout(poll,900);
+  }
+  deadline=setTimeout(()=>finish(null,false),60000);
+  try{subscription=c.r.onAccountChange(randomness,inspect,'confirmed');}catch{}
+  void poll();
+ });
+}
+async function prepareBoxOpening(receipt,oldKey,kind,scene){
  const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');
- const request=dexP(c,enc('box-random'),randomnessKey.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
- const [ra,rr]=await c.r.getMultipleAccountsInfo([request,receipt],'confirmed');
- if(!ra||!ra.owner.equals(c.program)||ra.data.length!==184||!equal(ra.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(ra.data.slice(8,40)).equals(receipt)||!pk(ra.data.slice(112,144)).equals(randomnessKey)||!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Pedido inválido');
+ const request=dexP(c,enc('box-orao'),receipt.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
+ const rr=await c.r.getAccountInfo(receipt,'confirmed');
+ if(!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Recibo inválido.');
  if(rr.data[58]===1)return {c,item,ixs:[]};
- const oracle=await c.r.getAccountInfo(randomnessKey,'confirmed');
- if(!validSbAccount(oracle,c.owner))throw Error('Conta do oráculo inválida');
- const view=d=>new DataView(d.buffer,d.byteOffset,d.byteLength),seed=view(oracle.data).getBigUint64(104,true),revealSlot=view(oracle.data).getBigUint64(144,true);
- if(seed!==view(ra.data).getBigUint64(40,true)||!equal(oracle.data.slice(72,104),ra.data.slice(48,80))||!equal(oracle.data.slice(112,144),ra.data.slice(80,112)))throw Error('Compromisso do oráculo foi alterado; não será realizado um novo sorteio.');
- const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
- if(revealSlot>seed)return {c,item,ixs:[open]};
- const response=await fetch('/api/box-reveal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({owner:c.owner.toString(),randomness:randomnessKey.toString()})});
- const result=await response.json();
- if(!response.ok)throw Error(result.error||'Gateway indisponível; tente a mesma caixa novamente.');
- if(result.programId!==SB_PID||!Array.isArray(result.keys)||!Array.isArray(result.data)||!result.data.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Resposta do oráculo inválida');
- const ix=new solanaWeb3.TransactionInstruction({programId:pk(result.programId),keys:result.keys.map(k=>meta(pk(k.pubkey),k.isSigner===true,k.isWritable===true)),data:Uint8Array.from(result.data)});
- if(ix.keys.some(k=>k.isSigner&&!k.pubkey.equals(c.owner)))throw Error('Assinante inesperado');
- return {c,item,ixs:[ix,open]};
+ let ra=await c.r.getAccountInfo(request,'confirmed');
+ if(!ra){
+  if(!oldKey)throw Error('Pedido de sorteio não localizado.');
+  const oldRequest=dexP(c,enc('box-random'),oldKey.toBytes());
+  const [legacy,oracle]=await c.r.getMultipleAccountsInfo([oldRequest,oldKey],'confirmed');
+  if(!legacy||!legacy.owner.equals(c.program)||legacy.data.length!==184||!equal(legacy.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(legacy.data.slice(8,40)).equals(receipt)||!pk(legacy.data.slice(112,144)).equals(oldKey)||!validSbAccount(oracle,c.owner))throw Error('Compromisso antigo inválido. Nenhuma nova cobrança realizada.');
+  const view=new DataView(oracle.data.buffer,oracle.data.byteOffset,oracle.data.byteLength);
+  if(view.getBigUint64(144,true)>view.getBigUint64(104,true))return {c,item,ixs:[await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(oldKey),meta(oldRequest),meta(request),meta(item,false,true),meta(sys())])]};
+  if(!confirm('Migrar esta caixa comprada para ORAO? Não haverá nova cobrança em HC ou USDI. A solicitação exige taxa do oráculo e rede em SOL Devnet.'))throw Error('Migração cancelada. Sua caixa continua disponível.');
+  const o=await oraoSetup(c,receipt);
+  const migrate=await dexIx(c,'migrate_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt),meta(oldKey),meta(oldRequest),...o.keys,meta(sys())],Array.from(o.seed));
+  await sbBoxTx(c,[migrate],[],undefined,scene.onSigning);
+  ra=await c.r.getAccountInfo(request,'confirmed');
+ }
+ if(!ra||!ra.owner.equals(c.program)||ra.data.length!==104||!equal(ra.data.slice(0,8),await disc('account:BoxOraoRequest'))||!pk(ra.data.slice(8,40)).equals(receipt))throw Error('Pedido ORAO inválido; consulte Minhas caixas.');
+ const seed=ra.data.slice(40,72),randomness=pk(ra.data.slice(72,104));
+ if(!randomness.equals(oraoP(enc('orao-vrf-randomness-request'),seed)))throw Error('Conta ORAO inválida.');
+ scene.setStatus('Aguardando confirmação do sorteio ORAO…');
+ const fulfilled=await waitOraoResult(c,randomness,seed);
+ if(!fulfilled)throw Error('ORAO ainda não confirmou o sorteio. Abra a mesma caixa novamente, sem nova cobrança de compra.');
+ scene.setStatus('Sorteio confirmado. Preparando entrega do item…');
+ return {c,item,ixs:[await dexIx(c,'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys())])]};
+
 }
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
@@ -1035,8 +1082,14 @@ async function refreshBoxShelf(){
  const c=await context();
  const receipts=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:c.owner.toString()}}]});const buttons=document.createDocumentFragment();
  for(const r of receipts){const d=r.account.data;if(!equal(d.slice(0,8),await disc('account:BoxReceipt'))||d[58]!==0)continue;
+ const marker=await c.r.getAccountInfo(dexP(c,enc('box-orao'),r.pubkey.toBytes()),'confirmed');
+ let oldKey='';
+ if(!marker){
  const requests=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:8,bytes:r.pubkey.toString()}}]});
- for(const q of requests){if(!equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))continue;const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=pk(q.account.data.slice(112,144)).toString();b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'Hacker':'Notebook')+' · '+r.pubkey.toString().slice(0,8);buttons.append(b);}}
+ const q=requests.find(q=>q.account.data.length===184&&q.account.owner.equals(c.program));
+ if(q&&equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))oldKey=pk(q.account.data.slice(112,144)).toString();
+ }
+ const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=oldKey;b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'Hacker':'Notebook')+' · '+r.pubkey.toString().slice(0,8);buttons.append(b);}
  if(current()){if(buttons.childNodes.length)out.replaceChildren(buttons);else out.textContent='Você ainda não tem caixas para abrir.';}
  }catch(err){if(current())out.textContent='Não foi possível carregar suas caixas. '+err.message;}
 }
@@ -1045,8 +1098,7 @@ body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-reveal]');if(!btn||busy)return;
  const kind=Number(btn.dataset.kind),scene=startBoxPresentation(kind);busy=true;btn.disabled=true;
  try{
- const prepared=prepareBoxOpening(pk(btn.dataset.boxReveal),pk(btn.dataset.randomness),kind);
- const {c,item,ixs}=await boxDeadline(prepared,35000,'A abertura está demorando. Sua caixa continua em Minhas caixas. Você pode tentar abrir a mesma caixa novamente.');
+ const {c,item,ixs}=await prepareBoxOpening(pk(btn.dataset.boxReveal),btn.dataset.randomness?pk(btn.dataset.randomness):null,kind,scene);
  if(ixs.length)await sbBoxTx(c,ixs,[],undefined,scene.onSigning);
  const reward=await boxDeadline(readBoxReward(c,item,kind),15000,'A abertura foi registrada. Consulte seu inventário.');
  scene.finish(reward);void syncWalletCity();
@@ -1055,7 +1107,7 @@ body.addEventListener('click',async e=>{
 });
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-test-box]');if(!btn||busy)return;busy=true;btn.disabled=true;
- let signature=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
+ let signature=null,scene=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
  try{
  const c=await context(),P=solanaWeb3.PublicKey;
  if(c.paused||!await load(c))throw Error('Economia pausada ou jogador não cadastrado.');
@@ -1067,22 +1119,24 @@ body.addEventListener('click',async e=>{
  let ref=null;if(link){if(!link.owner.equals(c.program)||link.data.length!==72||!equal(link.data.slice(0,8),await disc('account:Referral'))||!new P(link.data.slice(8,40)).equals(c.owner))throw Error('Indicação inválida.');ref=new P(link.data.slice(40,72));}
  const source=pool.personal,ecosystem=account(c.treasury),affiliate=ref?account(ref):source,vault=pda(enc(currency===0?'reserve':'reserve-usdi'),c.config.toBytes()),usdi=pda(enc('usdi'),c.config.toBytes());
  const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order),item=pda(enc('item'),receipt.toBytes());
- await requireRandomUpgrade(c);const {sb,queue}=await boxSdk(c);const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
- if(!confirm('Comprar caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Sorteio Switchboard. Custos do oráculo e da rede em SOL são adicionais.'))return;
-
- const rng=solanaWeb3.Keypair.generate();
- const [randomness,createIx]=await sb.Randomness.create(queue.program,rng,queue.pubkey,c.owner);
- progress('Criando conta de aleatoriedade (custo em SOL)...');await sbBoxTx(c,[createIx],[rng],progress);
- const created=await c.r.getAccountInfo(rng.publicKey,'confirmed');if(!validSbAccount(created,c.owner))throw Error('Formato de conta Switchboard não reconhecido. Compra não executada. Conta criada: '+rng.publicKey.toString());
- const request=pda(enc('box-random'),rng.publicKey.toBytes());
+ const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
+ if(!confirm('Comprar e abrir caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ const o=await oraoSetup(c,receipt);
  const ixs=[];
- for(const o of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(o),false,true),meta(o),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
- const commit=await randomness.commitIx(queue.pubkey,c.owner);
- const purchase=await dexIx(c,'buy_box_random',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),meta(rng.publicKey),meta(request,false,true),meta(token),meta(sys())],[kind,currency,...order]);
- progress('Registrando compra e compromisso aleatório...');signature=await sbBoxTx(c,[...ixs,commit,purchase],[],progress);
- progress('Caixa comprada com sucesso! '+signature+' — escolha Abrir caixa em Minhas caixas.');
- await syncWalletCity();
- }catch(err){const msg=stage+' — '+(err.message||String(err))+(signature?'\nCompra registrada: '+signature:'');status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase',err);toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
+ for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
+ const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys())],[kind,currency,...order,...o.seed]);
+ progress('Registrando compra e sorteio ORAO em uma transação...');signature=await sbBoxTx(c,[...ixs,purchase],[],progress);
+ progress('Compra confirmada: '+signature+' — abertura automática em andamento.');
+ if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
+ scene=startBoxPresentation(kind);
+ scene.setStatus('Compra confirmada. Consultando sorteio ORAO…');
+ const opening=await prepareBoxOpening(receipt,null,kind,scene);
+ if(!opening.c.owner.equals(c.owner))throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
+ if(opening.ixs.length)await sbBoxTx(opening.c,opening.ixs,[],undefined,scene.onSigning);
+ const reward=await boxDeadline(readBoxReward(opening.c,opening.item,kind),15000,'Entrega enviada. Consulte o inventário antes de retomar.');
+ scene.finish(reward);progress('Compra e abertura confirmadas: '+reward.name+' · '+signature);
+ void syncWalletCity();
+ }catch(err){const reason=err.message||String(err);const recovery=signature?'\nCompra confirmada: '+signature+'\nConfira o inventário e, se necessário, retome em Minhas caixas. Não compre novamente.':'';if(scene)scene.finish(null,reason+recovery);const msg=stage+' — '+reason+recovery;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
 });
 
 
@@ -1144,15 +1198,81 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  const p=await dexPool(c,1);const balance=await c.r.getTokenAccountBalance(reserve,'confirmed');out.textContent='USDI: '+p.mint.toString()+' | Reserva: '+amount(BigInt(balance.value.amount))+' USDI';
  }catch(e){const logs=Array.isArray(e.logs)?'\n'+e.logs.slice(-12).join('\n'):'';out.textContent=stage+': '+(e.message||String(e))+logs+(proposed?'\nMint proposto: '+proposed:'')+(sig?'\nTransação: '+sig+'\nConsulte USDI e reservas antes de tentar novamente.':'');console.error('USDI admin',e);}finally{busy=false;b.disabled=false;}});
 
-body.addEventListener('click',async e=>{
- const b=e.target.closest('[data-commission-load]');if(!b||busy)return;const out=document.getElementById('hcCommissionHistory');if(!out)return;busy=true;b.disabled=true;out.textContent='Consultando...';try{
- const c=await context(),d=await disc('account:BoxRandomRequest'),rd=await disc('account:BoxReceipt'),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:144,bytes:c.owner.toString()}}]});
- const totals=[0n,0n],entries=[];for(const row of rows){const v=row.account.data;if(!equal(v.slice(0,8),d)||!pk(v.slice(144,176)).equals(c.owner)||!dexP(c,enc('box-random'),v.slice(112,144)).equals(row.pubkey))continue;const receipt=pk(v.slice(8,40)),a=await c.r.getAccountInfo(receipt,'confirmed');if(!a||!a.owner.equals(c.program)||a.data.length!==59||!equal(a.data.slice(0,8),rd)||a.data[41]>1||!dexP(c,enc('box'),c.config.toBytes(),a.data.slice(8,40),a.data.slice(42,50)).equals(receipt))continue;
- const n=new DataView(v.buffer,v.byteOffset,v.byteLength).getBigUint64(176,true);if(n===0n)continue;const k=a.data[41];totals[k]+=n;entries.push({n,k,receipt});}
- out.replaceChildren();const summary=document.createElement('p');summary.textContent='Comissões registradas nesta versão: '+amount(totals[0])+' HC / '+amount(totals[1])+' USDI';out.append(summary);
- for(const x of entries){const p=document.createElement('div');p.className='item';p.textContent='+'+amount(x.n)+' '+dexNames[x.k]+' · Caixa '+x.receipt.toString().slice(0,12);out.append(p);}
- }catch(err){out.textContent=err.message;}finally{busy=false;b.disabled=false;}
-});
+
+ // ORAO commissions are verified from successful purchase instructions and actual SPL transfers.
+ function hcDecode58(raw){
+  const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';let n=0n;
+  for(const ch of raw){const digit=alphabet.indexOf(ch);if(digit<0)throw Error('Base58 inválido');n=n*58n+BigInt(digit);}
+  const bytes=[];while(n){bytes.unshift(Number(n&255n));n>>=8n;}for(const ch of raw){if(ch!=='1')break;bytes.unshift(0);}return Uint8Array.from(bytes);
+ }
+
+ // Read each purchase transaction individually; public RPCs may reject batched requests.
+ async function hcCommissionRead(fn){
+  try{return await fn();}catch(err){if(!/429|rate.limit|too many|503|fetch|timeout/i.test(String(err.message||err)))throw err;await new Promise(r=>setTimeout(r,1200));return await fn();}
+ }
+ async function hcOraoCommissionPage(c,k,mint,limit=25){
+  const token=dexToken(),ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
+  const dest=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),token.toBytes(),mint.toBytes()],ataProgram)[0];
+  const d=await disc('global:buy_box_orao'),entries=[],seen=new Set(),issues=[];let partial=false;
+  const expected=k===0?2500000000n:250000n;
+  const read=async signature=>{
+   if(seen.has(signature))return;seen.add(signature);
+   let tx;try{tx=await hcCommissionRead(()=>c.r.getParsedTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0}));}catch(err){partial=true;issues.push(String(err.message||err));return;}
+   if(!tx||!tx.meta){partial=true;issues.push('Transação indisponível: '+signature.slice(0,8));return;}if(tx.meta.err)return;
+   const instructions=tx.transaction.message.instructions;
+   for(let ixIndex=0;ixIndex<instructions.length;ixIndex++){
+    const ix=instructions[ixIndex];
+    if(ix.programId.toString()!==c.program.toString()||!ix.data||!Array.isArray(ix.accounts))continue;
+    let raw;try{raw=hcDecode58(ix.data);}catch{continue;}
+    if(raw.length!==50||!equal(raw.slice(0,8),d)||raw[8]>1||raw[9]!==k||ix.accounts.length<11)continue;
+    const a=ix.accounts.map(x=>x.toString()),buyer=pk(a[0]);
+    if(a[1]!==c.config.toString()||a[5]!==mint.toString()||a[9]!==dest.toString()||buyer.equals(c.owner))continue;
+    if(a[3]!==dexP(c,enc('referral'),c.config.toBytes(),buyer.toBytes()).toString()||a[10]!==dexP(c,enc('box'),c.config.toBytes(),buyer.toBytes(),raw.slice(10,18)).toString())continue;
+    const transfers=tx.meta.innerInstructions?.find(x=>x.index===ixIndex)?.instructions;
+    if(!transfers){partial=true;issues.push('Transferências internas indisponíveis');continue;}
+    const paid=transfers.some(x=>{const p=x.parsed,info=p?.info;return x.programId.toString()===token.toString()&&p?.type==='transferChecked'&&info?.source===a[6]&&info?.destination===dest.toString()&&info?.mint===mint.toString()&&info?.authority===c.config.toString()&&info?.tokenAmount?.amount===expected.toString()&&Number(info?.tokenAmount?.decimals)===6;});
+    if(paid)entries.push({n:expected,k,receipt:pk(a[10]),signature});
+    else {partial=true;issues.push('Compra localizada sem transferência de comissão verificável: '+signature.slice(0,8));}
+   }
+  };
+  try{const rows=await hcCommissionRead(()=>c.r.getSignaturesForAddress(dest,{limit},'confirmed'));partial=rows.length===limit;for(const row of rows)if(!row.err)await read(row.signature);}catch(err){partial=true;issues.push(String(err.message||err));}
+  // Independent receipt path: use canonical referrals and their box receipts, not wallet balances.
+  try{
+   const rd=await disc('account:Referral'),bd=await disc('account:BoxReceipt');
+   const links=await hcCommissionRead(()=>c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:72},{memcmp:{offset:40,bytes:c.owner.toBase58()}}]}));
+   const owners=links.filter(x=>equal(x.account.data.slice(0,8),rd)&&dexP(c,enc('referral'),c.config.toBytes(),x.account.data.slice(8,40)).equals(x.pubkey)).map(x=>pk(x.account.data.slice(8,40)));
+   if(owners.length>10)partial=true;
+   let count=0;
+   for(const buyer of owners.slice(0,10)){
+    const boxes=await hcCommissionRead(()=>c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:buyer.toBase58()}}]}));
+    for(const box of boxes){
+     const data=box.account.data;if(!equal(data.slice(0,8),bd)||data[41]!==k||!dexP(c,enc('box'),c.config.toBytes(),buyer.toBytes(),data.slice(42,50)).equals(box.pubkey)||entries.some(e=>e.receipt.equals(box.pubkey)))continue;
+     if(count++>=limit){partial=true;break;}
+     const rows=await hcCommissionRead(()=>c.r.getSignaturesForAddress(box.pubkey,{limit:8},'confirmed'));
+     if(rows.length===8)partial=true;
+     for(const row of rows.reverse()){if(!row.err)await read(row.signature);if(entries.some(e=>e.receipt.equals(box.pubkey)))break;}
+    }
+    if(count>=limit)break;
+   }
+  }catch(err){partial=true;issues.push(String(err.message||err));}
+  return {entries,partial,issues:[...new Set(issues)].slice(0,3)};
+ }
+
+ body.addEventListener('click',async e=>{
+  const b=e.target.closest('[data-commission-load]');if(!b||busy)return;const out=document.getElementById('hcCommissionHistory');if(!out)return;busy=true;b.disabled=true;out.textContent='Consultando pagamentos na Devnet…';try{
+   const c=await context(),entries=[],issues=[];let partial=false;
+   try{
+    const d=await disc('account:BoxRandomRequest'),rd=await disc('account:BoxReceipt'),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:144,bytes:c.owner.toString()}}]});
+    for(const row of rows){const v=row.account.data;if(!equal(v.slice(0,8),d)||!pk(v.slice(144,176)).equals(c.owner)||!dexP(c,enc('box-random'),v.slice(112,144)).equals(row.pubkey))continue;const receipt=pk(v.slice(8,40)),a=await c.r.getAccountInfo(receipt,'confirmed');if(!a||!a.owner.equals(c.program)||a.data.length!==59||!equal(a.data.slice(0,8),rd)||a.data[41]>1||!dexP(c,enc('box'),c.config.toBytes(),a.data.slice(8,40),a.data.slice(42,50)).equals(receipt))continue;const n=new DataView(v.buffer,v.byteOffset,v.byteLength).getBigUint64(176,true);if(n>0n)entries.push({n,k:a.data[41],receipt});}
+   }catch(err){partial=true;issues.push('Switchboard: '+String(err.message||err));}
+   for(const k of [0,1]){try{const p=await dexPool(c,k),page=await hcOraoCommissionPage(c,k,p.mint);entries.push(...page.entries);partial=partial||page.partial;issues.push(...page.issues.map(x=>dexNames[k]+': '+x));}catch(err){partial=true;issues.push(dexNames[k]+': '+String(err.message||err));}}
+   if(!out.isConnected||connected!==c.owner.toString())return;
+   const totals=[0n,0n],seen=new Set(),unique=[];for(const x of entries){const key=x.receipt.toString();if(seen.has(key))continue;seen.add(key);totals[x.k]+=x.n;unique.push(x);}
+   out.replaceChildren();const summary=document.createElement('p');summary.textContent=(partial&&!unique.length?'Nenhuma comissão verificada nesta consulta parcial: ':'Comissões identificadas: ')+amount(totals[0])+' HC / '+amount(totals[1])+' USDI';out.append(summary);
+   const note=document.createElement('small');note.textContent='ORAO: últimas 25 transações de cada conta de token e até 25 recibos por moeda, de até 10 indicados; Switchboard: recibos antigos. '+(partial?'Consulta parcial: pode haver pagamentos não localizados.':'Consulta concluída dentro desses limites.')+' Não representa saldo atual.';out.append(note);if(issues.length){const detail=document.createElement('p');detail.textContent='Detalhes da consulta: '+issues.slice(0,4).join(' | ');out.append(detail);}
+   for(const x of unique){const p=document.createElement('div');p.className='item';p.textContent='+'+amount(x.n)+' '+dexNames[x.k]+' · Caixa '+x.receipt.toString().slice(0,12);if(x.signature){const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+x.signature+'?cluster=devnet';a.target='_blank';a.rel='noopener noreferrer';a.textContent=' Ver pagamento';p.append(a);}out.append(p);}
+  }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
+ });
 
  // Shop ownership is read from a separate on-chain PDA, never localStorage.
  const hcShopCatalog=[['Kit de ferramentas',510n],['Servidor',1020n],['Laboratório adicional',2040n]];
@@ -1208,5 +1328,53 @@ body.addEventListener('click',async e=>{
      for(const x of rows.sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:0)){const row=document.createElement('div');row.className='item';row.textContent=premiumCatalog[x.item][1]+' · '+dexFmt(x.total,2)+' SOL · '+new Date(Number(x.time)*1000).toLocaleString('pt-BR');out.append(row);}
    }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
  });
+
+ // Present the invitation immediately after wallet connection. Never sign without explicit consent.
+ let invitationEpoch=0,invitationOwner=null,inviteDialog=null;
+ const originalGate=setWalletGate;
+ setWalletGate=function(){originalGate();const owner=connected;if(owner===invitationOwner)return;invitationOwner=owner;const epoch=++invitationEpoch;if(inviteDialog?.open)inviteDialog.close();if(owner&&incomingInvite)queueMicrotask(()=>{void presentInvitation(owner,epoch);});};
+ async function presentInvitation(owner,epoch){
+  const current=()=>epoch===invitationEpoch&&connected===owner&&walletProvider()?.publicKey?.toString()===owner;
+  if(!current())return;
+  const dialog=document.createElement('dialog');inviteDialog=dialog;dialog.style.cssText='background:#0b1020;color:white;border:1px solid #7560bb;border-radius:16px;width:min(460px,90vw);overflow-wrap:anywhere';
+  const title=document.createElement('h2'),status=document.createElement('p'),register=document.createElement('button'),close=document.createElement('button'),faucet=document.createElement('a');
+  title.textContent='Convite HackerCity';status.setAttribute('role','status');status.textContent='Verificando convite e cadastro na Devnet…';
+  register.className=close.className=faucet.className='action';register.textContent='Criar conta e vincular afiliado';register.disabled=true;close.textContent='Voltar ao jogo';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.hidden=true;
+  dialog.append(title,status,register,faucet,close);document.body.append(dialog);dialog.showModal();
+  dialog.onclose=()=>{dialog.remove();if(inviteDialog===dialog)inviteDialog=null;};close.onclick=()=>dialog.close();
+  let c,ref;
+  async function verify(){
+   register.disabled=true;faucet.hidden=true;
+   c=await context();if(!current()||!dialog.open)return;
+   if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+   const p=await load(c);if(!current()||!dialog.open)return;
+   if(p){const link=await c.r.getAccountInfo(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),'confirmed');if(!current()||!dialog.open)return;
+    if(link&&link.owner.equals(c.program)&&link.data.length===72&&equal(link.data.slice(0,8),await disc('account:Referral'))&&pk(link.data.slice(8,40)).equals(c.owner))status.textContent='Conta existente. Afiliado registrado: '+pk(link.data.slice(40,72)).toBase58();
+    else status.textContent='Esta carteira já possui conta. Não é possível alterar ou adicionar um afiliado após o cadastro.';
+    return;
+   }
+   ref=pk(incomingInvite);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
+   const refOwner=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes());
+   const a=await c.r.getAccountInfo(refOwner,'confirmed');
+   if(!a||!a.owner.equals(c.program)||a.data.length!==180||!equal(a.data.slice(0,8),await disc('account:Player'))||!pk(a.data.slice(8,40)).equals(ref)||!pk(a.data.slice(40,72)).equals(c.config))throw Error('Convite inválido: afiliado não cadastrado.');
+   if(c.paused)throw Error('Economia pausada.');
+   const [balance,pr,rr]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),c.r.getMinimumBalanceForRentExemption(72)]);
+   if(!current()||!dialog.open)return;
+   status.textContent='Você foi convidado por '+ref.toBase58()+'. O vínculo é permanente. '+(balance<pr+rr+5000?'SOL Devnet insuficiente para cadastrar. Obtenha SOL de teste e tente novamente.':'Confirme a criação da sua conta. Apenas aluguel e taxa de rede em SOL Devnet.');
+   faucet.hidden=balance>=pr+rr+5000;register.textContent=faucet.hidden?'Criar conta e vincular afiliado':'Verificar saldo novamente';register.disabled=false;
+  }
+  register.onclick=async()=>{if(busy||!current())return;busy=true;register.disabled=true;close.disabled=true;dialog.oncancel=e=>e.preventDefault();try{
+   if(!faucet.hidden){await verify();return;}
+   if(!c||!ref)throw Error('Convite ainda não verificado.');
+   status.textContent='Confirme o cadastro na sua carteira…';
+   const sig=await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);
+   const link=await c.r.getAccountInfo(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),'confirmed');
+   if(!current()||!dialog.open)return;
+   if(!link||!link.owner.equals(c.program)||link.data.length!==72||!equal(link.data.slice(0,8),await disc('account:Referral'))||!pk(link.data.slice(8,40)).equals(c.owner)||!pk(link.data.slice(40,72)).equals(ref))throw Error('Cadastro enviado. Consulte vínculo antes de repetir. '+sig);
+   status.textContent='Cadastro confirmado! Afiliado registrado: '+ref.toBase58();register.hidden=true;close.textContent='Começar a jogar';void syncWalletCity();
+  }catch(err){if(current()&&dialog.open){status.textContent=String(err.message||err)+' — consulte o vínculo antes de repetir.';register.disabled=false;}}finally{busy=false;close.disabled=false;dialog.oncancel=null;}};
+  try{await verify();}catch(err){if(current()&&dialog.open)status.textContent=String(err.message||err);}
+ }
+ if(connected&&incomingInvite){invitationOwner=connected;const epoch=++invitationEpoch;queueMicrotask(()=>void presentInvitation(connected,epoch));}
 })();
 
