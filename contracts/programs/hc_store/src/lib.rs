@@ -469,6 +469,12 @@ pub mod hc_store {
         let r = &mut ctx.accounts.receipt; r.buyer = ctx.accounts.buyer.key(); r.config = ctx.accounts.config.key(); r.item = item; r.order = order; r.price = price + game_fee(price); r.timestamp = Clock::get()?.unix_timestamp;
         emit!(Purchased { buyer: r.buyer, item, order, buyback, treasury }); Ok(())
     }
+    // Read-only capability probe: clients must check before paying to create randomness.
+    pub fn check_box_layout_v2(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
+}
+#[derive(Accounts)]
+pub struct CheckBoxLayoutV2<'info> {
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
 }
 fn game_fee(amount: u64) -> u64 { amount / 50 }
 fn price_for(item: u8) -> Result<u64> { Ok(match item {0=>50_000_000,1=>150_000_000,2=>25_000_000,3=>75_000_000,4=>30_000_000,5=>10_000_000,6=>50_000_000,_=>return err!(StoreError::InvalidItem)}) }
@@ -1093,7 +1099,8 @@ const SB_DEVNET:Pubkey=anchor_lang::solana_program::pubkey!("Aio4gaXjXzJNVLtzwtN
 const SB_QUEUE:Pubkey=anchor_lang::solana_program::pubkey!("EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7");
 struct SbRoll{authority:Pubkey,hash:[u8;32],seed:u64,oracle:Pubkey,reveal:u64,value:[u8;32]}
 fn parse_switchboard(d:&[u8])->Result<SbRoll>{
-    require!(d.len()==408 && d[..8]==[10,66,229,135,220,239,217,114],StoreError::InvalidItem);
+    // The official parser reads the stable 408-byte prefix; Devnet allocates 480 bytes.
+    require!(matches!(d.len(),408|480) && d[..8]==[10,66,229,135,220,239,217,114],StoreError::InvalidItem);
     require_keys_eq!(Pubkey::new_from_array(d[40..72].try_into().unwrap()),SB_QUEUE,StoreError::InvalidItem);
     Ok(SbRoll{authority:Pubkey::new_from_array(d[8..40].try_into().unwrap()),hash:d[72..104].try_into().unwrap(),seed:u64::from_le_bytes(d[104..112].try_into().unwrap()),oracle:Pubkey::new_from_array(d[112..144].try_into().unwrap()),reveal:u64::from_le_bytes(d[144..152].try_into().unwrap()),value:d[152..184].try_into().unwrap()})
 }
@@ -1163,6 +1170,11 @@ mod sb_layout_tests {
         d[40..72].copy_from_slice(SB_QUEUE.as_ref());d[104..112].copy_from_slice(&42u64.to_le_bytes());d[144..152].copy_from_slice(&43u64.to_le_bytes());d[152]=99;
         let r=parse_switchboard(&d).unwrap();assert_eq!(r.seed,42);assert_eq!(r.reveal,43);assert_eq!(oracle_rarity(&r.value),Some(4));
         assert!(parse_switchboard(&d[..407]).is_err());
+        let mut padded=[0u8;480];padded[..408].copy_from_slice(&d);
+        let r=parse_switchboard(&padded).unwrap();assert_eq!(r.seed,42);assert_eq!(r.reveal,43);assert_eq!(oracle_rarity(&r.value),Some(4));
+        assert!(parse_switchboard(&padded[..479]).is_err());
+        padded[0]^=1;assert!(parse_switchboard(&padded).is_err());padded[0]^=1;
+        padded[40]^=1;assert!(parse_switchboard(&padded).is_err());
     }
 }
 
