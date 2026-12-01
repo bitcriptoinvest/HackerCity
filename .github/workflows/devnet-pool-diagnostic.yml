@@ -1,0 +1,55 @@
+name: Read-only Devnet pool diagnostic
+on:
+  push:
+    branches: ['diagnostics/devnet-pool-balances']
+permissions:
+  contents: read
+jobs:
+  balances:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read public Devnet accounts
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request,json,base64,struct,time,hashlib
+          endpoint='https://api.devnet.solana.com'
+          def rpc(method,params):
+              for attempt in range(4):
+                  try:
+                      req=urllib.request.Request(endpoint,data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json'})
+                      with urllib.request.urlopen(req,timeout=20) as f: obj=json.load(f)
+                      if 'error' in obj: raise RuntimeError(str(obj['error']))
+                      return obj['result']
+                  except Exception as e:
+                      if attempt==3: raise
+                      print('RPC retry:',str(e))
+                      time.sleep(2**(attempt+1))
+          addresses={
+            'config':'6jCXDTTviBHyAoj1BWNRUuXyumVAf9m7yoTN81KQLmwp',
+            'admin':'434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt',
+            'USDI config':'2t7mieaWKrv2p5VReGHQV4aSm9cSEReaV7K4FrjXbu5D',
+            'USDI tokens':'DxERBToZ3gaN1E7Qs8J6XCGTm5maYSPKTLrN1exSHqoY',
+            'USDI SOL':'r4ZuSSdjKijmr973VqUinZgfxJgWScvNuKqGiU346bS',
+            'HC tokens':'5ojBMHjccW3NTeaygPWVn9Sz6JXNmYFB23QLzS3sdrPo',
+            'HC SOL':'9ZBdtuXQ5xSzjAubYd5XwijAVKPhg9oEqDUjg9FyfAN9'}
+          assert rpc('getGenesisHash',[]).startswith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')
+          result=rpc('getMultipleAccounts',[list(addresses.values()),{'encoding':'base64','commitment':'confirmed'}])
+          rent=rpc('getMinimumBalanceForRentExemption',[40,{'commitment':'confirmed'}])
+          program='7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'
+          token='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
+          print('SNAPSHOT_SLOT',result['context']['slot'],'RENT_40',rent)
+          for (label,address),account in zip(addresses.items(),result['value']):
+              if account is None:
+                  print('ACCOUNT',label,address,'NOT_FOUND');continue
+              data=base64.b64decode(account['data'][0])
+              out={'address':address,'owner':account['owner'],'lamports':account['lamports'],'bytes':len(data)}
+              if label=='config' and account['owner']==program and len(data)==169: out['paused']=bool(data[104])
+              if label.endswith('tokens') and account['owner']==token and len(data)>=72: out['token_units']=struct.unpack_from('<Q',data,64)[0]
+              if label.endswith(' SOL') and account['owner']==program and len(data)==40: out['available_lamports']=account['lamports']-rent
+              print('ACCOUNT',label,json.dumps(out))
+          for label in ('USDI SOL','USDI tokens'):
+              tx=rpc('getSignaturesForAddress',[addresses[label],{'limit':5,'commitment':'confirmed'}])
+              print('RECENT',label,json.dumps(tx))
+          PY
