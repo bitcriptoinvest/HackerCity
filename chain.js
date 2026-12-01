@@ -799,17 +799,17 @@ body.addEventListener('click',async e=>{
 });
 
 
-const adminBeforeUsdi=data.admin[1];data.admin[1]=()=>adminBeforeUsdi()+(isCreator()?'<section><h2>USDI · Mint SPL de teste</h2><p>O registro é permanente. Use um mint SPL clássico exclusivo da Devnet, com seis casas decimais. Não é uma ponte com a USDI de outras redes.</p><div class="item"><div><strong>Criar USDI na Devnet</strong><p>Cria um token SPL de 6 decimais, registra o mint e cria a reserva em uma única transação. A oferta de teste vai para sua carteira administrativa. Sem emissão adicional nem congelamento. Não representa dólares lastreados.</p><label for="hcUsdiSupply">Oferta inicial inteira de teste (USDI)</label><input id="hcUsdiSupply" inputmode="numeric" autocomplete="off" placeholder="Informe a quantidade"><button type="button" class="action dex-primary" data-usdi-admin="create">CRIAR E REGISTRAR USDI</button></div></div><label for="hcUsdiMint">Ou registrar um mint existente</label><input id="hcUsdiMint" placeholder="Endereço público do mint USDI"><button class="action" data-usdi-admin="load">Consultar USDI e reservas</button><button class="action" data-usdi-admin="init">Registrar mint e criar reserva (pausado)</button><p id="hcUsdiAdminStatus" role="status"></p><button class="action" data-open="liquidity">Administrar pools</button></section>':'');
-body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-admin]');if(!b||busy)return;const out=document.getElementById('hcUsdiAdminStatus');if(!out)return;busy=true;b.disabled=true;try{
+const adminBeforeUsdi=data.admin[1];data.admin[1]=()=>adminBeforeUsdi()+(isCreator()?'<section><h2>USDI · Mint SPL de teste</h2><p>O registro é permanente. Use um mint SPL clássico exclusivo da Devnet, com seis casas decimais. Não é uma ponte com a USDI de outras redes.</p><div class="item"><div><strong>Criar USDI na Devnet</strong><p>Cria um token SPL de 6 decimais, registra o mint e cria a reserva em uma única transação. A oferta de teste vai para sua carteira administrativa. Sem emissão adicional nem congelamento. Não representa dólares lastreados.</p><label for="hcUsdiSupply">Oferta inicial inteira de teste (USDI)</label><input id="hcUsdiSupply" inputmode="numeric" autocomplete="off" placeholder="Informe a quantidade"><button type="button" class="action dex-primary" data-usdi-admin="create">CRIAR E REGISTRAR USDI</button></div></div><label for="hcUsdiMint">Ou registrar um mint existente</label><input id="hcUsdiMint" placeholder="Endereço público do mint USDI"><button class="action" data-usdi-admin="load">Consultar USDI e reservas</button><button class="action" data-usdi-admin="init">Registrar mint e criar reserva (pausado)</button><p id="hcUsdiAdminStatus" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere">Informe a oferta inicial sem pontos ou vírgulas. Pause a economia antes de criar.</p><button class="action" data-open="liquidity">Administrar pools</button></section>':'');
+body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-admin]');if(!b)return;const out=document.getElementById('hcUsdiAdminStatus');if(!out)return;if(busy){out.textContent='Outra operação em andamento. Aguarde sua conclusão.';return;}busy=true;b.disabled=true;let stage='Consultando configuração',sig='',proposed='';out.textContent=stage+'…';try{
  const c=await context();if(!isCreator()||!c.owner.equals(c.admin)||!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente administração Devnet');
  const usdi=dexP(c,enc('usdi'),c.config.toBytes()),reserve=dexP(c,enc('reserve-usdi'),c.config.toBytes());
  if(b.dataset.usdiAdmin==='create'){
  if(!c.paused)throw Error('Pause a economia antes de criar o USDI.');
- if(await c.r.getAccountInfo(usdi,'confirmed'))throw Error('USDI já registrada. Consulte o mint existente.');
+ if(await c.r.getAccountInfo(usdi,'confirmed')){const p=await dexPool(c,1),balance=await c.r.getTokenAccountBalance(reserve,'confirmed');document.getElementById('hcUsdiMint').value=p.mint.toBase58();out.textContent='USDI já registrada: '+p.mint.toBase58()+' | Reserva: '+amount(BigInt(balance.value.amount))+' USDI. Não é necessário criar novamente.';return;}
  const raw=document.getElementById('hcUsdiSupply').value.trim();
  if(!/^[1-9][0-9]{0,12}$/.test(raw))throw Error('Informe uma oferta inicial inteira positiva de até 13 dígitos.');
  const units=BigInt(raw)*1000000n,token=dexToken(),ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
- const mint=solanaWeb3.Keypair.generate(),address=mint.publicKey;
+ stage='Preparando criação';out.textContent=stage+'…';const mint=solanaWeb3.Keypair.generate(),address=mint.publicKey;proposed=address.toBase58();
  const [ata]=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),token.toBytes(),address.toBytes()],ataProgram);
  const rent=await c.r.getMinimumBalanceForRentExemption(82);
  const ix=(programId,keys,data)=>new solanaWeb3.TransactionInstruction({programId,keys,data:Uint8Array.from(data)});
@@ -824,15 +824,22 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  ix(token,[meta(address,false,true),meta(c.owner,true)],[6,0,0]),
  await dexIx(c,'initialize_usdi',[meta(c.owner,true,true),meta(c.config),meta(address),meta(usdi,false,true),meta(reserve,false,true),meta(token),meta(sys()),meta(dexRent())])
  );
- tx.partialSign(mint);const expected=tx.serializeMessage();
+ stage='Verificando saldo e simulando';out.textContent=stage+'…';
+ const [balance,ataRent,configRent,fee]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(165),c.r.getMinimumBalanceForRentExemption(40),c.r.getFeeForMessage(tx.compileMessage(),'confirmed')]);
+ const needed=rent+2*ataRent+configRent+(fee.value??10000);
+ if(balance<needed)throw Error('SOL Devnet insuficiente na carteira externa. Necessário aproximadamente '+(needed/1e9).toFixed(6)+' SOL; disponível '+(balance/1e9).toFixed(6)+' SOL.');
+ const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error(JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-12).join('\n'));
+ if(walletProvider()?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
+ const fresh=await c.r.getLatestBlockhash('confirmed');tx.recentBlockhash=fresh.blockhash;tx.lastValidBlockHeight=fresh.lastValidBlockHeight;
+ tx.partialSign(mint);const expected=tx.serializeMessage();stage='Assinatura da carteira';
  out.textContent='Mint proposto: '+address.toBase58()+' · Aguardando assinatura da carteira.';
  const signed=await walletProvider().signTransaction(tx);
  if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
- const sig=await c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed'});
+ stage='Envio à Devnet';sig=await c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3});
  out.textContent='Transação enviada: '+sig+' | Mint: '+address.toBase58();
- const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');
+ stage='Confirmação na Devnet';const result=await c.r.confirmTransaction({...fresh,signature:sig},'confirmed');
  if(result.value.err)throw Error('Criação falhou: '+sig);
- const info=await c.r.getParsedAccountInfo(address,'confirmed'),m=info.value?.data?.parsed?.info,p=await dexPool(c,1);
+ stage='Verificação do mint e reservas';const info=await c.r.getParsedAccountInfo(address,'confirmed'),m=info.value?.data?.parsed?.info,p=await dexPool(c,1);
  if(!info.value?.owner.equals(token)||m?.decimals!==6||m.supply!==units.toString()||m.mintAuthority!==null||m.freezeAuthority!==null||!p.mint.equals(address))throw Error('Verificação requer revisão: '+sig);
  const [walletBalance,reserveBalance]=await Promise.all([c.r.getTokenAccountBalance(ata,'confirmed'),c.r.getTokenAccountBalance(reserve,'confirmed')]);
  if(walletBalance.value.amount!==units.toString()||reserveBalance.value.amount!=='0')throw Error('Saldos requerem revisão: '+sig);
@@ -848,7 +855,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  await dexTx(c,[await dexIx(c,'initialize_usdi',[meta(c.owner,true,true),meta(c.config),meta(mint),meta(usdi,false,true),meta(reserve,false,true),meta(dexToken()),meta(sys()),meta(dexRent())])]);
  }
  const p=await dexPool(c,1);const balance=await c.r.getTokenAccountBalance(reserve,'confirmed');out.textContent='USDI: '+p.mint.toString()+' | Reserva: '+amount(BigInt(balance.value.amount))+' USDI';
- }catch(e){out.textContent=e.message;}finally{busy=false;b.disabled=false;}});
+ }catch(e){const logs=Array.isArray(e.logs)?'\n'+e.logs.slice(-12).join('\n'):'';out.textContent=stage+': '+(e.message||String(e))+logs+(proposed?'\nMint proposto: '+proposed:'')+(sig?'\nTransação: '+sig+'\nConsulte USDI e reservas antes de tentar novamente.':'');console.error('USDI admin',e);}finally{busy=false;b.disabled=false;}});
 
 body.addEventListener('click',async e=>{
  const b=e.target.closest('[data-commission-load]');if(!b||busy)return;const out=document.getElementById('hcCommissionHistory');if(!out)return;busy=true;b.disabled=true;out.textContent='Consultando...';try{
