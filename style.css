@@ -258,5 +258,5 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 
 #modalBody .dex-status.dex-warning{background:#322718;border:1px solid #a78342;border-radius:9px;color:#ffdb98;padding:10px 12px;line-height:1.5}
 
-/* Original HackerCity crate artwork; retain the old icon only if the image is unavailable. */
-.hc-crate{display:grid;place-items:center;margin:8px auto 12px;max-width:100%}.hc-crate [hidden]{display:none!important}.hc-crate-art{width:min(100%,280px);height:auto;aspect-ratio:1;object-fit:contain;display:block;filter:drop-shadow(0 8px 16px rgba(0,0,0,.28))}
+/* Original HackerCity crate artwork. */
+.hc-crate{display:grid;place-items:center;margin:8px auto 12px;max-width:100%}.hc-crate-art{width:min(100%,280px);height:auto;aspect-ratio:1;object-fit:contain;display:block;filter:drop-shadow(0 8px 16px rgba(0,0,0,.28))}
