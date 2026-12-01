@@ -848,18 +848,26 @@ async function requireRandomUpgrade(c){
  const sim=await c.r.simulateTransaction(tx);
  if(sim.value.err||!(sim.value.logs||[]).some(l=>l.includes('Instruction: CheckBoxLayoutV3')))throw Error('Caixas temporariamente indisponíveis: atualização de compatibilidade do Switchboard pendente. Nenhuma conta foi criada nem compra realizada.');
 }
-async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=()=>{}){
+function boxDeadline(read,ms,message){
+ let timer;
+ return Promise.race([read,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})]).finally(()=>clearTimeout(timer));
+}
+async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null){
  const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');
- const latest=await c.r.getLatestBlockhash('confirmed');
+ const read=p=>onSigning?boxDeadline(p,20000,'A rede demorou para responder. Volte a Minhas caixas.'):p;
+ const latest=await read(c.r.getLatestBlockhash('confirmed'));
  const copy=ix=>new solanaWeb3.TransactionInstruction({programId:pk(ix.programId.toString()),keys:ix.keys.map(k=>meta(pk(k.pubkey.toString()),k.isSigner,k.isWritable)),data:Uint8Array.from(ix.data)});
  const message=new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions:[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...ixs.map(copy)]}).compileToV0Message();
  const tx=new solanaWeb3.VersionedTransaction(message);if(signers.length)tx.sign(signers);
- const sim=await c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'});
+ const sim=await read(c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}));
  if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
- const expected=tx.message.serialize();status('Aguardando Brave Wallet...');onSigning(true);
- const signed=await provider.signTransaction(tx);onSigning(false);if(!equal(expected,signed.message.serialize()))throw Error('Mensagem alterada');
- const sig=await c.r.sendRawTransaction(signed.serialize());status('Enviada: '+sig);
- const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
+ const expected=tx.message.serialize();status('Aguardando Brave Wallet...');onSigning?.(true);
+ const signed=await provider.signTransaction(tx);onSigning?.(false);if(!equal(expected,signed.message.serialize()))throw Error('Mensagem alterada');
+ const submitted=c.r.sendRawTransaction(signed.serialize());
+ const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar.';
+ const sig=await (onSigning?boxDeadline(submitted,30000,uncertain):submitted);status('Enviada: '+sig);
+ const confirmation=c.r.confirmTransaction({...latest,signature:sig},'confirmed');
+ const result=await (onSigning?boxDeadline(confirmation,65000,uncertain+' Transação: '+sig):confirmation);if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
 }
 async function readBoxReward(c,item,kind){
  const received=await c.r.getAccountInfo(item,'confirmed');
@@ -995,22 +1003,22 @@ function startBoxPresentation(kind){
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
  }};
 }
-async function revealPendingBox(c,receipt,randomnessKey,kind,onSigning){
- const {sb,queue}=await boxSdk(c);
+async function prepareBoxOpening(receipt,randomnessKey,kind){
+ const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');
  const request=dexP(c,enc('box-random'),randomnessKey.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
  const [ra,rr]=await c.r.getMultipleAccountsInfo([request,receipt],'confirmed');
  if(!ra||!ra.owner.equals(c.program)||ra.data.length!==184||!equal(ra.data.slice(0,8),await disc('account:BoxRandomRequest'))||!pk(ra.data.slice(8,40)).equals(receipt)||!pk(ra.data.slice(112,144)).equals(randomnessKey)||!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Pedido inválido');
- if(rr.data[58]===1){return readBoxReward(c,item,kind);}
+ if(rr.data[58]===1)return {c,item,ixs:[]};
  const oracle=await c.r.getAccountInfo(randomnessKey,'confirmed');
  if(!validSbAccount(oracle,c.owner))throw Error('Conta do oráculo inválida');
  const view=d=>new DataView(d.buffer,d.byteOffset,d.byteLength),seed=view(oracle.data).getBigUint64(104,true),revealSlot=view(oracle.data).getBigUint64(144,true);
  if(seed!==view(ra.data).getBigUint64(40,true)||!equal(oracle.data.slice(72,104),ra.data.slice(48,80))||!equal(oracle.data.slice(112,144),ra.data.slice(80,112)))throw Error('Compromisso do oráculo foi alterado; não será realizado um novo sorteio.');
  const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
- if(revealSlot>seed){await sbBoxTx(c,[open],[],undefined,onSigning);}
- else {const randomness=new sb.Randomness(queue.program,randomnessKey);let ix;
- for(let i=0;i<4;i++){try{ix=await randomness.revealIx(c.owner);break;}catch(err){if(i===3)throw err;await new Promise(r=>setTimeout(r,1500));}}
- await sbBoxTx(c,[ix,open],[],undefined,onSigning);}
- return readBoxReward(c,item,kind);
+ if(revealSlot>seed)return {c,item,ixs:[open]};
+ const {sb,queue}=await boxSdk(c);
+ const randomness=new sb.Randomness(queue.program,randomnessKey);
+ const ix=await randomness.revealIx(c.owner);
+ return {c,item,ixs:[ix,open]};
 }
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
@@ -1033,8 +1041,10 @@ body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-reveal]');if(!btn||busy)return;
  const kind=Number(btn.dataset.kind),scene=startBoxPresentation(kind);busy=true;btn.disabled=true;
  try{
- const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');
- const reward=await revealPendingBox(c,pk(btn.dataset.boxReveal),pk(btn.dataset.randomness),kind,scene.onSigning);
+ const prepared=prepareBoxOpening(pk(btn.dataset.boxReveal),pk(btn.dataset.randomness),kind);
+ const {c,item,ixs}=await boxDeadline(prepared,35000,'A abertura está demorando. Sua caixa continua em Minhas caixas. Você pode tentar abrir a mesma caixa novamente.');
+ if(ixs.length)await sbBoxTx(c,ixs,[],undefined,scene.onSigning);
+ const reward=await boxDeadline(readBoxReward(c,item,kind),15000,'A abertura foi registrada. Consulte seu inventário.');
  scene.finish(reward);void syncWalletCity();
  }catch(err){scene.finish(null,err.message);}
  finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
