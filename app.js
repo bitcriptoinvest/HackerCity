@@ -165,7 +165,7 @@ refresh();
 setInterval(()=>{if(modal.hidden){quote=Math.max(.00005,Math.min(.0002,quote*(.97+Math.random()*.06)));}},15000);
 setInterval(()=>{refresh();},10000);
 
-let connected=null,activeWallet=null,walletConnecting=false,walletStatus='',walletAttempt=0;
+let connected=null,activeWallet=null,activeWalletChoice=null,walletConnecting=false,walletStatus='',walletAttempt=0;
 const isSolanaProvider=p=>p&&typeof p.connect==='function'&&typeof p.signTransaction==='function';
 const namedWallets=()=>({
  phantom:[window.phantom?.solana,window.solana?.isPhantom?window.solana:null].find(isSolanaProvider),
@@ -187,8 +187,8 @@ const walletPublicKey=v=>{try{const w=window.solanaWeb3;if(!v||!w?.PublicKey)ret
 function showWalletStatus(message){walletStatus=message;for(const id of ['walletConnectStatus','gateWalletStatus']){const el=$(id);if(el)el.textContent=message;}}
 const watchedWallets=new WeakSet();
 function watchWallet(provider){if(watchedWallets.has(provider)||typeof provider.on!=='function')return;watchedWallets.add(provider);
- provider.on('accountChanged',key=>{if(activeWallet!==provider)return;connected=walletPublicKey(key);$('solBalance').textContent='—';showWalletStatus(connected?'Conta alterada. Consulte o saldo.':'Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent=connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada';if(connected)readBalance();else activeWallet=null;setWalletGate();});
- provider.on('disconnect',()=>{if(activeWallet!==provider)return;connected=null;activeWallet=null;$('solBalance').textContent='—';showWalletStatus('Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent='Desconectada';const balance=$('walletBalance');if(balance)balance.textContent='—';setWalletGate();});
+ provider.on('accountChanged',key=>{if(activeWallet!==provider)return;connected=walletPublicKey(key);$('solBalance').textContent='—';showWalletStatus(connected?'Conta alterada. Consulte o saldo.':'Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent=connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada';if(connected)readBalance();else {activeWallet=null;activeWalletChoice=null;}setWalletGate();});
+ provider.on('disconnect',()=>{if(activeWallet!==provider)return;connected=null;activeWallet=null;activeWalletChoice=null;$('solBalance').textContent='—';showWalletStatus('Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent='Desconectada';const balance=$('walletBalance');if(balance)balance.textContent='—';setWalletGate();});
 }
 async function connectWallet(choice){
  if(walletConnecting)return;
@@ -206,7 +206,7 @@ async function connectWallet(choice){
   const key=walletPublicKey(result?.publicKey||provider.publicKey);
   if(!key)throw Error('A carteira não retornou um endereço Solana válido.');
   if(provider.publicKey&&walletPublicKey(provider.publicKey)!==key)throw Error('A conta da carteira mudou. Tente novamente.');
-  activeWallet=provider;connected=key;walletStatus='Carteira conectada. Consultando saldo na Devnet.';
+  activeWallet=provider;activeWalletChoice=choice||activeWalletChoice||Object.entries(namedWallets()).find(([,p])=>p===provider)?.[0]||null;connected=key;walletStatus='Carteira conectada. Consultando saldo na Devnet.';
   setWalletGate();if(choice){modal.hidden=true;}else openPanel('wallet');await readBalance();
  }catch(e){const msg=e?.code===4001?'Conexão recusada na carteira. Toque para tentar novamente.':String(e?.message||e||'Falha ao conectar.');showWalletStatus(msg);toast(msg);}
  finally{if(attempt===walletAttempt){walletConnecting=false;const current=$('connectWallet');if(current)current.disabled=false;gateButtons(false);}}
@@ -214,7 +214,7 @@ async function connectWallet(choice){
 async function readBalance(){
  const owner=connected;if(!owner)return;try{const response=await fetch('https://api.devnet.solana.com',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getBalance',params:[owner,{commitment:'confirmed'}]})});const j=await response.json();if(j.error||!j.result)throw Error('RPC indisponível');if(connected!==owner)return;let value=(j.result.value/1e9).toFixed(5);$('solBalance').textContent=value+' SOL';if($('walletBalance'))$('walletBalance').textContent=value+' SOL';showWalletStatus('Carteira conectada · Solana Devnet.');}catch{if(connected!==owner)return;if($('walletBalance'))$('walletBalance').textContent='RPC indisponível; tente novamente.';showWalletStatus('Carteira conectada, mas a consulta de saldo da Devnet falhou.');}}
 data.wallet=['Carteira Solana',()=>`<p>Solana Devnet · rede de teste. HC e USDI de teste não têm valor real.</p><div class="item">Carteira <strong id="walletAddress">${connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada'}</strong></div><div class="item">Saldo SOL <strong id="walletBalance">${connected?'Consultando…':'—'}</strong></div><p id="walletConnectStatus" role="status" aria-live="polite">Toque em Conectar carteira. No celular, abra o jogo no navegador interno da Phantom.</p><div class="actions"><button type="button" class="action" id="connectWallet">${connected?'Atualizar conexão':'Conectar carteira'}</button><button type="button" class="action" id="disconnectWallet">Desconectar</button><button type="button" class="action" id="refreshBalance">Atualizar saldo</button><a class="action" href="https://faucet.solana.com/" target="_blank" rel="noopener noreferrer">Obter SOL de teste</a></div>`];
-body.addEventListener('click',async e=>{const btn=e.target.closest('#connectWallet,#refreshBalance,#disconnectWallet');if(!btn)return;if(btn.id==='connectWallet'){e.preventDefault();connectWallet();}if(btn.id==='refreshBalance'&&connected)readBalance();if(btn.id==='disconnectWallet'){++walletAttempt;walletConnecting=false;try{await walletProvider()?.disconnect();}catch{}activeWallet=null;connected=null;$('solBalance').textContent='—';setWalletGate();showWalletStatus('Carteira desconectada. Escolha sua carteira para entrar.');}});
+body.addEventListener('click',async e=>{const btn=e.target.closest('#connectWallet,#refreshBalance,#disconnectWallet');if(!btn)return;if(btn.id==='connectWallet'){e.preventDefault();connectWallet();}if(btn.id==='refreshBalance'&&connected)readBalance();if(btn.id==='disconnectWallet'){++walletAttempt;walletConnecting=false;try{await walletProvider()?.disconnect();}catch{}activeWallet=null;activeWalletChoice=null;connected=null;$('solBalance').textContent='—';setWalletGate();showWalletStatus('Carteira desconectada. Escolha sua carteira para entrar.');}});
 
 
 let boxRevealActive=false;
@@ -247,45 +247,9 @@ data.inventory[1]=()=>originalInventoryPremium()+`<h3>Patrimônio premium</h3>${
 const previousAct=act;act=function(a){if(a.startsWith('premium:')){const id=a.split(':')[1],p=premiumCatalog.find(x=>x[0]===id);if(!p||owned(id))return;purchaseDevnet(p);return;}if(a.startsWith('ride:')){const id=a.split(':')[1];if(id==='walk'||(['bike','car'].includes(id)&&owned(id))){s.premium.ride=id;save();openPanel('inventory');}return;}return previousAct(a);};
 
 const testDestinations={buyback:'3txM54v1hhujztaU63ZKhsEg6WTdHiF6J5xorA9v8k5N',treasury:'8pPd3ypT5UdUfs6rixPhqK1uACcZnjRdT6PN7bfdpSTp'};
-let purchaseBusy=false;
-async function purchaseDevnet(p){
- if(purchaseBusy)return;
- if(!connected){openPanel('wallet');toast('Conecte sua carteira primeiro.');return;}
- if(!confirm(`DEVNET: pagar ${solFmt(p[2])} por ${p[1]}? 80% e 20% serão enviados a endereços de teste sem recuperação. Use somente SOL de teste.`))return;
- purchaseBusy=true;
- try{
- const w=window.solanaWeb3, provider=walletProvider();
- if(!w||!provider?.signTransaction)throw Error('Biblioteca Solana ou assinatura indisponível.');
- const payer=new w.PublicKey(connected);
- if(!provider.publicKey?.equals?.(payer)&&provider.publicKey?.toString()!==payer.toString())throw Error('Reconecte a carteira.');
- const rpc=new w.Connection('https://api.devnet.solana.com','confirmed');
- const latest=await rpc.getLatestBlockhash('confirmed');
- const tx=new w.Transaction({feePayer:payer,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
- for(const [dest,amount] of [[testDestinations.buyback,p[2]*.8],[testDestinations.treasury,p[2]*.2]])tx.add(w.SystemProgram.transfer({fromPubkey:payer,toPubkey:new w.PublicKey(dest),lamports:amount}));
- const fee=await rpc.getFeeForMessage(tx.compileMessage(),'confirmed');
- if(fee.value===null||await rpc.getBalance(payer)<p[2]+fee.value)throw Error('Saldo Devnet insuficiente para compra e taxa.');
- const expected=tx.serializeMessage();
- const signed=await provider.signTransaction(tx);
- const actual=signed.serializeMessage();
- if(expected.length!==actual.length||expected.some((v,i)=>v!==actual[i]))throw Error('A carteira alterou a transação.');
- const signature=await rpc.sendRawTransaction(signed.serialize(),{skipPreflight:false,preflightCommitment:'confirmed'});
- s.premium.pending={id:p[0],signature,price:p[2],payer:payer.toString(),...latest};save();
- await finishDevnet(rpc);
- }catch(e){toast(e.message||'Falha na compra.');}finally{purchaseBusy=false;await readBalance();}
-}
-async function finishDevnet(rpc){
- const pending=s.premium.pending;if(!pending)return;
- const status=await rpc.confirmTransaction({signature:pending.signature,blockhash:pending.blockhash,lastValidBlockHeight:pending.lastValidBlockHeight},'confirmed');
- if(status.value.err){delete s.premium.pending;save();throw Error('Transação rejeitada.');}
- const p=premiumCatalog.find(x=>x[0]===pending.id);if(!p)throw Error('Item inválido.');
- if(!s.premium.ledger.some(l=>l.signature===pending.signature)){
- s.premium.ledger.push({id:p[0],price:p[2],time:Date.now(),signature:pending.signature});
- if(p[0]==='vip')s.premium.vipUntil=Date.now()+30*86400000;else if(!owned(p[0])){s.premium.owned.push(p[0]);if(['base','advanced'].includes(p[0]))s.properties++;}
- }
- delete s.premium.pending;refresh();openPanel('premium','Compra Devnet confirmada.');
-}
-const basePurchaseDevnet=purchaseDevnet;
-purchaseDevnet=async function(p){if(s.premium.pending){if(purchaseBusy)return;purchaseBusy=true;try{await finishDevnet(new window.solanaWeb3.Connection('https://api.devnet.solana.com','confirmed'));}catch(e){toast('Compra anterior pendente: '+e.message);}finally{purchaseBusy=false;}return;}return basePurchaseDevnet(p);};
+// No direct payment fallback when chain.js is unavailable.
+async function purchaseDevnet(){toast('Loja on-chain indisponível. Recarregue o jogo antes de comprar.');}
+
 
 // Mission-side palms: depth sorted by trunk base, route unchanged.
 for(const [base,poly] of [[398.75, [[315.0, 343.75], [318.75, 348.75], [323.75, 343.75], [328.0, 345.0], [323.5, 352.0], [333.75, 347.5], [335.0, 350.5], [326.25, 356.25], [334.5, 356.75], [337.0, 362.0], [327.75, 360.5], [334.25, 368.25], [332.0, 373.0], [323.75, 364.5], [320.0, 366.0], [318.5, 398.75], [315.0, 398.75], [315.0, 366.25], [311.25, 363.5], [304.25, 371.5], [301.25, 370.5], [306.25, 362.0], [296.0, 365.0], [295.25, 362.0], [304.75, 355.75], [298.5, 352.0], [301.25, 350.0], [310.75, 354.25], [307.25, 345.5], [310.0, 343.75]]], [423.0, [[361.25, 372.5], [365.0, 376.25], [370.0, 371.75], [373.75, 374.0], [370.5, 380.0], [376.75, 375.75], [379.5, 378.75], [372.25, 384.5], [382.5, 384.75], [384.5, 388.25], [373.75, 388.5], [381.0, 395.25], [379.75, 398.25], [370.75, 391.75], [366.75, 395.0], [366.0, 423.0], [363.25, 423.0], [363.25, 395.25], [360.0, 392.0], [352.5, 399.5], [350.25, 397.25], [355.5, 390.5], [346.0, 393.5], [345.0, 390.5], [355.5, 385.25], [348.5, 382.25], [350.0, 379.5], [358.75, 382.5], [356.0, 375.0], [358.5, 373.75]]], [443.75, [[401.25, 401.0], [404.25, 404.75], [408.25, 400.25], [411.5, 402.0], [408.0, 407.75], [415.0, 404.25], [417.25, 407.25], [410.75, 411.5], [419.0, 412.75], [419.75, 416.25], [411.25, 415.75], [417.25, 422.0], [415.25, 424.75], [407.5, 418.75], [404.75, 421.75], [404.0, 443.75], [401.25, 443.75], [401.5, 422.0], [398.25, 418.75], [391.75, 424.75], [390.0, 422.0], [395.0, 416.25], [388.25, 417.75], [387.5, 414.75], [395.75, 410.5], [390.5, 407.5], [392.25, 405.25], [399.0, 408.25], [397.5, 402.25]]]]){const el=document.createElement("div");el.className="traffic-tree";el.style.clipPath="polygon("+poly.map(([x,y])=>`${x/10}% ${y/6.1}%`).join(",")+")";el.style.zIndex=Math.round(base/6.1*10);$("citizens").append(el);}

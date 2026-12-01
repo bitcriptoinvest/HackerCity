@@ -35,6 +35,41 @@ async function context(){
 }
 async function load(c){const a=await c.r.getAccountInfo(c.player);if(!a)return null;const d=a.data;if(!a.owner.equals(c.program)||d.length!==180||!equal(d.slice(0,8),await disc('account:Player'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Conta de jogador inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);return {last:v.getBigInt64(72,true),remainder:v.getBigUint64(96,true),hc:v.getBigUint64(88,true),pending:v.getBigUint64(80,true),equipment:Array.from({length:16},(_,i)=>({active:d[104+i*3]===1,hacker:d[105+i*3],laptop:d[106+i*3]})),premium:Array.from({length:7},(_,i)=>v.getUint32(152+i*4,true))};}
 const meta=(pubkey,isSigner=false,isWritable=false)=>({pubkey,isSigner,isWritable});
+// Shared adapter. Never automatically resubmit a signed transaction.
+function hcWalletKind(provider){
+ if(provider&&provider===activeWallet&&['brave','phantom','solflare'].includes(activeWalletChoice))return activeWalletChoice;
+ if(provider&&(provider===window.braveSolana||provider===window.brave?.solana||provider.isBraveWallet===true))return 'brave';
+ if(provider&&(provider===window.phantom?.solana||provider.isPhantom===true))return 'phantom';
+ if(provider&&(provider===window.solflare||provider.isSolflare===true))return 'solflare';
+ return 'unknown';
+}
+function hcWalletLabel(provider){return ({brave:'Brave Wallet',phantom:'Phantom Wallet',solflare:'Solflare Wallet'})[hcWalletKind(provider)]||'carteira conectada';}
+function hcWalletAssert(provider,owner){
+ const key=owner.toString();
+ if(!provider||provider!==walletProvider()||connected!==key||walletPublicKey(provider.publicKey)!==key)throw Error('Carteira mudou. Reconecte a carteira correta.');
+}
+function hcPrepareLegacy(tx,provider,units=400000){
+ if(['phantom','solflare'].includes(hcWalletKind(provider))&&!tx.instructions.some(ix=>ix.programId.equals(solanaWeb3.ComputeBudgetProgram.programId))){
+  if(tx.signatures.some(x=>x.signature))throw Error('Preparação deve ocorrer antes das assinaturas.');
+  tx.instructions.unshift(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
+ }
+ return tx;
+}
+async function hcSignWallet(tx,owner,provider=walletProvider()){
+ hcWalletAssert(provider,owner);
+ const legacy=typeof tx.serializeMessage==='function';
+ const payer=legacy?tx.feePayer:tx.message.staticAccountKeys[0];
+ if(!payer?.equals(pk(owner.toString())))throw Error('Pagador inválido.');
+ const message=t=>legacy?t.serializeMessage():t.message.serialize();
+ const expected=Uint8Array.from(message(tx));
+ const signed=await boxDeadline(provider.signTransaction(tx),120000,'Assinatura não recebida da '+hcWalletLabel(provider)+'. Nenhum envio realizado nesta etapa.');
+ hcWalletAssert(provider,owner);
+ if(!signed||!equal(expected,message(signed)))throw Error(hcWalletLabel(provider)+' alterou a mensagem; envio bloqueado por segurança.');
+ if(legacy)signed.serialize({requireAllSignatures:true,verifySignatures:true});
+ else if(signed.signatures.length!==signed.message.header.numRequiredSignatures||signed.signatures.some(sig=>!sig.some(Boolean)))throw Error('Assinatura incompleta.');
+ return signed;
+}
+
 async function send(c,name,keys,args=[],options={}){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');const registration=name==='register_player';let registeredRef=null;if(registration){if(!hasInvite()&&!confirm('Nenhum convite foi detectado. Criar conta SEM afiliado? O vínculo não poderá ser adicionado depois. Se recebeu um convite, cancele e abra o link completo.'))throw Error('Cadastro cancelado. Abra o link de indicação.');const [balance,playerRent,refRent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),hasInvite()?c.r.getMinimumBalanceForRentExemption(72):Promise.resolve(0)]);if(balance<playerRent+refRent+5000)throw Error('SOL Devnet insuficiente para cadastro. Obtenha SOL de teste em faucet.solana.com e tente novamente.');}const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
  const raw=incomingInvite;
  if(hasInvite()){const P=solanaWeb3.PublicKey;if(!raw)throw Error('Link de indicação incompleto. Abra o convite original.');const ref=new P(raw);registeredRef=ref;if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
@@ -43,20 +78,11 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  if(options.confirmedRef!==ref.toBase58()&&!confirm('Registrar conta com afiliado '+ref.toBase58()+'? O vínculo é permanente.'))throw Error('Cadastro cancelado.');
  name='register_referred';keys=[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(refPlayer),meta(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),false,true),meta(sys())];args=[];
  }}
- // Predefine the compute budget for Phantom and Solflare registration.
- // Phantom was verified on Devnet; Solflare uses the same defensive preparation.
- // Preserve strict message integrity and submission to the official Devnet RPC.
- const walletRegistration=(registration||['purchase','equip_pair','harvest','claim_starter'].includes(name))?(provider===window.phantom?.solana||provider.isPhantom===true?'Phantom':provider===window.solflare||provider.isSolflare===true?'Solflare':null):null;
- if(walletRegistration){
-  tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:200000}));
-  tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
- }
  tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])}));
+ hcPrepareLegacy(tx,provider,registration||name==='purchase'?200000:400000);
  options.progress?.('Simulando '+name+' na Devnet…');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
- if(connected!==c.owner.toBase58()||provider.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira mudou.');options.progress?.('Aguardando assinatura na carteira '+c.owner.toBase58()+'…');const expected=Uint8Array.from(tx.serializeMessage()),expectedBlockhash=tx.recentBlockhash,expectedPrograms=tx.instructions.map(ix=>ix.programId.toBase58());const signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage())){
-  if(walletRegistration){const receivedPrograms=signed.instructions?.map(ix=>ix.programId.toBase58())||[];throw Error(walletRegistration+' alterou a mensagem; envio bloqueado por segurança. Bloco '+(signed.recentBlockhash===expectedBlockhash?'igual':'alterado')+' | instruções esperadas: '+expectedPrograms.join(', ')+' | recebidas: '+receivedPrograms.join(', '));}
-  throw Error('Mensagem alterada.');
- }options.progress?.('Enviando transação assinada à Devnet…');const signature=await c.r.sendRawTransaction(signed.serialize());options.submitted?.(signature);options.progress?.('Transação enviada. Aguardando confirmação…');const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));if(registeredRef){options.progress?.('Verificando vínculo na blockchain…');await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
+ options.progress?.('Aguardando assinatura na '+hcWalletLabel(provider)+'…');const signed=await hcSignWallet(tx,c.owner,provider);
+options.progress?.('Enviando transação assinada à Devnet…');const signature=await c.r.sendRawTransaction(signed.serialize());options.submitted?.(signature);options.progress?.('Transação enviada. Aguardando confirmação…');const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));if(registeredRef){options.progress?.('Verificando vínculo na blockchain…');await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
 const sys=()=>solanaWeb3.SystemProgram.programId;
 const amount=n=>`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`;
 const usdiDisplay=n=>n===null?'—':n>0n&&n<10000n?'<0,01':(n/1000000n).toLocaleString('pt-BR')+','+((n%1000000n)/10000n).toString().padStart(2,'0');
@@ -100,7 +126,7 @@ body.addEventListener('click',async e=>{
  const latest=await c.r.getLatestBlockhash('finalized');
  const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(new solanaWeb3.TransactionInstruction({programId:token,keys:[meta(source,false,true),meta(c.mint),meta(vault,false,true),meta(c.owner,true)],data:Uint8Array.from([12,...Array.from({length:8},(_,i)=>Number((units>>BigInt(i*8))&255n)),6])}));
  if(!isCreator())throw Error('Carteira mudou.');
- const expected=tx.serializeMessage(),signed=await walletProvider().signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ hcPrepareLegacy(tx,walletProvider());const signed=await hcSignWallet(tx,c.owner);
  const sig=await c.r.sendRawTransaction(signed.serialize());out.textContent='Depósito enviado: '+sig;
  const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Depósito falhou: '+sig);
  const after=await readVault();if(after===null)throw Error('Depósito confirmado; consulte a reserva: '+sig);
@@ -131,10 +157,9 @@ body.addEventListener('click',async e=>{
  ix(token,[meta(mint.publicKey,false,true),meta(ata,false,true),meta(c.owner,true)],[7,...Array.from({length:8},(_,i)=>Number((units>>BigInt(8*i))&255n))]),
  ix(token,[meta(mint.publicKey,false,true),meta(c.owner,true)],[6,0,0])
  );
- tx.partialSign(mint);const expected=tx.serializeMessage();
+ hcPrepareLegacy(tx,walletProvider());tx.partialSign(mint);
  out.textContent='Mint proposto: '+mint.publicKey+' — aguardando assinatura.';
- const signed=await walletProvider().signTransaction(tx);
- if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ const signed=await hcSignWallet(tx,c.owner);
  const sig=await c.r.sendRawTransaction(signed.serialize());
  out.textContent='Transação enviada: '+sig+' | Mint: '+mint.publicKey;
  const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Falha na criação: '+sig);
@@ -268,9 +293,8 @@ body.addEventListener('click',async e=>{
  if(!isCreator())throw Error('Carteira mudou.');
  const latest=await r.getLatestBlockhash('confirmed'),tx=new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
  if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value)continue;
- tx.add(...instructions);if(signers.length)tx.partialSign(...signers);
- const expected=tx.serializeMessage(),signed=await walletProvider().signTransaction(tx);
- if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ tx.add(...instructions);hcPrepareLegacy(tx,walletProvider());if(signers.length)tx.partialSign(...signers);
+ const signed=await hcSignWallet(tx,owner);
  if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value){out.textContent='Blockhash expirado. Renovando; confirme a nova assinatura.';continue;}
  const sig=await r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3});const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Falha na transação '+sig);return sig;
  }
@@ -422,10 +446,9 @@ body.addEventListener('click',async e=>{
  if(!isCreator())throw Error('Carteira mudou.');
  const latest=await r.getLatestBlockhash('confirmed'),tx=new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
  if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value)continue;
- tx.add(...instructions);if(signers.length)tx.partialSign(...signers);
+ tx.add(...instructions);hcPrepareLegacy(tx,walletProvider());if(signers.length)tx.partialSign(...signers);
  out.textContent=stage+' · Aguardando assinatura da carteira…';
- const expected=tx.serializeMessage(),signed=await walletProvider().signTransaction(tx);
- if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ const signed=await hcSignWallet(tx,owner);
  if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value){out.textContent='Blockhash expirado. Renovando; confirme a nova assinatura.';continue;}
  const sig=await r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3});const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Falha na transação '+sig);return sig;
  }
@@ -548,10 +571,9 @@ body.addEventListener('click',async e=>{
  const current=await r.getAccountInfo(buffer,'confirmed');if(!current||!current.owner.equals(loader)||current.data.length!==a.data.length||current.data[0]!==1||current.data[4]!==1||!pk(current.data.slice(5,37)).equals(authority)||current.lamports!==a.lamports)throw Error('Buffer mudou durante a confirmação. Consulte novamente.');
  const latest=await r.getLatestBlockhash('confirmed'),tx=new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
  tx.add(new solanaWeb3.TransactionInstruction({programId:loader,keys:[meta(buffer,false,true),meta(owner,false,true),meta(authority,true)],data:Uint8Array.of(5,0,0,0)}));
- if(temp)tx.partialSign(temp);
+ hcPrepareLegacy(tx,walletProvider());if(temp)tx.partialSign(temp);
  out.textContent='Confirme na carteira a recuperação do buffer '+buffer.toBase58()+'…';
- const expected=tx.serializeMessage(),signed=await walletProvider().signTransaction(tx);
- if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ const signed=await hcSignWallet(tx,owner);
  if(!(await r.isBlockhashValid(latest.blockhash,{commitment:'confirmed'})).value)throw Error('Blockhash expirou. Consulte o buffer antes de repetir.');
  const sig=await r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed'});
  const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');
@@ -827,7 +849,7 @@ async function dexLeg(c,k,sell,s,t,n){
  if(net<=0n||output<=0n||output>(sell?t:s)||output>18446744073709551615n)throw Error('Liquidez USDI/SOL insuficiente.');
  return output;
 }
-async function dexTx(c,ixs){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(provider===window.phantom?.solana||provider.isPhantom===true||provider===window.solflare||provider.isSolflare===true){tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:400000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));}tx.add(...ixs);const sim=await c.r.simulateTransaction(tx);if(sim.value.err){const error=Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-5).join(' '));error.dexQuoteMoved=dexQuoteMoved(sim);error.dexReserve=Array.isArray(sim.value.err?.InstructionError)&&sim.value.err.InstructionError[1]?.Custom===6008&&(sim.value.logs||[]).some(l=>/Instruction: Swap(?:Usdi|Sol)Internal\b/.test(l));throw error;}const expected=Uint8Array.from(tx.serializeMessage());const signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada');const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada');return signature}
+async function dexTx(c,ixs){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});tx.add(...ixs);hcPrepareLegacy(tx,provider);const sim=await c.r.simulateTransaction(tx);if(sim.value.err){const error=Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-5).join(' '));error.dexQuoteMoved=dexQuoteMoved(sim);error.dexReserve=Array.isArray(sim.value.err?.InstructionError)&&sim.value.err.InstructionError[1]?.Custom===6008&&(sim.value.logs||[]).some(l=>/Instruction: Swap(?:Usdi|Sol)Internal\b/.test(l));throw error;}const signed=await hcSignWallet(tx,c.owner,provider);const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada');return signature}
 async function dexIx(c,name,keys,args=[]){return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
 body.addEventListener('click',async e=>{const btn=e.target.closest('[data-dex-refresh],[data-dex-swap],[data-pool-init],[data-pool-fund],[data-pool-withdraw]');if(!btn||busy)return;if(btn.hasAttribute('data-dex-swap')){clearTimeout(dexQuoteTimer);++dexQuoteVersion;}const out=document.getElementById('hcDexStatus');if(!out)return;let priceMoved=false;++dexSnapshotVersion;busy=true;btn.disabled=true;out.classList.remove('dex-warning');try{const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');const m=meta,w=k=>m(k,false,true),owner=m(c.owner,true,true),config=m(c.config),player=m(c.player),token=m(dexToken()),system=m(sys()),rent=m(dexRent());
 if(btn.hasAttribute('data-pool-init')||btn.hasAttribute('data-pool-fund')||btn.hasAttribute('data-pool-withdraw')){if(!isCreator())throw Error('Acesso restrito');const k=Number(document.getElementById('hcPoolCurrency').value),p=await dexPool(c,k);if(btn.hasAttribute('data-pool-init')){if(!c.paused)throw Error('Pause a economia primeiro');const ixs=[];if(!await c.r.getAccountInfo(p.token))ixs.push(await dexIx(c,'initialize_exchange',[owner,config,m(p.mint),m(p.usdi),w(p.token),token,system,rent],[k]));if(!await c.r.getAccountInfo(p.sol))ixs.push(await dexIx(c,'initialize_sol_pool',[owner,config,w(p.sol),system],[k]));if(ixs.length)await dexTx(c,ixs);}else if(btn.hasAttribute('data-pool-withdraw')){if(!c.paused)throw Error('Pause a economia primeiro');const optional=(raw,dec)=>{const v=raw.trim().replace(',','.');return !v||/^0+(?:\.0+)?$/.test(v)?0n:dexUnits(v,dec)};const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo para retirar.');const [rs,rt]=await dexRes(c,p);if(n>rt||s>rs)throw Error('Reservas insuficientes');const ap=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ap)[0];if(!confirm('Retirar '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL para a carteira administrativa?'))return;await dexTx(c,[new solanaWeb3.TransactionInstruction({programId:ap,keys:[owner,w(ata),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}),await dexIx(c,'withdraw_pool_liquidity',[owner,config,w(p.sol),m(p.mint),w(p.token),w(ata),token],[k,...dexU64(s),...dexU64(n)])]);}else{await dexRes(c,p);const optional=(raw,dec)=>!raw.trim()||/^0+(?:\.0+)?$/.test(raw.trim())?0n:dexUnits(raw.trim(),dec);const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo.');const ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0];if(!confirm('Doar liquidez de '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL? Retirada administrativa somente com economia pausada.'))return;await dexTx(c,[...(n>0n?[new solanaWeb3.TransactionInstruction({programId:dexToken(),keys:[w(ata),m(p.mint),w(p.token),owner],data:Uint8Array.from([12,...dexU64(n),6])})]:[]),...(s>0n?[solanaWeb3.SystemProgram.transfer({fromPubkey:c.owner,toPubkey:p.sol,lamports:s})]:[])]);}const [s,t]=await dexRes(c,p);out.textContent='Reservas: '+dexDisplay(t,k)+' '+dexNames[k]+' / '+dexDisplay(s,2)+' SOL';refreshDexSnapshot();return;}
@@ -879,7 +901,7 @@ body.addEventListener('click',async e=>{
  tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(destOwner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  const data=new Uint8Array(10);data[0]=12;new DataView(data.buffer).setBigUint64(1,units,true);data[9]=6;
  tx.add(new solanaWeb3.TransactionInstruction({programId:token,keys:[meta(source,false,true),meta(c.mint),meta(dest,false,true),meta(c.owner,true)],data}));
- out.textContent='Aguardando assinatura...';const expected=tx.serializeMessage(),signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ out.textContent='Aguardando assinatura...';hcPrepareLegacy(tx,provider);const signed=await hcSignWallet(tx,c.owner,provider);
  const signature=await c.r.sendRawTransaction(signed.serialize());out.textContent='Confirmando: '+signature;const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transferência rejeitada: '+signature);out.textContent='HC enviados: '+n+' · '+signature;
  }catch(err){out.textContent=String(err.message||err);}finally{busy=false;}
 });
@@ -893,7 +915,7 @@ async function claimHC(c){
  const latest=await c.r.getLatestBlockhash('finalized'),tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
  tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(c.owner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(c.mint),meta(vault,false,true),meta(dest,false,true),meta(token)],data:await disc('global:claim_tokens')}));
- const expected=tx.serializeMessage(),signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ hcPrepareLegacy(tx,provider);const signed=await hcSignWallet(tx,c.owner,provider);
  const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Saque rejeitado: '+signature);toast('Saque confirmado: '+signature);
 }
 body.addEventListener('click',async e=>{
@@ -933,14 +955,8 @@ function boxDeadline(read,ms,message){
  let timer;
  return Promise.race([read,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})]).finally(()=>clearTimeout(timer));
 }
-function boxWalletName(provider){
- if(provider===window.phantom?.solana||provider?.isPhantom===true)return 'Phantom Wallet';
- if(provider===window.solflare||provider?.isSolflare===true)return 'Solflare Wallet';
- if(provider===window.braveSolana||provider===window.brave?.solana||provider?.isBraveWallet===true)return 'Brave Wallet';
- return 'carteira conectada';
-}
 async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted=null){
- const provider=walletProvider(),owner=c.owner.toString(),label=boxWalletName(provider);
+ const provider=walletProvider(),owner=c.owner.toString(),label=hcWalletLabel(provider);
  const assertWallet=()=>{if(!provider||walletProvider()!==provider||connected!==owner||provider.publicKey?.toString()!==owner)throw Error('Carteira mudou. Retome com a carteira compradora.');};
  assertWallet();
  const read=p=>boxDeadline(p,20000,'A rede demorou para responder. Consulte Minhas caixas antes de repetir.');
@@ -948,7 +964,7 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  const copy=ix=>new solanaWeb3.TransactionInstruction({programId:pk(ix.programId.toString()),keys:ix.keys.map(k=>meta(pk(k.pubkey.toString()),k.isSigner,k.isWritable)),data:Uint8Array.from(ix.data)});
  // Preserve the validated Brave v0 path. Phantom/Solflare use the same legacy
  // signing format and explicit compute budget as the registration flow.
- const mobile=label==='Phantom Wallet'||label==='Solflare Wallet';
+ const mobile=['phantom','solflare'].includes(hcWalletKind(provider));
  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...(mobile?[solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0})]:[]),...ixs.map(copy)];
  let tx,sim;
  if(mobile&&!signers.length){
@@ -960,10 +976,8 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
   sim=await read(c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}));
  }
  if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
- const serializeMessage=t=>typeof t.serializeMessage==='function'?t.serializeMessage():t.message.serialize();
- const expected=Uint8Array.from(serializeMessage(tx));assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
- const signed=await boxDeadline(provider.signTransaction(tx),120000,'Assinatura não recebida da '+label+'. Nenhum envio feito nesta etapa. Feche a solicitação pendente e consulte Minhas caixas.');
- assertWallet();if(!equal(expected,serializeMessage(signed)))throw Error('Mensagem alterada pela '+label+'; envio bloqueado por segurança.');
+ assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
+ const signed=await hcSignWallet(tx,c.owner,provider);
  onSigning?.(false,label);
  const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar. Não compre novamente.';
  const sig=await boxDeadline(c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3}),30000,uncertain);onSubmitted?.(sig);status('Enviada: '+sig);
@@ -1264,17 +1278,16 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  ix(token,[meta(address,false,true),meta(c.owner,true)],[6,0,0]),
  await dexIx(c,'initialize_usdi',[meta(c.owner,true,true),meta(c.config),meta(address),meta(usdi,false,true),meta(reserve,false,true),meta(token),meta(sys()),meta(dexRent())])
  );
- stage='Verificando saldo e simulando';out.textContent=stage+'…';
+ hcPrepareLegacy(tx,walletProvider());stage='Verificando saldo e simulando';out.textContent=stage+'…';
  const [balance,ataRent,configRent,fee]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(165),c.r.getMinimumBalanceForRentExemption(40),c.r.getFeeForMessage(tx.compileMessage(),'confirmed')]);
  const needed=rent+2*ataRent+configRent+(fee.value??10000);
  if(balance<needed)throw Error('SOL Devnet insuficiente na carteira externa. Necessário aproximadamente '+(needed/1e9).toFixed(6)+' SOL; disponível '+(balance/1e9).toFixed(6)+' SOL.');
  const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error(JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-12).join('\n'));
  if(walletProvider()?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
  const fresh=await c.r.getLatestBlockhash('confirmed');tx.recentBlockhash=fresh.blockhash;tx.lastValidBlockHeight=fresh.lastValidBlockHeight;
- tx.partialSign(mint);const expected=tx.serializeMessage();stage='Assinatura da carteira';
+ hcPrepareLegacy(tx,walletProvider());tx.partialSign(mint);stage='Assinatura da carteira';
  out.textContent='Mint proposto: '+address.toBase58()+' · Aguardando assinatura da carteira.';
- const signed=await walletProvider().signTransaction(tx);
- if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ const signed=await hcSignWallet(tx,c.owner);
  stage='Envio à Devnet';sig=await c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3});
  out.textContent='Transação enviada: '+sig+' | Mint: '+address.toBase58();
  stage='Confirmação na Devnet';const result=await c.r.confirmTransaction({...fresh,signature:sig},'confirmed');
