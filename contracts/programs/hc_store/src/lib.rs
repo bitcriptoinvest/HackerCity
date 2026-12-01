@@ -144,12 +144,9 @@ pub mod hc_store {
     // Reject 200..255 rather than introducing modulo bias.
     // This helper does not authenticate an oracle; callers must do that separately.
     pub fn buy_box_internal(_ctx: Context<BuyBoxInternal>, _kind:u8,_currency:u8,_order:u64)->Result<()> {Err(error!(StoreError::InvalidItem))}
-    pub fn buy_box_random(ctx: Context<BuyBoxRandom>, kind: u8, currency: u8, order: u64) -> Result<()> {
+    pub fn buy_box_random(_ctx: Context<BuyBoxRandom>, _kind:u8, _currency:u8, _order:u64)->Result<()> {Err(error!(StoreError::InvalidItem))}
+    pub fn buy_box_orao(ctx: Context<BuyBoxOrao>, kind: u8, currency: u8, order: u64, seed: [u8;32]) -> Result<()> {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
-        let sb = read_switchboard(&ctx.accounts.randomness.to_account_info())?;
-        let slot=Clock::get()?.slot;
-        require!(sb.seed.checked_add(1)==Some(slot) && sb.reveal<sb.seed && sb.seed>0 && sb.oracle!=Pubkey::default(), StoreError::InvalidItem);
-        require_keys_eq!(sb.authority,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
         require!(currency < 2 && ctx.accounts.config.mint == anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let price = box_price(kind, currency)?;
         let config_key = ctx.accounts.config.key();
@@ -201,14 +198,14 @@ pub mod hc_store {
         let receipt = &mut ctx.accounts.box_receipt;
         receipt.owner = owner_key; receipt.kind = kind; receipt.currency = currency;
         receipt.order = order; receipt.price = price; receipt.opened = false;
-        let request=&mut ctx.accounts.request;
-        request.receipt=receipt.key(); request.seed=sb.seed; request.hash=sb.hash; request.oracle=sb.oracle;
-        request.randomness=ctx.accounts.randomness.key();
-        request.referrer=if referred {ctx.accounts.affiliate.owner} else {Pubkey::default()};
-        request.commission=affiliate;
+        request_orao(&ctx.accounts.owner.to_account_info(), &ctx.accounts.network.to_account_info(), &ctx.accounts.oracle_treasury.to_account_info(), &ctx.accounts.randomness.to_account_info(), &ctx.accounts.system_program.to_account_info(), &ctx.accounts.orao_program.to_account_info(), seed)?;
+        ctx.accounts.orao_request.receipt=receipt.key();
+        ctx.accounts.orao_request.seed=seed;
+        ctx.accounts.orao_request.randomness=ctx.accounts.randomness.key();
         Ok(())
     }
     pub fn reveal_box_random(ctx: Context<RevealBoxRandom>) -> Result<()> {
+        require!(ctx.accounts.orao_request.data_is_empty() && ctx.accounts.orao_request.owner==&system_program::ID,StoreError::InvalidItem);
         let receipt=&mut ctx.accounts.box_receipt;
         let sb=read_switchboard(&ctx.accounts.randomness.to_account_info())?;
         let request=&ctx.accounts.request;
@@ -216,6 +213,29 @@ pub mod hc_store {
         let item=&mut ctx.accounts.item;
         item.owner=receipt.owner;item.kind=receipt.kind;item.rarity=rarity;item.equipped=false;
         receipt.opened=true;
+        Ok(())
+    }
+    pub fn migrate_box_orao(ctx: Context<MigrateBoxOrao>, seed:[u8;32])->Result<()> {
+        require!(!ctx.accounts.box_receipt.opened,StoreError::InvalidItem);
+        let sb=read_switchboard(&ctx.accounts.old_randomness.to_account_info())?;
+        let old=&ctx.accounts.old_request;
+        require!(sb.seed==old.seed && sb.hash==old.hash && sb.oracle==old.oracle && sb.reveal<=sb.seed,StoreError::InvalidItem);
+        require_keys_eq!(sb.authority,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
+        request_orao(&ctx.accounts.owner.to_account_info(),&ctx.accounts.network.to_account_info(),&ctx.accounts.oracle_treasury.to_account_info(),&ctx.accounts.randomness.to_account_info(),&ctx.accounts.system_program.to_account_info(),&ctx.accounts.orao_program.to_account_info(),seed)?;
+        let request=&mut ctx.accounts.orao_request;
+        request.receipt=ctx.accounts.box_receipt.key();request.seed=seed;request.randomness=ctx.accounts.randomness.key();
+        Ok(())
+    }
+    pub fn reveal_box_orao(ctx:Context<RevealBoxOrao>)->Result<()> {
+        let receipt=&mut ctx.accounts.box_receipt;
+        require!(!receipt.opened,StoreError::InvalidItem);
+        let request=&ctx.accounts.orao_request;
+        let info=ctx.accounts.randomness.to_account_info();
+        require_keys_eq!(*info.owner,ORAO_ID,StoreError::InvalidItem);
+        require_keys_eq!(orao_address(&request.seed),info.key(),StoreError::InvalidItem);
+        let rarity=orao_rarity(&info.try_borrow_data()?,ctx.accounts.owner.key(),&request.seed)?;
+        let item=&mut ctx.accounts.item;
+        item.owner=receipt.owner;item.kind=receipt.kind;item.rarity=rarity;item.equipped=false;receipt.opened=true;
         Ok(())
     }
     // Personal custody is isolated from mining rewards.
@@ -1081,6 +1101,36 @@ pub struct BuyBoxRandom<'info> {
 }
 
 
+#[derive(Accounts)]
+#[instruction(kind:u8,currency:u8,order:u64,seed:[u8;32])]
+pub struct BuyBoxOrao<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump)] pub config: Account<'info, Config>,
+    #[account(has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    /// CHECK: canonical referral PDA and account contents checked in handler.
+    pub referral: UncheckedAccount<'info>,
+    /// CHECK: canonical USDI config validated for USDI purchases.
+    pub usdi: UncheckedAccount<'info>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, token::mint=mint, seeds=[if currency==0 {b"personal".as_ref()} else {b"personal-usdi".as_ref()},player.key().as_ref()],bump,token::authority=config)] pub source: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, token::authority=config)] pub vault: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint, constraint=ecosystem.owner == config.treasury @ StoreError::InvalidDestinations)] pub ecosystem: Account<'info, TokenAccount>,
+    #[account(mut, token::mint=mint)] pub affiliate: Account<'info, TokenAccount>,
+    #[account(init, payer=owner, space=8+32+1+1+8+8+1, seeds=[b"box", config.key().as_ref(), owner.key().as_ref(), &order.to_le_bytes()], bump)] pub box_receipt: Account<'info, BoxReceipt>,
+    /// CHECK: verified canonical ORAO network PDA.
+    #[account(mut)] pub network:UncheckedAccount<'info>,
+    /// CHECK: verified by ORAO CPI.
+    #[account(mut)] pub oracle_treasury:UncheckedAccount<'info>,
+    /// CHECK: fresh canonical request PDA verified in CPI helper.
+    #[account(mut)] pub randomness:UncheckedAccount<'info>,
+    /// CHECK: pinned ORAO executable.
+    #[account(address=ORAO_ID,executable)] pub orao_program:UncheckedAccount<'info>,
+    #[account(init,payer=owner,space=104,seeds=[b"box-orao",box_receipt.key().as_ref()],bump)] pub orao_request:Account<'info,BoxOraoRequest>,
+    pub token_program: Program<'info, Token>,
+    pub system_program: Program<'info, System>,
+}
+
+
 #[account]
 pub struct BoxRandomRequest {pub receipt:Pubkey,pub seed:u64,pub hash:[u8;32],pub oracle:Pubkey,pub randomness:Pubkey,pub referrer:Pubkey,pub commission:u64}
 #[derive(Accounts)]
@@ -1091,6 +1141,8 @@ pub struct RevealBoxRandom<'info>{
     /// CHECK: verified against the committed request and official oracle program.
     pub randomness:UncheckedAccount<'info>,
     #[account(seeds=[b"box-random",randomness.key().as_ref()],bump,has_one=randomness,constraint=request.receipt==box_receipt.key() @ StoreError::InvalidItem)]pub request:Account<'info,BoxRandomRequest>,
+    /// CHECK: migration marker; legacy settlement requires an uninitialized marker.
+    #[account(seeds=[b"box-orao",box_receipt.key().as_ref()],bump)] pub orao_request:UncheckedAccount<'info>,
     #[account(init,payer=owner,space=43,seeds=[b"item",box_receipt.key().as_ref()],bump)]pub item:Account<'info,InventoryItem>,
     pub system_program:Program<'info,System>,
 }
@@ -1331,5 +1383,68 @@ mod usdi_fixed_tests {
         d[40]=0;assert_eq!(parse_sol_usd(&d,1000),None);
         d[40]=1;d[41]^=1;assert_eq!(parse_sol_usd(&d,1000),None);
         d[41]^=1;d[81..89].copy_from_slice(&100_000_000u64.to_le_bytes());assert_eq!(parse_sol_usd(&d,1000),None);
+    }
+}
+
+const ORAO_ID:Pubkey=anchor_lang::solana_program::pubkey!("VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y");
+#[account]
+pub struct BoxOraoRequest{pub receipt:Pubkey,pub seed:[u8;32],pub randomness:Pubkey}
+#[derive(Accounts)]
+pub struct MigrateBoxOrao<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,seeds=[b"box",config.key().as_ref(),owner.key().as_ref(),&box_receipt.order.to_le_bytes()],bump)] pub box_receipt:Account<'info,BoxReceipt>,
+    /// CHECK: legacy Switchboard account authenticated in handler.
+    pub old_randomness:UncheckedAccount<'info>,
+    #[account(seeds=[b"box-random",old_randomness.key().as_ref()],bump,constraint=old_request.receipt==box_receipt.key() && old_request.randomness==old_randomness.key() @ StoreError::InvalidItem)] pub old_request:Account<'info,BoxRandomRequest>,
+    /// CHECK: verified canonical ORAO network PDA.
+    #[account(mut)] pub network:UncheckedAccount<'info>,
+    /// CHECK: verified by ORAO CPI.
+    #[account(mut)] pub oracle_treasury:UncheckedAccount<'info>,
+    /// CHECK: fresh canonical request PDA verified in CPI helper.
+    #[account(mut)] pub randomness:UncheckedAccount<'info>,
+    /// CHECK: pinned ORAO executable.
+    #[account(address=ORAO_ID,executable)] pub orao_program:UncheckedAccount<'info>,
+    #[account(init,payer=owner,space=104,seeds=[b"box-orao",box_receipt.key().as_ref()],bump)] pub orao_request:Account<'info,BoxOraoRequest>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct RevealBoxOrao<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(mut,has_one=owner,seeds=[b"box",config.key().as_ref(),owner.key().as_ref(),&box_receipt.order.to_le_bytes()],bump)] pub box_receipt:Account<'info,BoxReceipt>,
+    /// CHECK: verified ORAO owner, PDA and fulfilled account ABI.
+    pub randomness:UncheckedAccount<'info>,
+    #[account(seeds=[b"box-orao",box_receipt.key().as_ref()],bump,has_one=randomness,constraint=orao_request.receipt==box_receipt.key() @ StoreError::InvalidItem)] pub orao_request:Account<'info,BoxOraoRequest>,
+    #[account(init,payer=owner,space=43,seeds=[b"item",box_receipt.key().as_ref()],bump)] pub item:Account<'info,InventoryItem>,
+    pub system_program:Program<'info,System>,
+}
+fn orao_address(seed:&[u8;32])->Pubkey{Pubkey::find_program_address(&[b"orao-vrf-randomness-request",seed],&ORAO_ID).0}
+fn request_orao<'info>(payer:&AccountInfo<'info>,network:&AccountInfo<'info>,treasury:&AccountInfo<'info>,randomness:&AccountInfo<'info>,system:&AccountInfo<'info>,program:&AccountInfo<'info>,seed:[u8;32])->Result<()>{
+    use anchor_lang::solana_program::{instruction::{Instruction,AccountMeta},program::invoke};
+    require!(seed!=[0;32] && randomness.data_is_empty() && randomness.owner==&system_program::ID,StoreError::InvalidItem);
+    require_keys_eq!(orao_address(&seed),randomness.key(),StoreError::InvalidItem);
+    require_keys_eq!(Pubkey::find_program_address(&[b"orao-vrf-network-configuration"],&ORAO_ID).0,network.key(),StoreError::InvalidItem);
+    require_keys_eq!(program.key(),ORAO_ID,StoreError::InvalidItem);
+    let mut data=vec![38,151,209,6,195,102,28,217];data.extend_from_slice(&seed);
+    let ix=Instruction{program_id:ORAO_ID,accounts:vec![AccountMeta::new(payer.key(),true),AccountMeta::new(network.key(),false),AccountMeta::new(treasury.key(),false),AccountMeta::new(randomness.key(),false),AccountMeta::new_readonly(system.key(),false)],data};
+    invoke(&ix,&[payer.clone(),network.clone(),treasury.clone(),randomness.clone(),system.clone(),program.clone()])?;
+    Ok(())
+}
+fn orao_rarity(data:&[u8],owner:Pubkey,seed:&[u8;32])->Result<u8>{
+    require!(data.len()>=137 && data[..8]==[139,239,184,215,227,86,191,226] && data[8]==1,StoreError::InvalidItem);
+    require!(data[9..41]==owner.to_bytes() && data[41..73]==seed[..],StoreError::InvalidItem);
+    let roll=data[73..137].iter().copied().find(|v|*v<200).ok_or(StoreError::InvalidItem)?%100;
+    Ok(match roll{0..=54=>0,55..=82=>1,83..=94=>2,95..=98=>3,_=>4})
+}
+#[cfg(test)]
+mod orao_tests{
+    use super::*;
+    #[test]fn reject_pending_wrong_seed_wrong_client(){
+        let owner=Pubkey::new_unique();let seed=[42;32];let mut d=vec![0u8;137];
+        d[..8].copy_from_slice(&[139,239,184,215,227,86,191,226]);d[9..41].copy_from_slice(owner.as_ref());d[41..73].copy_from_slice(&seed);
+        assert!(orao_rarity(&d,owner,&seed).is_err());d[8]=1;d[73]=99;
+        assert_eq!(orao_rarity(&d,owner,&seed).unwrap(),4);
+        assert!(orao_rarity(&d,owner,&[43;32]).is_err());assert!(orao_rarity(&d,Pubkey::new_unique(),&seed).is_err());
     }
 }
