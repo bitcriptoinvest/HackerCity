@@ -781,10 +781,47 @@ body.addEventListener('click',async e=>{
 });
 
 
-const adminBeforeUsdi=data.admin[1];data.admin[1]=()=>adminBeforeUsdi()+(isCreator()?'<section><h2>USDI · Mint SPL de teste</h2><p>O registro é permanente. Use um mint SPL clássico exclusivo da Devnet, com seis casas decimais. Não é uma ponte com a USDI de outras redes.</p><input id="hcUsdiMint" placeholder="Endereço público do mint USDI"><button class="action" data-usdi-admin="load">Consultar USDI e reservas</button><button class="action" data-usdi-admin="init">Registrar mint e criar reserva (pausado)</button><p id="hcUsdiAdminStatus" role="status"></p><button class="action" data-open="liquidity">Administrar pools</button></section>':'');
+const adminBeforeUsdi=data.admin[1];data.admin[1]=()=>adminBeforeUsdi()+(isCreator()?'<section><h2>USDI · Mint SPL de teste</h2><p>O registro é permanente. Use um mint SPL clássico exclusivo da Devnet, com seis casas decimais. Não é uma ponte com a USDI de outras redes.</p><div class="item"><div><strong>Criar USDI na Devnet</strong><p>Cria um token SPL de 6 decimais, registra o mint e cria a reserva em uma única transação. A oferta de teste vai para sua carteira administrativa. Sem emissão adicional nem congelamento. Não representa dólares lastreados.</p><label for="hcUsdiSupply">Oferta inicial inteira de teste (USDI)</label><input id="hcUsdiSupply" inputmode="numeric" autocomplete="off" placeholder="Informe a quantidade"><button type="button" class="action dex-primary" data-usdi-admin="create">CRIAR E REGISTRAR USDI</button></div></div><label for="hcUsdiMint">Ou registrar um mint existente</label><input id="hcUsdiMint" placeholder="Endereço público do mint USDI"><button class="action" data-usdi-admin="load">Consultar USDI e reservas</button><button class="action" data-usdi-admin="init">Registrar mint e criar reserva (pausado)</button><p id="hcUsdiAdminStatus" role="status"></p><button class="action" data-open="liquidity">Administrar pools</button></section>':'');
 body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-admin]');if(!b||busy)return;const out=document.getElementById('hcUsdiAdminStatus');if(!out)return;busy=true;b.disabled=true;try{
  const c=await context();if(!isCreator()||!c.owner.equals(c.admin)||!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente administração Devnet');
  const usdi=dexP(c,enc('usdi'),c.config.toBytes()),reserve=dexP(c,enc('reserve-usdi'),c.config.toBytes());
+ if(b.dataset.usdiAdmin==='create'){
+ if(!c.paused)throw Error('Pause a economia antes de criar o USDI.');
+ if(await c.r.getAccountInfo(usdi,'confirmed'))throw Error('USDI já registrada. Consulte o mint existente.');
+ const raw=document.getElementById('hcUsdiSupply').value.trim();
+ if(!/^[1-9][0-9]{0,12}$/.test(raw))throw Error('Informe uma oferta inicial inteira positiva de até 13 dígitos.');
+ const units=BigInt(raw)*1000000n,token=dexToken(),ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
+ const mint=solanaWeb3.Keypair.generate(),address=mint.publicKey;
+ const [ata]=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),token.toBytes(),address.toBytes()],ataProgram);
+ const rent=await c.r.getMinimumBalanceForRentExemption(82);
+ const ix=(programId,keys,data)=>new solanaWeb3.TransactionInstruction({programId,keys,data:Uint8Array.from(data)});
+ if(!confirm('DEVNET: criar '+raw+' USDI de teste, com oferta fixa e sem autoridade de congelamento. Registrar permanentemente o mint '+address.toBase58()+' no HackerCity, criar sua reserva e enviar a oferta para sua carteira administrativa? Sem lastro real. Custos de rede e aluguel se aplicam.'))return;
+ if(!isCreator()||walletProvider()?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
+ const latest=await c.r.getLatestBlockhash('confirmed');
+ const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(
+ solanaWeb3.SystemProgram.createAccount({fromPubkey:c.owner,newAccountPubkey:address,lamports:rent,space:82,programId:token}),
+ ix(token,[meta(address,false,true)],[20,6,...c.owner.toBytes(),0]),
+ ix(ataProgram,[meta(c.owner,true,true),meta(ata,false,true),meta(c.owner),meta(address),meta(sys()),meta(token)],[1]),
+ ix(token,[meta(address,false,true),meta(ata,false,true),meta(c.owner,true)],[7,...dexU64(units)]),
+ ix(token,[meta(address,false,true),meta(c.owner,true)],[6,0,0]),
+ await dexIx(c,'initialize_usdi',[meta(c.owner,true,true),meta(c.config),meta(address),meta(usdi,false,true),meta(reserve,false,true),meta(token),meta(sys()),meta(dexRent())])
+ );
+ tx.partialSign(mint);const expected=tx.serializeMessage();
+ out.textContent='Mint proposto: '+address.toBase58()+' · Aguardando assinatura da carteira.';
+ const signed=await walletProvider().signTransaction(tx);
+ if(!equal(expected,signed.serializeMessage()))throw Error('Mensagem alterada.');
+ const sig=await c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed'});
+ out.textContent='Transação enviada: '+sig+' | Mint: '+address.toBase58();
+ const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');
+ if(result.value.err)throw Error('Criação falhou: '+sig);
+ const info=await c.r.getParsedAccountInfo(address,'confirmed'),m=info.value?.data?.parsed?.info,p=await dexPool(c,1);
+ if(!info.value?.owner.equals(token)||m?.decimals!==6||m.supply!==units.toString()||m.mintAuthority!==null||m.freezeAuthority!==null||!p.mint.equals(address))throw Error('Verificação requer revisão: '+sig);
+ const [walletBalance,reserveBalance]=await Promise.all([c.r.getTokenAccountBalance(ata,'confirmed'),c.r.getTokenAccountBalance(reserve,'confirmed')]);
+ if(walletBalance.value.amount!==units.toString()||reserveBalance.value.amount!=='0')throw Error('Saldos requerem revisão: '+sig);
+ const input=document.getElementById('hcUsdiMint');if(input)input.value=address.toBase58();
+ out.textContent='USDI criado e registrado na Devnet. Mint: '+address.toBase58()+' | Oferta na carteira: '+raw+' USDI | Reserva: 0 USDI | Transação: '+sig;
+ return;
+ }
  if(b.dataset.usdiAdmin==='init'){
  if(!c.paused)throw Error('Pause a economia antes de registrar');if(await c.r.getAccountInfo(usdi))throw Error('USDI já registrada');
  const mint=pk(document.getElementById('hcUsdiMint').value.trim()),a=await c.r.getParsedAccountInfo(mint),m=a.value?.data?.parsed;
