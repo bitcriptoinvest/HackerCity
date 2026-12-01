@@ -46,7 +46,7 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  // Predefine the compute budget for Phantom and Solflare registration.
  // Phantom was verified on Devnet; Solflare uses the same defensive preparation.
  // Preserve strict message integrity and submission to the official Devnet RPC.
- const walletRegistration=registration?(provider===window.phantom?.solana||provider.isPhantom===true?'Phantom':provider===window.solflare||provider.isSolflare===true?'Solflare':null):null;
+ const walletRegistration=(registration||name==='purchase')?(provider===window.phantom?.solana||provider.isPhantom===true?'Phantom':provider===window.solflare||provider.isSolflare===true?'Solflare':null):null;
  if(walletRegistration){
   tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:200000}));
   tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
@@ -891,8 +891,8 @@ body.addEventListener('click',async e=>{
 async function run(action,item){if(busy)return;busy=true;try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='starter'){if(!p||c.paused)throw Error('Crie sua conta e aguarde a economia ativa.');if(p.equipment.some(e=>e.active))throw Error('Você já possui equipamento.');const [starter]=solanaWeb3.PublicKey.findProgramAddressSync([enc('starter'),c.config.toBytes(),c.owner.toBytes()],c.program);if(await c.r.getAccountInfo(starter))throw Error('Benefício inicial já recebido.');if(!confirm('Receber equipamento inicial gratuito na Devnet? Apenas custos de rede e aluguel da conta. Requer atualização do programa.'))return;await send(c,'claim_starter',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(starter,false,true),meta(sys())]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true)]);else{const i=premiumCatalog.indexOf(item);if(i<0||(i!==6&&p.premium[i]))throw Error('Item inválido ou já adquirido.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys())],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');openPanel('chain');const el=document.getElementById('chainStatus');el.textContent=p?`HC colhido: ${amount(p.hc)} | HC pendente registrado: ${amount(p.pending)} | Equipamentos ativos: ${p.equipment.filter(e=>e.active).length} | Compras: ${p.premium.map((n,i)=>premiumCatalog[i][1]+': '+n).join(' · ')}`:'Nenhuma conta registrada.';showChainDetails(p,c);syncCityActors(p,c.owner.toString());}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
 body.addEventListener('click',e=>{const a=e.target.closest('[data-chain]')?.dataset.chain;if(a)run(a);});
 // Disable the legacy direct transfers and local ownership checks for purchases.
-const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)run('purchase',item);return;}if(a.startsWith('select:'))return oldAct(a);toast('Ação de demonstração desativada na economia Devnet.');};
-purchaseDevnet=async p=>run('purchase',p);
+const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)hcPremiumPurchase(item);return;}if(a.startsWith('select:'))return oldAct(a);toast('Ação de demonstração desativada na economia Devnet.');};
+purchaseDevnet=async p=>hcPremiumPurchase(p);
 
 const SB_PID='Aio4gaXjXzJNVLtzwtNVmSqGKpANtXhybbkhtAC94ji2',SB_QUEUE='EYiAmGSdsQTuCw413V5BzaruWuCCSDgTPtBGvLkXHbe7';
 const SB_LAYOUT_MIN=408;
@@ -1374,19 +1374,44 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    const d=await disc('account:Receipt'),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:97},{memcmp:{offset:8,bytes:c.owner.toBase58()}},{memcmp:{offset:40,bytes:c.config.toBase58()}}]});
    return rows.flatMap(row=>{const a=row.account.data;if(!equal(a.slice(0,8),d)||a[72]>=7||!dexP(c,enc('receipt'),c.config.toBytes(),c.owner.toBytes(),a.slice(73,81)).equals(row.pubkey))return [];const v=new DataView(a.buffer,a.byteOffset,a.byteLength);return [{key:row.pubkey.toString(),item:a[72],total:v.getBigUint64(81,true),time:v.getBigInt64(89,true)}];});
  }
- data.premium=['Loja premium · SOL',()=>'<p>Devnet · Compras registradas pelo contrato. O valor base é dividido em 80% para recompra e 20% para tesouraria, mais taxa de 2%. A transferência para recompra não executa swap.</p><div class="premium-grid">'+premiumCatalog.map(([id,name,price],i)=>'<article class="premium-item"><h3>'+name+'</h3><strong>'+solFmt(price*1.02)+'</strong><button class="action" data-action="premium:'+id+'">Comprar'+(i===6?' / renovar':'')+'</button></article>').join('')+'</div><button class="action" data-hc-premium-load>Consultar patrimônio e passe</button><div id="hcPremiumStatus" role="status"></div><button class="action" data-open="buyback">Histórico de compras</button>'];
- data.buyback=['Compras premium · Devnet',()=>'<p>Histórico dos recibos da carteira conectada. Não comprova execução de recompra de HC.</p><button class="action" data-hc-premium-load>Consultar histórico on-chain</button><div id="hcPremiumStatus" role="status"></div>'];
+ function hcPremiumTotal(item){return BigInt(item[2])+BigInt(item[2])/50n;}
+ function hcPremiumOwned(i){return cityChainOwner===connected&&!!cityChainPlayer?.premium[i];}
+ data.premium=['Loja premium · SOL',()=>'<p>Devnet · 80% do preço base para a carteira de recompra, 20% para tesouraria, mais taxa de 2%. A transferência não executa automaticamente a recompra de HC.</p><p>SOL na carteira: <strong>'+($('solBalance').textContent||'—')+'</strong></p><div class="premium-grid">'+premiumCatalog.map(([id,name,price,desc],i)=>'<article class="premium-item"><h3>'+name+'</h3><p>'+desc+'</p><strong>'+dexFmt(hcPremiumTotal(premiumCatalog[i]),2)+' SOL</strong><button class="action" data-action="premium:'+id+'" '+(i!==6&&hcPremiumOwned(i)?'disabled':'')+'>'+(i!==6&&hcPremiumOwned(i)?'Adquirido':i===6?'Comprar / renovar':'Comprar')+'</button></article>').join('')+'</div><button class="action" data-hc-premium-load>Consultar patrimônio e passe</button><div id="hcPremiumStatus" role="status" aria-live="polite"></div><button class="action" data-open="buyback">Histórico de compras</button>'];
+ data.buyback=['Compras premium · Devnet',()=>'<p>Recibos da carteira conectada. Não comprova execução de recompra de HC.</p><button class="action" data-hc-premium-load>Consultar histórico on-chain</button><div id="hcPremiumStatus" role="status" aria-live="polite"></div>'];
  const hcPremiumInventory=data.inventory[1];data.inventory[1]=()=>hcPremiumInventory()+'<button class="action" data-open="premium">Patrimônio premium e passe</button>';
+ function hcPremiumRender(out,p,rows){
+  const vip=rows.filter(x=>x.item===6).reduce((n,x)=>x.time>n?x.time:n,0n),until=vip>0n?vip+2592000n:0n,active=until>BigInt(Math.floor(Date.now()/1000));
+  const summary=document.createElement('p');summary.textContent='Patrimônio: '+premiumCatalog.slice(0,6).map((x,i)=>x[1]+': '+p.premium[i]).join(' · ')+(until?' | Passe '+(active?'ativo até ':'expirado em ')+new Date(Number(until)*1000).toLocaleString('pt-BR'):' | Nenhum passe registrado');out.append(summary);
+  for(const x of rows.sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:0)){const row=document.createElement('div');row.className='item';row.textContent=premiumCatalog[x.item][1]+' · '+dexFmt(x.total,2)+' SOL · '+new Date(Number(x.time)*1000).toLocaleString('pt-BR');out.append(row);}
+  for(const [i,item] of premiumCatalog.entries()){const button=body.querySelector('[data-action="premium:'+item[0]+'"]');if(button&&i!==6&&p.premium[i]){button.disabled=true;button.textContent='Adquirido';}}
+ }
+ async function hcPremiumPurchase(item){
+  const out=document.getElementById('hcPremiumStatus');if(!out||busy)return;busy=true;const owner=connected,button=body.querySelector('[data-action="premium:'+item[0]+'"]');if(button)button.disabled=true;let receipt=null,signature=null,verified=false;
+  const progress=message=>{if(out.isConnected&&connected===owner)out.textContent=message;};
+  try{
+   progress('Consultando cadastro e saldo SOL na Devnet…');const c=await context(),p=await load(c),i=premiumCatalog.indexOf(item);
+   if(!p||c.paused)throw Error('Cadastre a carteira e verifique se a economia está ativa.');
+   if(i<0||(i!==6&&p.premium[i]))throw Error('Item inválido ou já adquirido.');
+   const total=hcPremiumTotal(item),order=crypto.getRandomValues(new Uint8Array(8));receipt=dexP(c,enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order);
+   const [balance,rent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(97)]);
+   const needed=total+BigInt(rent)+5000n;
+   if(BigInt(balance)<needed)throw Error('SOL insuficiente na carteira externa. Necessário aproximadamente '+dexFmt(needed,2)+' SOL; disponível '+dexFmt(BigInt(balance),2)+' SOL.');
+   if(!out.isConnected||connected!==owner)throw Error('Carteira ou painel alterado.');
+   if(!confirm('Comprar '+item[1]+' por '+dexFmt(total,2)+' SOL Devnet, incluindo taxa de 2%, mais aluguel do recibo e taxa de rede?'+(i===6?' O passe vale 30 dias a partir desta compra.':''))){progress('Compra cancelada.');return;}
+   signature=await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys())],[i,...order],{progress,submitted:sig=>{signature=sig;}});
+   progress('Compra confirmada. Verificando propriedade…');
+   const account=await c.r.getAccountInfo(receipt,'confirmed'),updated=await load(c);
+   const d=account?.data;if(!account||!account.owner.equals(c.program)||d.length!==97||!equal(d.slice(0,8),await disc('account:Receipt'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config)||d[72]!==i||!equal(d.slice(73,81),order)||new DataView(d.buffer,d.byteOffset,d.byteLength).getBigUint64(81,true)!==total||!updated||updated.premium[i]<=p.premium[i])throw Error('Compra enviada; propriedade ainda não verificada.');
+   verified=true;if(connected!==owner)return;cityChainOwner=owner;cityChainPlayer=updated;progress('Compra e propriedade confirmadas na blockchain.');if(out.isConnected){const link=document.createElement('a');link.href='https://explorer.solana.com/tx/'+signature+'?cluster=devnet';link.target='_blank';link.rel='noopener noreferrer';link.textContent=' Ver transação';out.append(link);hcPremiumRender(out,updated,[]);}
+   try{const rows=await hcPremiumReceipts(c);if(out.isConnected&&connected===owner){out.replaceChildren();const status=document.createElement('p');status.textContent='Compra confirmada: '+item[1];out.append(status);hcPremiumRender(out,updated,rows);}}catch{if(out.isConnected&&connected===owner)out.append(' Histórico temporariamente indisponível; recibo confirmado.');}
+   void syncWalletCity();
+  }catch(err){progress(String(err.message||err)+(signature?' | Transação: '+signature+' — consulte patrimônio antes de repetir.':receipt?' | Recibo previsto: '+receipt.toBase58()+' — se assinou, consulte patrimônio antes de repetir.':''));}
+  finally{busy=false;if(button&&button.isConnected){button.disabled=verified&&item[0]!=='vip'||!!signature&&!verified; if(verified&&item[0]!=='vip')button.textContent='Adquirido';}}
+ }
  body.addEventListener('click',async e=>{
-   const b=e.target.closest('[data-hc-premium-load]');if(!b||busy)return;const out=document.getElementById('hcPremiumStatus');if(!out)return;busy=true;b.disabled=true;
-   try{
-     const c=await context(),p=await load(c);if(!p)throw Error('Cadastre a carteira primeiro.');const rows=await hcPremiumReceipts(c);
-     if(!out.isConnected||connected!==c.owner.toString())return;
-     const vip=rows.filter(x=>x.item===6).reduce((n,x)=>x.time>n?x.time:n,0n);
-     const until=vip>0n?vip+2592000n:0n;out.replaceChildren();
-     const summary=document.createElement('p');summary.textContent='Patrimônio: '+premiumCatalog.slice(0,6).map((x,i)=>x[1]+': '+p.premium[i]).join(' · ')+(until?' | Último passe válido até '+new Date(Number(until)*1000).toLocaleString('pt-BR'):' | Nenhum passe registrado');out.append(summary);
-     for(const x of rows.sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:0)){const row=document.createElement('div');row.className='item';row.textContent=premiumCatalog[x.item][1]+' · '+dexFmt(x.total,2)+' SOL · '+new Date(Number(x.time)*1000).toLocaleString('pt-BR');out.append(row);}
-   }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
+   const b=e.target.closest('[data-hc-premium-load]');if(!b)return;const out=document.getElementById('hcPremiumStatus');if(!out)return;if(busy){out.textContent='Outra operação em andamento.';return;}busy=true;b.disabled=true;out.textContent='Consultando patrimônio na Devnet…';
+   try{const c=await context(),p=await load(c);if(!p)throw Error('Cadastre a carteira primeiro.');const rows=await hcPremiumReceipts(c);if(!out.isConnected||connected!==c.owner.toString())return;out.replaceChildren();hcPremiumRender(out,p,rows);}
+   catch(err){if(out.isConnected)out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
  });
 
  // Invite onboarding is retryable; the actual purchase/registration still needs wallet consent.
