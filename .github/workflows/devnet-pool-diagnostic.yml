@@ -68,6 +68,12 @@ jobs:
           raw=base64.b64decode(a['data'][0])
           print('PROGRAM_DATA',pd,'slot',struct.unpack_from('<Q',raw,4)[0],'bytes',len(raw),'authority',b58(raw[13:45]))
           admin=addresses['admin']
+          addr='CTwtKN1yoJuDajii6uC7ZSE1FRFtJbozThzATUgoMsDs'
+          b=rpc('getAccountInfo',[addr,{'encoding':'base64','commitment':'confirmed'}])['value']
+          if b:
+              raw=base64.b64decode(b['data'][0])
+              print('TARGET_BUFFER',addr,'owner',b['owner'],'lamports',b['lamports'],'length',len(raw),'state',raw[:4].hex(),'authority',b58(raw[5:37]) if len(raw)>=37 else 'none')
+          else: print('TARGET_BUFFER',addr,'NOT_FOUND')
           buffers=rpc('getProgramAccounts',[loader,{'encoding':'base64','commitment':'confirmed','filters':[{'memcmp':{'offset':5,'bytes':admin}}]}])
           from pathlib import Path
           elf=next(Path('candidate').rglob('hc_store.so')).read_bytes()
