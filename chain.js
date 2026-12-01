@@ -357,9 +357,15 @@ body.addEventListener('click',async e=>{
  const deployed=await r.getAccountInfo(program,'confirmed'),pdAccount=await r.getAccountInfo(pd,'confirmed');
  if(!deployed?.executable||!deployed.owner.equals(loader)||deployed.data.length!==36||!pk(deployed.data.slice(4,36)).equals(pd)||!pdAccount?.owner.equals(loader)||pdAccount.data.length<45||pdAccount.data[12]!==1||!pk(pdAccount.data.slice(13,45)).equals(owner))throw Error('Programa ou autoridade de upgrade inválidos.');
  const max=elf.length,chunk=800,count=Math.ceil(max/chunk);
- const extra=Math.max(0,max-(pdAccount.data.length-45));
+ function programDataTarget(currentSize,elfSize){
+  const required=45+elfSize,limit=10*1024*1024;
+  if(required>limit)throw Error('Contrato excede a capacidade máxima de ProgramData.');
+  if(required<=currentSize)return currentSize;
+  return Math.min(limit,Math.max(required,currentSize+10240));
+ }
+ const targetSize=programDataTarget(pdAccount.data.length,max);
 
- const [br,pr,dr,balance]=await Promise.all([r.getMinimumBalanceForRentExemption(37+max),r.getMinimumBalanceForRentExemption(36),r.getMinimumBalanceForRentExemption(45+max),r.getBalance(owner)]);
+ const [br,pr,dr,balance]=await Promise.all([r.getMinimumBalanceForRentExemption(37+max),r.getMinimumBalanceForRentExemption(36),r.getMinimumBalanceForRentExemption(targetSize),r.getBalance(owner)]);
  const storageKey='hc-upgrade-internal-box-buffer-'+program.toBase58();
  const fresh=btn.hasAttribute('data-upgrade-fresh'),previous=localStorage.getItem(storageKey),explicit=document.getElementById('hcUpgradeResume')?.value.trim();
  const saved=fresh?null:(explicit||previous);
@@ -474,7 +480,7 @@ body.addEventListener('click',async e=>{
  stage='Verificando capacidade e autoridade';
  const currentPD=await r.getAccountInfo(pd,'confirmed');
  if(!currentPD?.owner.equals(loader)||currentPD.data[12]!==1||!pk(currentPD.data.slice(13,45)).equals(owner))throw Error('Autoridade mudou.');
- const grow=Math.max(0,max-(currentPD.data.length-45));
+ const grow=programDataTarget(currentPD.data.length,max)-currentPD.data.length;
  if(grow){if(!confirm('Expandir ProgramData em '+grow+' bytes na Devnet?'))return;
  await submit([ix([meta(pd,false,true),meta(program,false,true),meta(sys()),meta(owner,true,true)],[...u32(6),...u32(grow)])]);}
  const expanded=await r.getAccountInfo(pd,'confirmed');if(!expanded||expanded.data.length<45+max)throw Error('Capacidade insuficiente.');
