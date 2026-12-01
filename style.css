@@ -252,3 +252,6 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .op-reward{display:flex;gap:12px;align-items:center;background:radial-gradient(ellipse at left,#5141234d,transparent 65%),#101d2d;border-color:#75603c}.op-gift{width:52px;flex:0 0 52px;color:#ffd38a;filter:drop-shadow(0 0 8px #c7a25555)}.op-reward>div:nth-child(2){flex:1;min-width:0}.op-reward p{margin:4px 0}.op-lock{flex:none}
 #modalBody .op-cta{width:100%;margin:8px 0 10px;background:linear-gradient(110deg,#167b78,#25588a);border-color:#65d5cc;font-weight:800;letter-spacing:.06em}.op-contribute>small{display:block;font-size:11px;line-height:1.5;color:#a2b8cb}
 @media(max-width:480px){.hc-operation .op-hero{padding:16px 11px;gap:11px;min-height:155px}.op-insignia{flex-basis:62px;width:62px}.op-story,.op-goal,.op-reward,.op-contribute{padding:12px}.op-metrics{gap:4px}.op-metrics>div{padding:8px 5px}.op-metrics small{font-size:8px}.op-metrics b{font-size:11px}.op-reward{flex-wrap:wrap}.op-lock{margin-left:auto}.op-gift{width:40px;flex-basis:40px}}
+
+/* Show both real balance categories on small screens. */
+.dex-asset>div{min-width:0;overflow-wrap:anywhere}.dex-asset small{line-height:1.5}.hc-wallet-live .dex-actions{margin:12px 0}@media(max-width:480px){.dex-asset small{display:block;font-size:9px}.dex-asset{align-content:flex-start}.dex-asset>div{width:100%}}

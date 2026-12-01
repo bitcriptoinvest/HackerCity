@@ -516,25 +516,28 @@ function syncCityActors(p,owner){
  paintChainHUD();
 }
 let hcWalletBalance=null;
-let personalHC=null;
+let personalHC=null,personalSOL=null;
 function paintChainHUD(){
  const p=cityChainPlayer;
- $('hc').textContent=p?amount(p.hc+(personalHC??0n)):'—';
+ $('hc').textContent=cityChainOwner===connected&&connected&&personalHC!==null?amount(personalHC):'—';
  $('usdi').textContent=cityChainOwner===connected?usdiDisplay(personalUSDI):'—';
  $('playerAvatar').hidden=!p?.equipment.some(e=>e.active);
  $('playerStatus').textContent=p?p.equipment.filter(e=>e.active).length+' hackers · Devnet':'Conecte a carteira';
  $('hc').closest('.wallet').querySelector('small').textContent='HC NO JOGO · DEVNET';
+ $('hc').title='HC depositado no cofre pessoal. HC colhido ainda não sacado: '+(p?amount(p.hc):'—');
+ $('solBalance').closest('.wallet').querySelector('small').textContent='SOL NA CARTEIRA · DEVNET';
+ $('solBalance').title='SOL no jogo: '+(personalSOL===null?'—':dexFmt(personalSOL,2));
  $('usdi').closest('.wallet').querySelector('small').textContent='USDI NO JOGO · DEVNET';
 }
 const localRefresh=refresh;refresh=function(){localRefresh();paintChainHUD();};
 syncCityActors(null,null);
 async function syncWalletCity(){
  const epoch=++cityChainEpoch,owner=connected;
- if(!owner||walletProvider()?.publicKey?.toString()!==owner){personalUSDI=null;hcWalletBalance=null;if(cityChainOwner||cityChainPlayer)syncCityActors(null,null);return;}
- if(cityChainOwner!==owner){personalUSDI=null;personalHC=null;hcWalletBalance=null;syncCityActors(null,owner);}
+ if(!owner||walletProvider()?.publicKey?.toString()!==owner){personalUSDI=null;personalHC=null;personalSOL=null;hcWalletBalance=null;if(cityChainOwner||cityChainPlayer)syncCityActors(null,null);return;}
+ if(cityChainOwner!==owner){personalUSDI=null;personalHC=null;personalSOL=null;hcWalletBalance=null;syncCityActors(null,owner);}
  try{const c=await context(),p=await load(c);let walletHC=null;try{const accounts=await c.r.getParsedTokenAccountsByOwner(c.owner,{mint:c.mint},'confirmed');walletHC=accounts.value.reduce((sum,a)=>sum+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n);}catch{}if(epoch!==cityChainEpoch||connected!==owner||walletProvider()?.publicKey?.toString()!==owner)return;
  const [pv]=solanaWeb3.PublicKey.findProgramAddressSync([enc('personal'),c.player.toBytes()],c.program);
- let personal=null;try{const a=await c.r.getParsedAccountInfo(pv,'confirmed');const i=a.value?.data?.parsed?.info;if(i&&i.mint===c.mint.toBase58()&&i.owner===c.config.toBase58())personal=BigInt(i.tokenAmount.amount);}catch{}
+ let personal=null;try{personal=await dexInternal(c,0,{mint:c.mint,personal:pv});}catch{}
  if(epoch!==cityChainEpoch||connected!==owner)return;
  let usd=null;try{const u=await dexPool(c,1);usd=await dexInternal(c,1,u);}catch{}if(epoch!==cityChainEpoch||connected!==owner)return;
  personalUSDI=usd;personalHC=personal;hcWalletBalance=walletHC;const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
@@ -542,7 +545,7 @@ async function syncWalletCity(){
  }catch{if(epoch===cityChainEpoch&&connected===owner){hcWalletBalance=null;syncCityActors(null,owner);}}
 }
 setInterval(()=>{if(!busy&&!document.hidden&&!body.querySelector('.dex-terminal'))syncWalletCity();},30000);
-body.addEventListener('click',e=>{if(e.target.id==='disconnectWallet'){++cityChainEpoch;hcWalletBalance=null;syncCityActors(null,null);}if(e.target.id==='connectWallet')setTimeout(syncWalletCity,1500);});
+body.addEventListener('click',e=>{if(e.target.id==='disconnectWallet'){++cityChainEpoch;personalHC=null;personalUSDI=null;personalSOL=null;hcWalletBalance=null;syncCityActors(null,null);}if(e.target.id==='connectWallet')setTimeout(syncWalletCity,1500);});
 const rarityNames=['Comum','Raro','Épico','Lendário','Mítico'];
 const chainControls=()=>'<div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="starter">Receber hacker e laptop inicial grátis</button><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div>';
 const chainView=()=>'<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus">Conecte a carteira e recupere o progresso.</p><div id="hcChainDetails"></div>'+chainControls();
@@ -627,7 +630,7 @@ const dexUnits=(s,d)=>{if(!/^\d+(\.\d+)?$/.test(s))throw Error('Quantidade invá
 const dexFmt=(n,k)=>k===2?(n/1000000000n)+'.'+(n%1000000000n).toString().padStart(9,'0'):amount(n);
 const dexNames=['HC','USDI','SOL'];
 const dexDisplay=(n,k)=>n===null?'—':k===1?usdiDisplay(n):dexFmt(n,k);
-const dexAssets=()=>'<div class="dex-heading">SALDOS DA CARTEIRA E DO JOGO</div><div class="dex-assets">'+dexNames.map((n,k)=>'<div class="dex-asset">'+dexCoin(k)+'<div><strong>'+n+'</strong><small>Interno: <b data-dex-internal="'+k+'">—</b></small><small>Externo: <b data-dex-external="'+k+'">—</b></small></div></div>').join('')+'</div>';
+const dexAssets=()=>'<div class="dex-heading">SALDOS DA CARTEIRA E DO JOGO</div><div class="dex-assets">'+dexNames.map((n,k)=>'<div class="dex-asset">'+dexCoin(k)+'<div><strong>'+n+'</strong><small>No jogo: <b data-dex-internal="'+k+'">—</b></small><small>Na carteira: <b data-dex-external="'+k+'">—</b></small></div></div>').join('')+'</div>';
 const dexPoolsView=()=>'<div class="dex-details" data-dex-pools><div><span>HC/SOL</span><strong data-dex-reserve="0">Consultando…</strong></div><div><span>USDI/SOL</span><strong data-dex-reserve="1">Consultando…</strong></div><div><span>Referência USDI</span><strong>US$ 1,00</strong></div><div><span>Oráculo SOL/USD</span><strong data-dex-oracle>Consultando…</strong></div></div><p class="dex-substatus" data-dex-snapshot role="status">Consultando blockchain…</p>';
 const dexOptions='<option value="0">HC</option><option value="1">USDI</option><option value="2">SOL</option>';
 const dexCoin=k=>'<span class="dex-coin coin-'+k+'">'+['HC','$','≋'][k]+'</span>';
@@ -678,21 +681,23 @@ async function refreshDexSnapshot(){
  const write=(sel,value)=>{if(valid()){const el=root.querySelector(sel);if(el)el.textContent=value;}};
  try{
  const c=await context();
- const p=await Promise.allSettled([dexPool(c,0),dexPool(c,1)]);
+ const p=await Promise.allSettled([dexPool(c,0),dexPool(c,1)]),internals=[null,null,null],externals=[null,null,null];
  await Promise.all([0,1,2].map(async k=>{
  const pool=k===2?null:p[k].status==='fulfilled'?p[k].value:null;
  if(k!==2&&!pool){write('[data-dex-internal="'+k+'"]','—');write('[data-dex-external="'+k+'"]','—');write('[data-dex-reserve="'+k+'"]','Não configurado / indisponível');return;}
- const [internal,external,reserves]=await Promise.allSettled([dexInternal(c,k,pool),dexExternal(c,k,pool),k===2?Promise.resolve(null):dexRes(c,pool)]);
+ const [internal,external,reserves]=await Promise.allSettled([dexInternal(c,k,pool),dexExternal(c,k,pool),k===2||!root.querySelector('[data-dex-reserve="'+k+'"]')?Promise.resolve(null):dexRes(c,pool)]);if(internal.status==='fulfilled')internals[k]=internal.value;if(external.status==='fulfilled')externals[k]=external.value;
  write('[data-dex-internal="'+k+'"]',internal.status==='fulfilled'?dexDisplay(internal.value,k):'Indisponível');
  write('[data-dex-external="'+k+'"]',external.status==='fulfilled'?dexDisplay(external.value,k):'Indisponível');
- if(k!==2)write('[data-dex-reserve="'+k+'"]',reserves.status==='fulfilled'?dexDisplay(reserves.value[1],k)+' '+dexNames[k]+' / '+dexDisplay(reserves.value[0],2)+' SOL':'Não inicializado / indisponível');
+ if(k!==2&&root.querySelector('[data-dex-reserve="'+k+'"]'))write('[data-dex-reserve="'+k+'"]',reserves.status==='fulfilled'&&reserves.value?dexDisplay(reserves.value[1],k)+' '+dexNames[k]+' / '+dexDisplay(reserves.value[0],2)+' SOL':'Não inicializado / indisponível');
  }));
- try{const price=await dexSolUsd(c);write('[data-dex-oracle]','US$ '+usdiDisplay(price));}catch{write('[data-dex-oracle]','Indisponível · USDI bloqueado');}
+ if(valid()&&walletProvider()?.publicKey?.toString()===owner){if(cityChainOwner!==owner)syncCityActors(null,owner);personalHC=internals[0];personalUSDI=internals[1];personalSOL=internals[2];hcWalletBalance=externals[0];$('solBalance').textContent=externals[2]===null?'—':dexFmt(externals[2],2)+' SOL';paintChainHUD();}
+ if(root.querySelector('[data-dex-oracle]'))try{const price=await dexSolUsd(c);write('[data-dex-oracle]','US$ '+usdiDisplay(price));}catch{write('[data-dex-oracle]','Indisponível · USDI bloqueado');}
  write('[data-dex-snapshot]','Última consulta: '+new Date().toLocaleTimeString('pt-BR')+' · Devnet');
  }catch(err){write('[data-dex-snapshot]','Consulta indisponível: '+err.message);}finally{dexSnapshotInFlight=false;if(root!==body.querySelector('.dex-terminal')&&!modal.hidden)refreshDexSnapshot();}
 }
 new MutationObserver(records=>{if(records.some(r=>Array.from(r.addedNodes).some(n=>n.nodeType===1&&(n.matches?.('.dex-terminal')||n.querySelector?.('.dex-terminal')))))refreshDexSnapshot();}).observe(body,{childList:true,subtree:true});
 setInterval(refreshDexSnapshot,45000);
+body.addEventListener('click',e=>{if(e.target.closest('[data-wallet-balances]'))refreshDexSnapshot();});
 async function dexRes(c,p){const [a,b]=await c.r.getMultipleAccountsInfo([p.sol,p.token]);if(!a||!b||!a.owner.equals(c.program)||!b.owner.equals(dexToken())||!equal(a.data.slice(0,8),await disc('account:PersonalSolWallet'))||!pk(b.data.slice(0,32)).equals(p.mint)||!pk(b.data.slice(32,64)).equals(c.config))throw Error('Pool não inicializada');return [BigInt(a.lamports)-BigInt(await c.r.getMinimumBalanceForRentExemption(a.data.length)),new DataView(b.data.buffer,b.data.byteOffset,b.data.byteLength).getBigUint64(64,true)]}
 function dexOut(a,b,n){const net=n-(n+49n)/50n;if(a<=0n||b<=0n||net<=0n)throw Error('Liquidez insuficiente');const o=b*net/(a+net);if(o<=0n||o>=b)throw Error('Liquidez insuficiente');return o}
 const dexSolUsdFeed=()=>pk('7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE');
@@ -721,7 +726,7 @@ const from=Number(document.getElementById('hcDexFrom').value),to=Number(document
 }catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;}});
 
 data.custody=['Carteira interna · Devnet',()=>'<section class="dex-terminal"><nav class="dex-tabs"><button type="button" class="dex-tab" data-open="crypto">Conversão</button><span class="dex-tab active">Depósito / Saque</span></nav>'+dexAssets()+'<div class="dex-card"><h3>Movimentar ativos</h3><p class="dex-substatus">Transfira entre sua carteira Solana e o saldo do jogo.</p><label for="hcCustCurrency">Moeda</label><select id="hcCustCurrency">'+dexOptions+'</select><label for="hcCustAmount">Quantidade</label><input id="hcCustAmount" inputmode="decimal" placeholder="0.00"><button type="button" class="action" data-cust="balance">Consultar saldo interno</button><div class="dex-actions"><button type="button" class="action dex-primary" data-cust="deposit">Depositar ↓</button><button type="button" class="action" data-cust="withdraw">Sacar ↑ (2%)</button></div><p id="hcCustStatus" class="dex-status" role="status" aria-live="polite">Selecione a moeda e a operação.</p></div></section>'];
-const custodyWalletPanel=data.wallet[1];data.wallet[1]=()=>custodyWalletPanel()+'<button class="action" data-open="custody">Depósitos e saques internos</button>';
+data.wallet=['Carteira · Solana Devnet',()=>'<section class="dex-terminal hc-wallet-live">'+dexAssets()+'<p class="dex-substatus">Na carteira = saldo externo da Solana. No jogo = saldo depositado no cofre pessoal, disponível para compras e swaps. As reservas das pools não são saldo pessoal.</p><div class="dex-actions"><button class="action" data-open="custody">Depositar / sacar</button><button class="action" data-open="crypto">Abrir exchange</button></div><button class="action" data-wallet-balances>Atualizar saldos</button><p data-dex-snapshot role="status">Consultando Devnet…</p></section>'];
 body.addEventListener('click',async e=>{const btn=e.target.closest('[data-cust]');if(!btn||busy)return;const out=document.getElementById('hcCustStatus');if(!out)return;busy=true;btn.disabled=true;try{
 const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')||!await load(c))throw Error('Conta Devnet necessária');const k=Number(document.getElementById('hcCustCurrency').value),action=btn.dataset.cust,m=meta,w=x=>m(x,false,true),owner=m(c.owner,true,true),config=m(c.config),player=m(c.player),token=m(dexToken()),system=m(sys()),rent=m(dexRent()),ixs=[];
 const p=k===2?null:await dexPool(c,k),vault=k===2?dexP(c,enc('personal-sol'),c.player.toBytes()):p.personal;
@@ -730,7 +735,7 @@ if(c.paused)throw Error('Economia pausada');const n=dexUnits(document.getElement
 if(!info){if(action==='withdraw')throw Error('Saldo inexistente');if(k===2)ixs.push(await dexIx(c,'initialize_sol_wallet',[owner,config,player,w(vault),system]));else ixs.push(await dexIx(c,k===0?'initialize_personal':'initialize_personal_usdi',[owner,config,player,...(k===1?[m(p.usdi)]:[]),m(p.mint),w(vault),token,system,rent]));}
 if(k===2)ixs.push(await dexIx(c,action==='deposit'?'deposit_sol':'withdraw_sol',[owner,config,player,w(vault),w(c.treasury),system],dexU64(n)));else{const ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),external=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ataProgram)[0],reserve=dexP(c,enc(k===0?'reserve':'reserve-usdi'),c.config.toBytes());if(action==='withdraw')ixs.push(new solanaWeb3.TransactionInstruction({programId:ataProgram,keys:[owner,w(external),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}));const keys=k===1?[owner,config,player,m(p.usdi),m(p.mint),w(external),w(vault),w(reserve),token]:action==='deposit'?[owner,config,player,m(p.mint),w(external),w(vault),token]:[owner,config,player,m(p.mint),w(vault),w(reserve),w(external),token];ixs.push(await dexIx(c,k===1?action+'_usdi':action==='deposit'?'deposit_hc':'withdraw_personal',keys,dexU64(n)));}
 const sig=await dexTx(c,ixs);out.textContent='Confirmado: '+sig;await syncWalletCity();
-}catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;}});
+}catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;refreshDexSnapshot();}});
 data.market=['Caixas · Solana Devnet',()=>'<div class="hc-crate"><svg viewBox="0 0 240 140" width="100%" style="max-height:160px;filter:drop-shadow(0 0 9px #b65cff)" aria-label="HACKER"><path d="M30 45 65 18H190L218 45 184 72H30Z" fill="#303747" stroke="#b65cff" stroke-width="2"/><path d="M30 45H184V122H30Z" fill="#151a25" stroke="#b65cff" stroke-width="2"/><path d="M184 45 218 45V96L184 122Z" fill="#252c39" stroke="#b65cff" stroke-width="2"/><path d="M40 55H174V112H40Z" fill="#222938" stroke="#596171"/><path d="M48 62H166M48 105H166M194 58V96" stroke="#b65cff" stroke-width="3"/><path d="M62 25 45 42M180 25 163 42" stroke="#b65cff" stroke-width="5"/><rect x="89" y="72" width="36" height="24" rx="3" fill="#10131c" stroke="#b65cff"/><text x="107" y="89" text-anchor="middle" fill="#b65cff" font-size="12" font-weight="bold">HC</text><text x="107" y="135" text-anchor="middle" fill="#b65cff" font-size="10">HACKER</text></svg></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar · 2,5 USDI</button></div><div class="hc-crate"><svg viewBox="0 0 240 140" width="100%" style="max-height:160px;filter:drop-shadow(0 0 9px #38bdf8)" aria-label="LAPTOP"><path d="M30 45 65 18H190L218 45 184 72H30Z" fill="#303747" stroke="#38bdf8" stroke-width="2"/><path d="M30 45H184V122H30Z" fill="#151a25" stroke="#38bdf8" stroke-width="2"/><path d="M184 45 218 45V96L184 122Z" fill="#252c39" stroke="#38bdf8" stroke-width="2"/><path d="M40 55H174V112H40Z" fill="#222938" stroke="#596171"/><path d="M48 62H166M48 105H166M194 58V96" stroke="#38bdf8" stroke-width="3"/><path d="M62 25 45 42M180 25 163 42" stroke="#38bdf8" stroke-width="5"/><rect x="89" y="72" width="36" height="24" rx="3" fill="#10131c" stroke="#38bdf8"/><text x="107" y="89" text-anchor="middle" fill="#38bdf8" font-size="12" font-weight="bold">HC</text><text x="107" y="135" text-anchor="middle" fill="#38bdf8" font-size="10">LAPTOP</text></svg></div><h3>Caixa Laptop</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar · 2,5 USDI</button></div><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Requer contrato e SDK Switchboard validados; taxas de rede em SOL adicionais. <button class="action" data-box-pending>Consultar caixas pendentes</button><div id="hcPendingBoxes" role="status"></div></p>'];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
