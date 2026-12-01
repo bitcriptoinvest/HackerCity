@@ -913,22 +913,41 @@ function boxDeadline(read,ms,message){
  let timer;
  return Promise.race([read,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})]).finally(()=>clearTimeout(timer));
 }
-async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null){
- const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');
- const read=p=>onSigning?boxDeadline(p,20000,'A rede demorou para responder. Volte a Minhas caixas.'):p;
+function boxWalletName(provider){
+ if(provider===window.phantom?.solana||provider?.isPhantom===true)return 'Phantom Wallet';
+ if(provider===window.solflare||provider?.isSolflare===true)return 'Solflare Wallet';
+ if(provider===window.braveSolana||provider===window.brave?.solana||provider?.isBraveWallet===true)return 'Brave Wallet';
+ return 'carteira conectada';
+}
+async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted=null){
+ const provider=walletProvider(),owner=c.owner.toString(),label=boxWalletName(provider);
+ const assertWallet=()=>{if(!provider||walletProvider()!==provider||connected!==owner||provider.publicKey?.toString()!==owner)throw Error('Carteira mudou. Retome com a carteira compradora.');};
+ assertWallet();
+ const read=p=>boxDeadline(p,20000,'A rede demorou para responder. Consulte Minhas caixas antes de repetir.');
  const latest=await read(c.r.getLatestBlockhash('confirmed'));
  const copy=ix=>new solanaWeb3.TransactionInstruction({programId:pk(ix.programId.toString()),keys:ix.keys.map(k=>meta(pk(k.pubkey.toString()),k.isSigner,k.isWritable)),data:Uint8Array.from(ix.data)});
- const message=new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions:[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...ixs.map(copy)]}).compileToV0Message();
- const tx=new solanaWeb3.VersionedTransaction(message);if(signers.length)tx.sign(signers);
- const sim=await read(c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}));
+ // Preserve the validated Brave v0 path. Phantom/Solflare use the same legacy
+ // signing format and explicit compute budget as the registration flow.
+ const mobile=label==='Phantom Wallet'||label==='Solflare Wallet';
+ const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...(mobile?[solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0})]:[]),...ixs.map(copy)];
+ let tx,sim;
+ if(mobile&&!signers.length){
+  tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
+  sim=await read(c.r.simulateTransaction(tx));
+ }else{
+  const message=new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message();
+  tx=new solanaWeb3.VersionedTransaction(message);if(signers.length)tx.sign(signers);
+  sim=await read(c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}));
+ }
  if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
- const expected=tx.message.serialize();status('Aguardando Brave Wallet...');onSigning?.(true);
- const signed=await provider.signTransaction(tx);onSigning?.(false);if(!equal(expected,signed.message.serialize()))throw Error('Mensagem alterada');
- const submitted=c.r.sendRawTransaction(signed.serialize());
- const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar.';
- const sig=await (onSigning?boxDeadline(submitted,30000,uncertain):submitted);status('Enviada: '+sig);
- const confirmation=c.r.confirmTransaction({...latest,signature:sig},'confirmed');
- const result=await (onSigning?boxDeadline(confirmation,65000,uncertain+' Transação: '+sig):confirmation);if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
+ const serializeMessage=t=>typeof t.serializeMessage==='function'?t.serializeMessage():t.message.serialize();
+ const expected=Uint8Array.from(serializeMessage(tx));assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
+ const signed=await boxDeadline(provider.signTransaction(tx),120000,'Assinatura não recebida da '+label+'. Nenhum envio feito nesta etapa. Feche a solicitação pendente e consulte Minhas caixas.');
+ assertWallet();if(!equal(expected,serializeMessage(signed)))throw Error('Mensagem alterada pela '+label+'; envio bloqueado por segurança.');
+ onSigning?.(false,label);
+ const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar. Não compre novamente.';
+ const sig=await boxDeadline(c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3}),30000,uncertain);onSubmitted?.(sig);status('Enviada: '+sig);
+ const result=await boxDeadline(c.r.confirmTransaction({...latest,signature:sig},'confirmed'),65000,uncertain+' Transação: '+sig);if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
 }
 async function readBoxReward(c,item,kind){
  const received=await c.r.getAccountInfo(item,'confirmed');
@@ -1059,7 +1078,7 @@ function startBoxPresentation(kind){
  art.onload=()=>{cancelAnimationFrame(frame);if(dialog.open&&!failed)render(performance.now());};
  frame=requestAnimationFrame(render);
  close.onclick=()=>dialog.close();dialog.onclose=()=>{cancelAnimationFrame(frame);dialog.remove();if(reward)openPanel('inventory')};
- return {setStatus:message=>{status.textContent=message;status.hidden=false;},onSigning:active=>{status.textContent=active?'Confirme a abertura na carteira.':'Confirmando transação na Devnet…';status.hidden=false;},finish:(result,error)=>{
+ return {setStatus:message=>{status.textContent=message;status.hidden=false;},onSigning:(active,label)=>{status.textContent=active?'Confirme a abertura na '+(label||'carteira conectada')+'.':'Confirmando transação na Devnet…';status.hidden=false;},finish:(result,error)=>{
   cancelAnimationFrame(frame);
   if(result){reward=result;failed=true;canvas.hidden=true;gif.hidden=false;gif.alt=result.name;gif.src='assets/caixas/'+(kind===0?'hacker':'notebook')+'-'+['comum','raro','epico','lendario','mitico'][result.rarity]+'.gif';gif.onerror=()=>{gif.hidden=true;};title.textContent='Você ganhou '+result.name+'!';status.hidden=false;status.textContent='Item recebido no inventário.';close.hidden=false;close.textContent='Ir ao inventário';close.focus();}
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
