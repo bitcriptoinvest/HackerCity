@@ -41,19 +41,52 @@ async function readLaboratories(c){
  if(extra.some(e=>e.hacker>4||e.laptop>4))throw Error('Equipamento inválido.');
  return {labs:d[8],extra};
 }
-async function load(c){const a=await c.r.getAccountInfo(c.player);if(!a)return null;const d=a.data;if(!a.owner.equals(c.program)||d.length!==180||!equal(d.slice(0,8),await disc('account:Player'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Conta de jogador inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength),labs=await boxDeadline(readLaboratories(c),10000,'Consulta de laboratórios demorou.');return {last:v.getBigInt64(72,true),remainder:v.getBigUint64(96,true),hc:v.getBigUint64(88,true),pending:v.getBigUint64(80,true),equipment:[...Array.from({length:16},(_,i)=>({active:d[104+i*3]===1,hacker:d[105+i*3],laptop:d[106+i*3]})),...(labs?.extra||[])],premium:Array.from({length:7},(_,i)=>v.getUint32(152+i*4,true)),labs:labs?.labs??null,capacity:labs?4+4*labs.labs:null};}
-async function laboratoryMode(c){
+async function load(c){const a=await c.r.getAccountInfo(c.player);if(!a)return null;const d=a.data;if(!a.owner.equals(c.program)||d.length!==180||!equal(d.slice(0,8),await disc('account:Player'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Conta de jogador inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength),labs=await boxDeadline(readLaboratories(c),10000,'Consulta de laboratórios demorou.'),state=labs?await boxDeadline(readMiningState(c),10000,'Consulta de bônus demorou.'):{};return {last:v.getBigInt64(72,true),remainder:v.getBigUint64(96,true),hc:v.getBigUint64(88,true),pending:v.getBigUint64(80,true),equipment:[...Array.from({length:16},(_,i)=>({active:d[104+i*3]===1,hacker:d[105+i*3],laptop:d[106+i*3]})),...(labs?.extra||[])],premium:Array.from({length:7},(_,i)=>v.getUint32(152+i*4,true)),labs:labs?.labs??null,capacity:labs?4+4*labs.labs:null,...state};}
+async function laboratoryMode(c,name='check_laboratories_v1',log='CheckLaboratoriesV1'){
  const latest=await boxDeadline(c.r.getLatestBlockhash('confirmed'),15000,'Devnet indisponível.');
- const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(await dexIx(c,'check_laboratories_v1',[meta(c.config)]));
+ const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(await dexIx(c,name,[meta(c.config)]));
  const sim=await boxDeadline(c.r.simulateTransaction(tx),15000,'Não foi possível verificar a versão do contrato.');
  const logs=sim.value.logs||[];
- if(!sim.value.err&&logs.some(l=>l.includes('Instruction: CheckLaboratoriesV1')))return true;
+ if(!sim.value.err&&logs.some(l=>l.includes('Instruction: '+log)))return true;
  if(sim.value.err&&logs.some(l=>l.includes('InstructionFallbackNotFound')||l.includes('Fallback functions are not supported')))return false;
  throw Error('Não foi possível confirmar a versão do contrato. Nenhuma operação enviada.');
 }
-async function laboratoryMetas(c,writable=false){
+const bonusKey=c=>dexP(c,enc('mining-bonuses'),c.player.toBytes());
+const cycleKey=c=>dexP(c,enc('mining-cycle'),c.player.toBytes());
+const conditionKey=(c,item)=>dexP(c,enc('item-condition'),item.toBytes());
+const cycleMode=c=>laboratoryMode(c,'check_mining_cycle_v1','CheckMiningCycleV1');
+async function readMiningState(c){
+ const [b,k]=await c.r.getMultipleAccountsInfo([bonusKey(c),cycleKey(c)],'confirmed');
+ let bonuses=null,cycle=null;
+ if(b){const d=b.data;if(!b.owner.equals(c.program)||d.length!==20||!equal(d.slice(0,8),await disc('account:MiningBonuses'))||d[8]>1||d[9]>1)throw Error('Bônus inválido.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);bonuses={tools:!!d[8],server:!!d[9],vipUntil:v.getBigInt64(10,true),vipBps:v.getUint16(18,true)};}
+ if(k){const d=k.data;if(!k.owner.equals(c.program)||d.length!==224||!equal(d.slice(0,8),await disc('account:MiningCycle')))throw Error('Ciclo inválido.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);cycle=Array.from({length:24},(_,i)=>({energy:v.getUint32(8+9*i,true),wear:v.getUint32(12+9*i,true),resting:!!d[16+9*i]}));}
+ return {bonuses,cycle};
+}
+async function ensureCycle(c,lab){
+ let state=await readMiningState(c);
+ if(!state.bonuses||!state.cycle){
+  if(!confirm('Ativar bônus, energia e durabilidade? Compras anteriores preservadas. Apenas aluguel de contas e taxas SOL Devnet.'))throw Error('Ativação cancelada.');
+  const common=[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(lab)];
+  const ixs=[];
+  if(!state.bonuses)ixs.push(await dexIx(c,'initialize_mining_bonuses',[...common,meta(dexP(c,enc('shop'),c.player.toBytes())),meta(bonusKey(c),false,true),meta(sys())]));
+  if(!state.cycle)ixs.push(await dexIx(c,'initialize_mining_cycle',[...common,meta(bonusKey(c)),meta(cycleKey(c),false,true),meta(sys())]));
+  await dexTx(c,ixs);
+  state=await readMiningState(c);if(!state.bonuses||!state.cycle)throw Error('Consulte a ativação antes de repetir.');
+ }
+ return state;
+}
+async function laboratoryMetas(c,writable=false,bonusWritable=false){
  if(!await laboratoryMode(c))return [];
- return [meta(await ensureLaboratories(c),false,writable)];
+ const lab=await ensureLaboratories(c),keys=[meta(lab,false,writable)];
+ if(await cycleMode(c)){await ensureCycle(c,lab);keys.push(meta(bonusKey(c),false,bonusWritable),meta(cycleKey(c),false,true));}
+ return keys;
+}
+async function itemConditionMetas(c,keys,h,l,writable){
+ if(keys.length<3)return keys;
+ const items=[h,l],addresses=items.map(i=>conditionKey(c,i)),found=await c.r.getMultipleAccountsInfo(addresses,'confirmed'),ixs=[];
+ for(let i=0;i<2;i++){if(!found[i])ixs.push(await dexIx(c,'initialize_item_condition',[meta(c.owner,true,true),meta(items[i]),meta(addresses[i],false,true),meta(sys())]));}
+ if(ixs.length){if(!confirm('Registrar condição individual dos itens? Somente aluguel e taxa SOL Devnet.'))throw Error('Cancelado.');await dexTx(c,ixs);}
+ return [...keys,...addresses.map(a=>meta(a,false,writable))];
 }
 async function ensureLaboratories(c){
  if(await readLaboratories(c))return laboratoryKey(c);
@@ -662,7 +695,7 @@ async function syncWalletCity(){
   const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
   if(before!==after||cityChainOwner!==owner)syncCityActors(p,owner);else{cityChainPlayer=p;paintChainHUD();}
   cityProgressNotice(p?'Progresso confirmado · '+p.equipment.filter(e=>e.active).length+' hackers equipados.':'Esta carteira ainda não possui cadastro na Devnet.');
-  renderCurrentMining(p,c);
+  renderCurrentMining(p,c);const base=document.getElementById('hcBaseCycle');if(base&&!busy)base.innerHTML=baseCycleCards(p);
   // Balance lookups must never delay or erase the confirmed player state.
   const tasks=[
    [async()=>{const accounts=await c.r.getParsedTokenAccountsByOwner(c.owner,{mint:c.mint},'confirmed');return accounts.value.reduce((sum,a)=>sum+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n);},v=>{hcWalletBalance=v;}],
@@ -706,7 +739,7 @@ body.addEventListener('click',async e=>{
  const slotId=slots[i],hk=pk(a.data.slice(8,40)),lk=pk(a.data.slice(40,72)),b=document.createElement('button');b.className='action';b.textContent='Desequipar posição '+(slotId+1);
  b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config))throw Error('Carteira alterada.');
  if(!confirm('Desequipar hacker e laptop? A produção acumulada será contabilizada.'))return;
- await dexTx(f,[await dexIx(f,'unequip_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(hk,false,true),meta(lk,false,true),meta(assignmentKeys[i],false,true),...await laboratoryMetas(f,true)],[slotId])]);
+ await dexTx(f,[await dexIx(f,'unequip_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(hk,false,true),meta(lk,false,true),meta(assignmentKeys[i],false,true),...await itemConditionMetas(f,await laboratoryMetas(f,true),hk,lk,true)],[slotId])]);
  await syncWalletCity();out.textContent='Equipamentos liberados. Consulte novamente o inventário.';
  }catch(e){out.textContent=e.message;}finally{busy=false;b.disabled=false;}};out.appendChild(b);}
  if(!h.length||!l.length||c.paused||!out.isConnected){const msg=document.createElement('p');msg.textContent='Para equipar, tenha um hacker e um notebook disponíveis e a economia ativa.';out.append(msg);return;}
@@ -722,7 +755,7 @@ body.addEventListener('click',async e=>{
  const P=solanaWeb3.PublicKey;
  const [assignment]=P.findProgramAddressSync([enc('assignment'),fresh.player.toBytes(),Uint8Array.of(slot)],fresh.program);
  if(!confirm('Equipar na posição '+(slot+1)+'? Requer contrato atualizado e taxas Devnet.'))return;
- await send(fresh,'equip_pair',[meta(fresh.owner,true,true),meta(fresh.config),meta(fresh.player,false,true),meta(new P(hs.value),false,true),meta(new P(ls.value),false,true),meta(assignment,false,true),meta(sys()),...await laboratoryMetas(fresh,true)],[Uint8Array.of(slot)]);
+ await send(fresh,'equip_pair',[meta(fresh.owner,true,true),meta(fresh.config),meta(fresh.player,false,true),meta(new P(hs.value),false,true),meta(new P(ls.value),false,true),meta(assignment,false,true),meta(sys()),...await itemConditionMetas(fresh,await laboratoryMetas(fresh,true),new P(hs.value),new P(ls.value),false)],[Uint8Array.of(slot)]);
  await syncWalletCity();out.textContent='Equipamento confirmado. Abra Mineração para consultar a produção.';const go=document.createElement('button');go.className='action';go.textContent='Ver progresso Solana';go.onclick=()=>openPanel('chain');out.append(go);
  }catch(err){out.textContent=err.message;}finally{busy=false;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
@@ -905,14 +938,53 @@ if(k===2)ixs.push(await dexIx(c,action==='deposit'?'deposit_sol':'withdraw_sol',
 const sig=await dexTx(c,ixs);out.textContent='Confirmado: '+sig;await syncWalletCity();
 }catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;refreshDexSnapshot();}});
 data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa Hacker" width="900" height="900" decoding="async"></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar e abrir · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar e abrir · 2,5 USDI</button></div><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-notebook.webp?v=1" alt="Caixa Notebook" width="900" height="900" decoding="async"></div><h3>Caixa Notebook</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar e abrir · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar e abrir · 2,5 USDI</button></div><h3>Como funciona</h3><p>A abertura inicia automaticamente após a compra confirmada. Autorize a entrega na carteira quando o ORAO concluir o sorteio. Se interromper o processo, retome a mesma caixa em Minhas caixas sem pagar seu preço novamente.</p><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Sorteio ORAO na Devnet; taxas do oráculo e da rede em SOL adicionais.</p><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status"></div>'}];
-function showChainDetails(p,c){
- const el=document.getElementById('hcChainDetails');if(!el||!p)return;
- const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
- const rate=active.reduce((n,e)=>n+BigInt([5,8,12,20,30][e.laptop])*BigInt([100,105,110,120,130][e.hacker])*10000n,0n)*BigInt(100+2*(p.labs??0))/100n;
- el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b>'+amount(rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+ (c.paused?'Economia pausada':'Economia ativa')+'</p><p>'+(p.labs===null?'Laboratórios: ativação após upgrade.':active.length+' / '+p.capacity+' slots · +'+(2*p.labs)+'% de bônus')+'</p>'+active.map(e=>'<div class="item">Slot '+(e.i+1)+' · Hacker '+rarityNames[e.hacker]+' · Laptop '+rarityNames[e.laptop]+'</div>').join('');
- const estimate=el.querySelector('#hcChainEstimate');const tick=()=>{const target=estimate;if(!target||!target.isConnected||!el.isConnected)return;const elapsed=BigInt(Math.max(0,Math.min(28800,Math.floor(Date.now()/1000)-Number(p.last))));target.textContent=amount(p.pending+(rate*elapsed+p.remainder)/3600n)+' HC';setTimeout(tick,1000);};tick();
+const notebookSeconds=i=>[168,336,504,720,1080][i]*3600;
+function miningProjection(p,now=Math.floor(Date.now()/1000)){
+ const elapsed=Math.max(0,now-Number(p.last)),window=Math.min(28800,elapsed);
+ const b=p.bonuses,permanent=200*(p.labs??0)+(b?[500,1500,250,750,300,100].reduce((n,x,i)=>n+(p.premium[i]?x:0),0)+(b.tools?50:0)+(b.server?100:0):0);
+ const vip=b?Math.min(3000,b.vipBps):0,vipWindow=b?Math.max(0,Math.min(window,Number(b.vipUntil-p.last))):0;
+ let numerator=p.remainder,rate=0n;const slots=[];
+ p.equipment.forEach((e,i)=>{if(!e.active)return;const state=p.cycle?.[i],base=BigInt([5,8,12,20,30][e.laptop])*BigInt([100,105,110,120,130][e.hacker])*10000n;
+ let seconds=window,energy=state?.energy,wear=state?.wear;
+ if(state){if(state.resting){seconds=0;energy=Math.min(28800,energy+elapsed*2);}else{seconds=Math.min(window,energy,wear);energy-=seconds;wear-=seconds;}}
+ const v=Math.min(seconds,vipWindow),normal=base*BigInt(10000+permanent)/10000n,boost=base*BigInt(10000+permanent+vip)/10000n;
+ numerator+=normal*BigInt(seconds-v)+boost*BigInt(v);
+ const running=!state||(!state.resting&&energy>0&&wear>0);if(running)rate+=b&&Number(b.vipUntil)>now?boost:normal;
+ slots.push({...e,i,energy,wear,resting:state?.resting,running});
+ });
+ return {slots,rate,pending:p.pending+numerator/3600n,bonus:permanent+(b&&Number(b.vipUntil)>now?vip:0)};
 }
-data.properties=['Base · Meus hackers',()=>{const p=cityChainOwner===connected?cityChainPlayer:null;const names=['Comum','Raro','Épico','Lendário','Mítico'];const active=(p?.equipment||[]).map((e,slot)=>({...e,slot})).filter(e=>e.active);return '<h3>Hackers ativos</h3><p>'+ (p?active.length+' de '+(p.capacity??16)+' posições ocupadas.':'Conecte a carteira para consultar sua equipe.')+'</p>'+active.map((e,i)=>'<div class="item">Hacker '+(e.slot+1)+' · '+names[e.hacker]+'<strong>Laptop '+names[e.laptop]+'</strong><button class="action" data-action="select:'+i+'">Selecionar</button></div>').join('')+'<div class="actions"><button class="action" data-open="inventory">Gerenciar equipamentos</button><button class="action" data-open="servers">Mineração</button></div>'; }];
+function showChainDetails(p,c){
+ const el=document.getElementById('hcChainDetails');if(!el||!p)return;const v=miningProjection(p);
+ el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b id="hcCurrentRate">'+amount(v.rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+(c.paused?'Economia pausada':'Economia ativa')+' · '+v.slots.length+' / '+(p.capacity??16)+' slots · Bônus +'+v.bonus/100+'%</p>'+v.slots.map(e=>'<div class="item">Slot '+(e.i+1)+' · Hacker '+rarityNames[e.hacker]+' · Notebook '+rarityNames[e.laptop]+' · '+(e.running?'Minerando':e.resting?'Na BASE':'Parado')+'</div>').join('')+'<button class="action" data-open="properties">Energia e manutenção na BASE</button>';
+ const estimate=el.querySelector('#hcChainEstimate'),rate=el.querySelector('#hcCurrentRate');const tick=()=>{if(!estimate?.isConnected)return;const v=miningProjection(p);estimate.textContent=amount(v.pending)+' HC';rate.textContent=amount(v.rate);setTimeout(tick,1000);};tick();
+}
+function baseCycleCards(p){
+ if(!p)return '<p>Consultando seus hackers…</p>';
+ const v=miningProjection(p);
+ return '<h3>Hackers ativos</h3><p>'+v.slots.length+' de '+(p.capacity??16)+' posições ocupadas · Bônus +'+v.bonus/100+'%</p>'+(!p.cycle?'<button class="action" data-chain="laboratories">Ativar / recuperar laboratórios e energia</button><p>Energia disponível após upgrade e ativação.</p>':'<div class="actions"><button class="action" data-base-rest="255:1">Descansar todos na BASE</button><button class="action" data-base-rest="255:0">Retomar mineração</button></div>')+v.slots.map((e,i)=>{const energy=Math.floor((e.energy??28800)*100/28800),wear=Math.floor((e.wear??notebookSeconds(e.laptop))*100/notebookSeconds(e.laptop)),service=[100,200,350,600,1000][e.laptop]*(p.bonuses?.tools ? 0.8 : 1)*1.02;
+ return '<article class="item" style="display:block"><strong>Hacker '+(e.i+1)+' · '+rarityNames[e.hacker]+'</strong><p>Notebook '+rarityNames[e.laptop]+' · '+(e.resting?'Descansando na BASE':e.running?'Minerando':'Parado')+'</p>'+(p.cycle?'<label>Energia '+energy+'%</label><progress max="100" value="'+energy+'" style="width:100%;accent-color:#39dbad"></progress><label>Durabilidade '+wear+'%</label><progress max="100" value="'+wear+'" style="width:100%;accent-color:#a78bfa"></progress><div class="actions"><button class="action" data-base-rest="'+e.i+':'+(e.resting?0:1)+'">'+(e.resting?'Voltar a minerar':'Descansar na BASE')+'</button><button class="action" data-service="'+e.i+':0">Energético +25% · 102 HC</button><button class="action" data-service="'+e.i+':1">Cyber Coffee +50% · 183,6 HC</button><button class="action" data-service="'+e.i+':2">NeuroCharge +100% · 306 HC</button><button class="action" data-service="'+e.i+':3">Manutenção · '+service.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC</button></div>':'')+'<button class="action" data-action="select:'+i+'">Selecionar</button></article>';}).join('');
+}
+data.properties=['Base · Meus hackers',()=>{const p=cityChainOwner===connected?cityChainPlayer:null;return '<div id="hcBaseCycle">'+baseCycleCards(p)+'</div><p id="hcBaseStatus" role="status"></p><div class="actions"><button class="action" data-open="inventory">Gerenciar equipamentos</button><button class="action" data-open="servers">Mineração</button></div>';}];
+body.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-base-rest],[data-service]');if(!btn||busy)return;
+ const out=document.getElementById('hcBaseStatus'),owner=connected;busy=true;btn.disabled=true;
+ const say=m=>{if(out?.isConnected&&owner===connected)out.textContent=m;};
+ try{const c=await context(),p=await load(c);if(!p?.cycle||!await cycleMode(c))throw Error('Ative o ciclo após upgrade.');
+ const keys=[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(laboratoryKey(c)),meta(bonusKey(c)),meta(cycleKey(c),false,true)];
+ const [slot,action]=(btn.dataset.baseRest??btn.dataset.service).split(':').map(Number);
+ if(btn.hasAttribute('data-base-rest')){
+ if(!confirm(action?'Enviar hacker(es) para descanso gratuito na BASE? A mineração será interrompida.':'Voltar a minerar com a energia disponível?'))return;
+ say('Aguardando assinatura…');await send(c,'set_base_rest',keys,[slot,action]);
+ }else{
+ const e=p.equipment[slot];if(!e?.active)throw Error('Slot não equipado.');
+ const price=(action===3?[100,200,350,600,1000][e.laptop]*(p.bonuses.tools ? 0.8 : 1):[100,180,300][action])*1.02;
+ if(!confirm('Consumir serviço por '+price.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC do saldo interno, incluindo 2%?'))return;
+ say('Aguardando assinatura…');await send(c,'service_equipment',[...keys,meta(c.mint),meta(dexP(c,enc('personal'),c.player.toBytes()),false,true),meta(dexP(c,enc('reserve'),c.config.toBytes()),false,true),meta(dexToken())],[slot,action]);
+ }
+ await syncWalletCity();if(connected===owner&&document.getElementById('hcBaseCycle')){document.getElementById('hcBaseCycle').innerHTML=baseCycleCards(cityChainPlayer);say('Confirmado na blockchain.');}
+ }catch(err){say(String(err.message||err));}finally{busy=false;btn.disabled=false;}
+});
 data.profile=['Perfil do Hacker',()=>data.properties[1]()];
 data.team=['Equipe · Afiliados',()=>'<h3>Minha rede de indicações</h3><p>Comissão de 10% sobre caixas elegíveis.</p><button class="action" data-team-refresh>Consultar minha equipe</button><div id="hcTeamList" role="status">Consulte a blockchain para listar seus indicados.</div><p><button class="action" data-commission-load>Consultar comissões</button><div id="hcCommissionHistory" role="status"></div></p>'+data.referrals[1]()];
 body.addEventListener('click',async e=>{const btn=e.target.closest('[data-team-refresh]');if(!btn)return;const out=document.getElementById('hcTeamList');if(!out)return;btn.disabled=true;out.textContent='Consultando Devnet...';try{const c=await context();const rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:72},{memcmp:{offset:40,bytes:c.owner.toBase58()}}]});const disc=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('account:Referral'))).slice(0,8);const owners=[];for(const row of rows){const d=new Uint8Array(row.account.data);if(!disc.every((v,i)=>d[i]===v))continue;const owner=new c.owner.constructor(d.slice(8,40));const [expected]=c.owner.constructor.findProgramAddressSync([new TextEncoder().encode('referral'),c.config.toBytes(),owner.toBytes()],c.program);if(expected.equals(row.pubkey))owners.push(owner.toBase58());}out.replaceChildren();const total=document.createElement('p');total.textContent='Indicados registrados: '+owners.length;out.append(total);for(const address of owners.sort()){const line=document.createElement('div');line.className='item';line.style.overflowWrap='anywhere';line.textContent=address;out.append(line);}}catch(err){out.textContent='Não foi possível consultar a equipe: '+String(err.message||err);}finally{btn.disabled=false;}});
@@ -960,11 +1032,12 @@ body.addEventListener('click',async e=>{
  if(!Number.isInteger(slot)||slot<0||slot>23||![0,1,2,3,4].includes(hacker)||![0,1,2,3,4].includes(laptop))throw Error('Equipamento inválido.');
  const p=await load({...c,owner,player});if(!p)throw Error('Jogador deve criar conta primeiro.');const upgraded=await laboratoryMode(c);if(upgraded&&p.labs===null)throw Error('Jogador deve ativar o laboratório primeiro.');if(slot>=(upgraded?p.capacity:16))throw Error('Slot ainda bloqueado.');
  if(!confirm('Conceder equipamento Devnet ao jogador '+owner+' no slot '+slot+'? Somente posições vazias são aceitas pelo contrato.'))return;
- const sig=await send(c,'grant_equipment',[meta(c.owner,true),meta(c.config),meta(player,false,true),...(upgraded?[meta(laboratoryKey({...c,player}),false,true)]:[])],[slot,hacker,laptop]);
+ const target={...c,owner,player},cycle=upgraded&&await cycleMode(c);if(cycle&&!p.cycle)throw Error('Jogador deve ativar energia e bônus primeiro.');
+ const sig=await send(c,'grant_equipment',[meta(c.owner,true),meta(c.config),meta(player,false,true),...(upgraded?[meta(laboratoryKey(target),false,true)]:[]),...(cycle?[meta(bonusKey(target)),meta(cycleKey(target),false,true)]:[])],[slot,hacker,laptop]);
  const n=await load({...c,owner,player});if(!n?.equipment[slot]?.active||n.equipment[slot].hacker!==hacker||n.equipment[slot].laptop!==laptop)throw Error('Conferir transação '+sig);out.textContent='Equipamento confirmado: '+sig;
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-async function run(action,item){if(busy)return;busy=true;try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='laboratories'){if(!p)throw Error('Cadastre a carteira primeiro.');await ensureLaboratories(c);}else if(action==='starter'){if(!p||c.paused)throw Error('Crie sua conta e aguarde a economia ativa.');if(p.equipment.some(e=>e.active))throw Error('Você já possui equipamento.');const [starter]=solanaWeb3.PublicKey.findProgramAddressSync([enc('starter'),c.config.toBytes(),c.owner.toBytes()],c.program);if(await c.r.getAccountInfo(starter))throw Error('Benefício inicial já recebido.');if(!confirm('Receber equipamento inicial gratuito na Devnet? Apenas custos de rede e aluguel da conta. Requer atualização do programa.'))return;await send(c,'claim_starter',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(starter,false,true),meta(sys()),...await laboratoryMetas(c,true)]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true),...await laboratoryMetas(c)]);else{const i=premiumCatalog.indexOf(item);if(i<0||(i!==6&&p.premium[i]))throw Error('Item inválido ou já adquirido.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys())],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');openPanel('chain');const el=document.getElementById('chainStatus');el.textContent=p?`HC colhido: ${amount(p.hc)} | HC pendente registrado: ${amount(p.pending)} | Equipamentos ativos: ${p.equipment.filter(e=>e.active).length} | Compras: ${p.premium.map((n,i)=>premiumCatalog[i][1]+': '+n).join(' · ')}`:'Nenhuma conta registrada.';showChainDetails(p,c);syncCityActors(p,c.owner.toString());}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
+async function run(action,item){if(busy)return;busy=true;try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='laboratories'){if(!p)throw Error('Cadastre a carteira primeiro.');await laboratoryMetas(c);}else if(action==='starter'){if(!p||c.paused)throw Error('Crie sua conta e aguarde a economia ativa.');if(p.equipment.some(e=>e.active))throw Error('Você já possui equipamento.');const [starter]=solanaWeb3.PublicKey.findProgramAddressSync([enc('starter'),c.config.toBytes(),c.owner.toBytes()],c.program);if(await c.r.getAccountInfo(starter))throw Error('Benefício inicial já recebido.');if(!confirm('Receber equipamento inicial gratuito na Devnet? Apenas custos de rede e aluguel da conta. Requer atualização do programa.'))return;await send(c,'claim_starter',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(starter,false,true),meta(sys()),...await laboratoryMetas(c,true)]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true),...await laboratoryMetas(c)]);else{const i=premiumCatalog.indexOf(item);if(i<0||(i!==6&&p.premium[i]))throw Error('Item inválido ou já adquirido.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys()),...await premiumBonusMetas(c)],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');openPanel('chain');const el=document.getElementById('chainStatus');el.textContent=p?`HC colhido: ${amount(p.hc)} | HC pendente registrado: ${amount(p.pending)} | Equipamentos ativos: ${p.equipment.filter(e=>e.active).length} | Compras: ${p.premium.map((n,i)=>premiumCatalog[i][1]+': '+n).join(' · ')}`:'Nenhuma conta registrada.';showChainDetails(p,c);syncCityActors(p,c.owner.toString());}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
 body.addEventListener('click',e=>{const a=e.target.closest('[data-chain]')?.dataset.chain;if(a)run(a);});
 // Disable the legacy direct transfers and local ownership checks for purchases.
 const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)hcPremiumPurchase(item);return;}if(a.startsWith('select:'))return oldAct(a);toast('Ação de demonstração desativada na economia Devnet.');};
@@ -1422,7 +1495,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
 
  // Shop ownership is read from a separate on-chain PDA, never localStorage.
  const hcShopCatalog=[['Kit de ferramentas',510n],['Servidor',1020n],['Laboratório adicional',51000n]];
- const hcShopPanel=()=>'<h3>Equipamentos e infraestrutura · Devnet</h3><p>Compras com HC do saldo interno. Total inclui 2%; valor destinado à reserva HC. Após upgrade: laboratório inicial de 4 slots gratuitos. Cada expansão adiciona 4 slots e +2% de produção, até 24 slots. Consulte patrimônio para ver o preço da próxima expansão.</p>'+hcShopCatalog.map(([name,total],i)=>'<div class="item">'+name+' <strong>'+(i===2?'51.000 HC iniciais · preço dobra a cada expansão':total+' HC')+'</strong></div><button class="action" data-hc-shop-buy="'+i+'">Comprar</button>').join('')+'<button class="action" data-hc-shop-load>Consultar patrimônio na blockchain</button><p id="hcShopStatus" role="status">Conecte a carteira e consulte seu patrimônio.</p><button class="action" data-open="inventory">Inventário</button><button class="action" data-open="premium">Loja premium · SOL</button>';
+ const hcShopPanel=()=>'<h3>Equipamentos e infraestrutura · Devnet</h3><p>Compras com HC do saldo interno. Total inclui 2%; valor destinado à reserva HC. Após upgrade: laboratório inicial de 4 slots gratuitos. Cada expansão adiciona 4 slots e +2% de produção, até 24 slots. Consulte patrimônio para ver o preço da próxima expansão.</p>'+hcShopCatalog.map(([name,total],i)=>'<div class="item">'+name+' <strong>'+(i===2?'51.000 HC iniciais · preço dobra a cada expansão':total+' HC · +'+(i===0?'0,5':'1')+'% mineração')+'</strong></div><button class="action" data-hc-shop-buy="'+i+'">Comprar</button>').join('')+'<button class="action" data-hc-shop-load>Consultar patrimônio na blockchain</button><p id="hcShopStatus" role="status">Conecte a carteira e consulte seu patrimônio.</p><button class="action" data-open="inventory">Inventário</button><button class="action" data-open="premium">Loja premium · SOL</button>';
  data.shop=['Loja · Equipamentos',hcShopPanel];
  const hcBasePanel=data.properties[1];data.properties[1]=()=>hcBasePanel()+'<button class="action" data-open="shop">Laboratório adicional e infraestrutura</button><button class="action" data-open="premium">Propriedades premium</button>';
  const hcInventoryPanel=data.inventory[1];data.inventory[1]=()=>hcInventoryPanel()+'<button class="action" data-open="shop">Consultar kits, servidores e laboratório</button>';
@@ -1440,14 +1513,14 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
      if(b.hasAttribute('data-hc-shop-buy')){
        if(c.paused)throw Error('Economia pausada');
        const k=Number(b.dataset.hcShopBuy);if(!Number.isInteger(k)||k<0||k>=hcShopCatalog.length)throw Error('Item inválido');
-       if(k===2&&!upgraded)throw Error('Novas expansões disponíveis somente após o upgrade Devnet. Compras anteriores serão preservadas.');const count=counts?.[k]||0;if(k===2&&count>=5)throw Error('Limite de cinco expansões atingido.');
+       if(k===2&&!upgraded)throw Error('Novas expansões disponíveis somente após o upgrade Devnet. Compras anteriores serão preservadas.');const count=counts?.[k]||0;if(k===2&&count>=5)throw Error('Limite de cinco expansões atingido.');if(k<2&&count>0)throw Error('Item já adquirido; bônus não acumulável.');
        const [name,base]=hcShopCatalog[k],total=k===2?base*(2n**BigInt(count)):base,source=dexP(c,enc('personal'),c.player.toBytes()),reserve=dexP(c,enc('reserve'),c.config.toBytes());
        const balance=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(balance.value.amount)<total*1000000n)throw Error('Saldo HC interno insuficiente');
        const order=crypto.getRandomValues(new Uint8Array(8)),receipt=dexP(c,enc('shop-receipt'),c.player.toBytes(),order);
        const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),w=x=>meta(x,false,true),system=meta(sys());
        const ixs=[];if(!counts)ixs.push(await dexIx(c,'initialize_shop',[owner,config,player,w(shop),system]));
        if(!confirm('Comprar '+name+' por '+total+' HC no total? Custos de rede adicionais em SOL.'))return;
-       const extra=await laboratoryMetas(c,true),expected=new Uint8Array(4);new DataView(expected.buffer).setUint32(0,count,true);
+       const extra=await laboratoryMetas(c,true,true),expected=new Uint8Array(4);new DataView(expected.buffer).setUint32(0,count,true);
        ixs.push(await dexIx(c,'purchase_shop',[owner,config,upgraded?w(c.player):player,w(shop),meta(c.mint),w(source),w(reserve),w(receipt),meta(dexToken()),system,...extra],[k,...order,...(upgraded?expected:[])]));
        const sig=await dexTx(c,ixs);counts=await hcShopRead(c,shop);if(!counts)throw Error('Compra enviada; consulte o recibo '+receipt.toString());
        out.textContent='Compra confirmada: '+sig+' | ';
@@ -1462,13 +1535,17 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    return rows.flatMap(row=>{const a=row.account.data;if(!equal(a.slice(0,8),d)||a[72]>=7||!dexP(c,enc('receipt'),c.config.toBytes(),c.owner.toBytes(),a.slice(73,81)).equals(row.pubkey))return [];const v=new DataView(a.buffer,a.byteOffset,a.byteLength);return [{key:row.pubkey.toString(),item:a[72],total:v.getBigUint64(81,true),time:v.getBigInt64(89,true)}];});
  }
  function hcPremiumTotal(item){return BigInt(item[2])+BigInt(item[2])/50n;}
+ async function premiumBonusMetas(c){if(!await cycleMode(c))throw Error('Compras premium serão liberadas após o upgrade de bônus. Nenhum pagamento realizado.');return laboratoryMetas(c,false,true);}
  function hcPremiumOwned(i){return cityChainOwner===connected&&!!cityChainPlayer?.premium[i];}
- data.premium=['Loja premium · SOL',()=>'<p>Devnet · 80% do preço base para a carteira de recompra, 20% para tesouraria, mais taxa de 2%. A transferência não executa automaticamente a recompra de HC.</p><p>SOL na carteira: <strong>'+($('solBalance').textContent||'—')+'</strong></p><div class="premium-grid">'+premiumCatalog.map(([id,name,price,desc],i)=>'<article class="premium-item"><h3>'+name+'</h3><p>'+desc+'</p><strong>'+dexFmt(hcPremiumTotal(premiumCatalog[i]),2)+' SOL</strong><button class="action" data-action="premium:'+id+'" '+(i!==6&&hcPremiumOwned(i)?'disabled':'')+'>'+(i!==6&&hcPremiumOwned(i)?'Adquirido':i===6?'Comprar / renovar':'Comprar')+'</button></article>').join('')+'</div><button class="action" data-hc-premium-load>Consultar patrimônio e passe</button><div id="hcPremiumStatus" role="status" aria-live="polite"></div><button class="action" data-open="buyback">Histórico de compras</button>'];
+ data.premium=['Loja premium · SOL',()=>'<p>Devnet · 80% do preço base para a carteira de recompra, 20% para tesouraria, mais taxa de 2%. A transferência não executa automaticamente a recompra de HC.</p><p>SOL na carteira: <strong>'+($('solBalance').textContent||'—')+'</strong></p><div class="premium-grid">'+premiumCatalog.map(([id,name,price,desc],i)=>'<article class="premium-item"><h3>'+name+'</h3><p>'+desc+' · +'+[5,15,2.5,7.5,3,1,30][i]+'% mineração após upgrade</p><strong>'+dexFmt(hcPremiumTotal(premiumCatalog[i]),2)+' SOL</strong><button class="action" data-action="premium:'+id+'" '+(i!==6&&hcPremiumOwned(i)?'disabled':'')+'>'+(i!==6&&hcPremiumOwned(i)?'Adquirido':i===6?'Comprar / renovar':'Comprar')+'</button></article>').join('')+'</div><button class="action" data-hc-premium-load>Consultar patrimônio e passe</button><div id="hcPremiumStatus" role="status" aria-live="polite"></div><button class="action" data-open="buyback">Histórico de compras</button>'];
  data.buyback=['Compras premium · Devnet',()=>'<p>Recibos da carteira conectada. Não comprova execução de recompra de HC.</p><button class="action" data-hc-premium-load>Consultar histórico on-chain</button><div id="hcPremiumStatus" role="status" aria-live="polite"></div>'];
  const hcPremiumInventory=data.inventory[1];data.inventory[1]=()=>hcPremiumInventory()+'<button class="action" data-open="premium">Patrimônio premium e passe</button>';
+ body.addEventListener('click',async e=>{const b=e.target.closest('[data-recover-vip]');if(!b||busy)return;busy=true;b.disabled=true;try{const c=await context(),keys=await premiumBonusMetas(c);await send(c,'recover_vip_bonus',[meta(c.owner,true),meta(c.config),meta(c.player,false,true),...keys.slice(0,2),meta(pk(b.dataset.recoverVip)),keys[2]]);await syncWalletCity();openPanel('premium','Passe recuperado.');}catch(err){toast(String(err.message||err));}finally{busy=false;b.disabled=false;}});
  function hcPremiumRender(out,p,rows){
-  const vip=rows.filter(x=>x.item===6).reduce((n,x)=>x.time>n?x.time:n,0n),until=vip>0n?vip+2592000n:0n,active=until>BigInt(Math.floor(Date.now()/1000));
+  const vip=rows.filter(x=>x.item===6).reduce((n,x)=>x.time>n?x.time:n,0n),until=p.bonuses?.vipUntil||(vip>0n?vip+2592000n:0n),active=until>BigInt(Math.floor(Date.now()/1000));
   const summary=document.createElement('p');summary.textContent='Patrimônio: '+premiumCatalog.slice(0,6).map((x,i)=>x[1]+': '+p.premium[i]).join(' · ')+(until?' | Passe '+(active?'ativo até ':'expirado em ')+new Date(Number(until)*1000).toLocaleString('pt-BR'):' | Nenhum passe registrado');out.append(summary);
+  const old=rows.filter(x=>x.item===6&&x.time+2592000n>BigInt(Math.floor(Date.now()/1000))&&x.time+2592000n>(p.bonuses?.vipUntil||0n)).sort((a,b)=>a.time>b.time?-1:1)[0];
+  if(old){const b=document.createElement('button');b.className='action';b.textContent='Recuperar bônus do passe anterior';b.dataset.recoverVip=old.key;out.append(b);}
   for(const x of rows.sort((a,b)=>a.time>b.time?-1:a.time<b.time?1:0)){const row=document.createElement('div');row.className='item';row.textContent=premiumCatalog[x.item][1]+' · '+dexFmt(x.total,2)+' SOL · '+new Date(Number(x.time)*1000).toLocaleString('pt-BR');out.append(row);}
   for(const [i,item] of premiumCatalog.entries()){const button=body.querySelector('[data-action="premium:'+item[0]+'"]');if(button&&i!==6&&p.premium[i]){button.disabled=true;button.textContent='Adquirido';}}
  }
@@ -1485,7 +1562,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    if(BigInt(balance)<needed)throw Error('SOL insuficiente na carteira externa. Necessário aproximadamente '+dexFmt(needed,2)+' SOL; disponível '+dexFmt(BigInt(balance),2)+' SOL.');
    if(!out.isConnected||connected!==owner)throw Error('Carteira ou painel alterado.');
    if(!confirm('Comprar '+item[1]+' por '+dexFmt(total,2)+' SOL Devnet, incluindo taxa de 2%, mais aluguel do recibo e taxa de rede?'+(i===6?' O passe vale 30 dias a partir desta compra.':''))){progress('Compra cancelada.');return;}
-   signature=await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys())],[i,...order],{progress,submitted:sig=>{signature=sig;}});
+   signature=await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys()),...await premiumBonusMetas(c)],[i,...order],{progress,submitted:sig=>{signature=sig;}});
    progress('Compra confirmada. Verificando propriedade…');
    const account=await c.r.getAccountInfo(receipt,'confirmed'),updated=await load(c);
    const d=account?.data;if(!account||!account.owner.equals(c.program)||d.length!==97||!equal(d.slice(0,8),await disc('account:Receipt'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config)||d[72]!==i||!equal(d.slice(73,81),order)||new DataView(d.buffer,d.byteOffset,d.byteLength).getBigUint64(81,true)!==total||!updated||updated.premium[i]<=p.premium[i])throw Error('Compra enviada; propriedade ainda não verificada.');

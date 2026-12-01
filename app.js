@@ -234,7 +234,7 @@ function alignBuildingCrops(){const w=city.clientWidth,h=city.clientHeight;if(!w
 new ResizeObserver(alignBuildingCrops).observe(city);alignBuildingCrops();
 
 // Devnet only: wallet signs; transaction broadcast exclusively to Devnet RPC.
-const premiumCatalog=[['base','Base particular',50000000,'Central de operações'],['advanced','Base avançada',150000000,'Central de operações avançada'],['bike','Moto particular',25000000,'Deslocamento mais rápido'],['car','Carro particular',75000000,'Deslocamento mais rápido'],['garage','Garagem',30000000,'Coleção de veículos'],['skin','Skin neon',10000000,'Personalização visual'],['vip','Passe premium (30 dias)',50000000,'Identificação premium temporária']];
+const premiumCatalog=[['base','Base particular',50000000,'Central de operações'],['advanced','Base avançada',150000000,'Central de operações avançada'],['bike','Moto particular',25000000,'Deslocamento mais rápido'],['car','Carro particular',75000000,'Deslocamento mais rápido'],['garage','Garagem',30000000,'Coleção de veículos'],['skin','Skin neon',10000000,'Personalização visual'],['vip','Passe VIP (30 dias)',300000000,'Identificação premium temporária']];
 s.premium={balance:1000000000,owned:[],ledger:[],ride:'walk',vipUntil:0,...s.premium};
 const solFmt=n=>(n/1e9).toLocaleString('pt-BR',{maximumFractionDigits:9})+' SOL';
 const owned=id=>id==='vip'?s.premium.vipUntil>Date.now():s.premium.owned.includes(id);
