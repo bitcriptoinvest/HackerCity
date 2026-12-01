@@ -857,26 +857,110 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{}){
 async function readBoxReward(c,item,kind){
  const received=await c.r.getAccountInfo(item,'confirmed');
  if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Abertura registrada; consulte inventário.');
- return (kind===0?'Hacker':'Notebook')+' '+['Comum','Raro','Épico','Lendário','Mítico'][received.data[41]];
+ const rarity=received.data[41];
+ return {rarity,name:(kind===0?'Hacker':'Notebook')+' '+['Comum','Raro','Épico','Lendário','Mítico'][rarity]};
 }
+// The lid contour follows the seam in the Hacker and Notebook crate artwork.
+function paintBoxOpening(ctx, art, seconds, progress, rarity) {
+  const colors = ['#c4d0df', '#49aaff', '#bb65ff', '#ffcf28', '#ff4c79'];
+  const color = colors[rarity] || '#edf2ff';
+  const seam = [[0,104],[15,112],[61,151],[85,154],[104,151],[119,132],[163,125],[174,135],[198,133],[199,155],[214,162],[239,155],[246,147],[249,123],[304,115],[321,130],[337,129],[350,122],[360,121]];
+  const polygon = points => {
+    ctx.beginPath();
+    points.forEach(([x,y],i) => i ? ctx.lineTo(x,y) : ctx.moveTo(x,y));
+    ctx.closePath();
+  };
+  const drawPart = upper => {
+    ctx.save();
+    polygon([...seam,[360,upper ? 0 : 360],[0,upper ? 0 : 360]]);
+    ctx.clip();
+    ctx.drawImage(art,0,0,360,360);
+    ctx.restore();
+  };
+  ctx.save();
+  ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
+  ctx.scale(ctx.canvas.width/420,ctx.canvas.height/370);
+  ctx.translate(30,18);
+  if (!progress) {
+    const shake = Math.sin(seconds * 6);
+    ctx.translate(180,180);ctx.rotate(.021*shake);ctx.scale(1+.014*shake,1+.014*shake);ctx.translate(-180,-180);
+    ctx.drawImage(art,0,0,360,360);
+  } else {
+    // The rear edge stays near its hinge while the front edge lifts.
+    ctx.save();
+    ctx.translate(0,-18*progress);
+    ctx.translate(180,40);ctx.scale(1-.035*progress,1-.75*progress);ctx.translate(-180,-40);
+    drawPart(true);ctx.restore();
+    if(progress>.45){
+      const lift=(progress-.45)/.55;
+      ctx.save();ctx.globalAlpha=lift;
+      polygon([[52,45],[303,30],[326,30-36*lift],[30,45-36*lift]]);
+      ctx.fillStyle='#262635';ctx.fill();ctx.strokeStyle='#686378';ctx.lineWidth=2;ctx.stroke();
+      polygon([[65,39],[292,25],[306,26-21*lift],[54,40-21*lift]]);
+      ctx.fillStyle='#151823';ctx.fill();ctx.restore();
+    }
+    polygon([[16,111],[52,78-37*progress],[302,58-30*progress],[344,115],[313,123],[83,157]]);
+    ctx.fillStyle='#161427';ctx.fill();
+    ctx.save();ctx.globalAlpha=progress;
+    ctx.translate(180,125);ctx.scale(1,.45);
+    const glow=ctx.createRadialGradient(0,0,0,0,0,169);
+    glow.addColorStop(0,'#ffffff');glow.addColorStop(.24,color);glow.addColorStop(1,color+'00');
+    ctx.fillStyle=glow;ctx.fillRect(-170,-170,340,340);ctx.restore();
+    drawPart(false);
+    ctx.save();ctx.globalAlpha=progress*.72;
+    const ray=ctx.createLinearGradient(0,13,0,145);
+    ray.addColorStop(0,color+'00');ray.addColorStop(.8,color+'aa');ray.addColorStop(1,'#ffffff');
+    ctx.fillStyle=ray;
+    for(let i=0;i<7;i++){
+      const x=78+i*33, top=x+(i-3)*15;
+      polygon([[x-8,139-i*2],[top-11,9+8*Math.cos(seconds*2+i)],[top+4,13],[x+8,139-i*2]]);
+      ctx.fill();
+    }
+    ctx.fillStyle=color;
+    for(let i=0;i<20;i++){
+      const t=(seconds*.52+i*.618)%1;
+      ctx.globalAlpha=progress*Math.sin(Math.PI*t);
+      const x=55+(i*109)%247+7*Math.sin(t*4+i),y=125-106*t;
+      ctx.beginPath();ctx.arc(x,y,1+i%3*.55,0,Math.PI*2);ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 function startBoxPresentation(kind){
  const dialog=document.createElement('dialog');
  dialog.style.cssText='background:#0b1020;color:white;text-align:center;width:min(420px,90vw);border:1px solid #7560bb;border-radius:16px';
- const art=document.createElement('img');
+ const art=new Image(),canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ const label=kind===0?'Caixa Hacker':'Caixa Notebook';
+ canvas.width=630;canvas.height=555;canvas.style.cssText='width:min(100%,380px);max-height:42vh;object-fit:contain';
+ canvas.setAttribute('role','img');canvas.setAttribute('aria-label',label);
  art.src=kind===0?'assets/caixa-hacker.webp?v=1':'assets/caixa-notebook.webp?v=1';
- art.alt=kind===0?'Caixa Hacker':'Caixa Notebook';
- art.style.cssText='width:75%;max-height:40vh;object-fit:contain';
  const title=document.createElement('h2'),status=document.createElement('p'),close=document.createElement('button');
- title.textContent='Abrindo '+art.alt;
+ title.textContent='Abrindo '+label;
  status.setAttribute('role','status');status.style.overflowWrap='anywhere';status.textContent='Preparando sorteio…';
  close.className='action';close.hidden=true;
- dialog.append(art,title,status,close);document.body.append(dialog);dialog.showModal();
+ dialog.append(canvas,title,status,close);document.body.append(dialog);dialog.showModal();
  dialog.oncancel=e=>{if(close.hidden)e.preventDefault()};
- const motion=matchMedia('(prefers-reduced-motion: reduce)').matches?null:art.animate([{transform:'scale(.94) rotate(-2deg)'},{transform:'scale(1.04) rotate(2deg)'}],{duration:750,direction:'alternate',iterations:Infinity,easing:'ease-in-out'});
- return {progress:message=>{status.textContent=message},finish:(reward,error)=>{
-  motion?.cancel();title.textContent=reward||'Abertura interrompida';status.textContent=error||'Item recebido no inventário.';
-  close.hidden=false;close.textContent=reward?'Ir ao inventário':'Voltar às caixas';close.onclick=()=>dialog.close();
-  dialog.onclose=()=>{dialog.remove();if(reward)openPanel('inventory')};close.focus();
+ const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ const start=performance.now();let reward=null,openedAt=null,frame=0,failed=false;
+ function render(now){
+  const elapsed=openedAt===null?0:Math.min(1,(now-openedAt)/850);
+  const progress=openedAt===null?0:reduced?1:1-(1-elapsed)**3;
+  if(ctx&&art.naturalWidth)paintBoxOpening(ctx,art,reduced?0:(now-start)/1000,progress,reward?.rarity);
+  if(progress===1&&close.hidden){
+   title.textContent=reward.name;status.textContent='Item recebido no inventário.';
+   close.hidden=false;close.textContent='Ir ao inventário';close.focus();
+  }
+  if(!failed&&dialog.open&&(!reduced||!art.complete)&&!(openedAt!==null&&now-openedAt>2800))frame=requestAnimationFrame(render);
+ }
+ art.onload=()=>{cancelAnimationFrame(frame);if(dialog.open&&!failed)render(performance.now());};
+ frame=requestAnimationFrame(render);
+ close.onclick=()=>dialog.close();dialog.onclose=()=>{cancelAnimationFrame(frame);dialog.remove();if(reward)openPanel('inventory')};
+ return {progress:message=>{status.textContent=message},finish:(result,error)=>{
+  cancelAnimationFrame(frame);
+  if(result){reward=result;openedAt=performance.now();status.textContent='Revelando prêmio…';render(openedAt);}
+  else {failed=true;title.textContent='Abertura interrompida';status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
  }};
 }
 async function revealPendingBox(c,receipt,randomnessKey,kind,progress){
