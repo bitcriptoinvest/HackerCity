@@ -298,13 +298,41 @@ pub mod hc_store {
         Ok(())
     }
     pub fn swap_sol_internal(ctx: Context<SwapSolInternal>, currency: u8, sell_sol: bool, input: u64, minimum: u64) -> Result<()> {
-        require!(!ctx.accounts.config.paused && currency < 2, StoreError::InvalidItem);
+        require!(!ctx.accounts.config.paused && currency == 0, StoreError::InvalidItem);
         require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let pool_info = ctx.accounts.pool.to_account_info();
         let sol_reserve = pool_info.lamports().checked_sub(Rent::get()?.minimum_balance(pool_info.data_len())).ok_or(StoreError::InsufficientReserve)?;
         let token_reserve = ctx.accounts.token_pool.amount;
         let (rin,rout) = if sell_sol {(sol_reserve,token_reserve)} else {(token_reserve,sol_reserve)};
         let (output,_) = amm_output(rin,rout,input).ok_or(StoreError::InsufficientReserve)?;
+        require!(minimum > 0 && output >= minimum, StoreError::InvalidItem);
+        let (sol_source,sol_dest,sol_amount,token_source,token_dest,token_amount,available) = if sell_sol {
+            (ctx.accounts.wallet.to_account_info(),ctx.accounts.pool.to_account_info(),input,ctx.accounts.token_pool.to_account_info(),ctx.accounts.personal.to_account_info(),output,ctx.accounts.token_pool.amount)
+        } else {
+            (ctx.accounts.pool.to_account_info(),ctx.accounts.wallet.to_account_info(),output,ctx.accounts.personal.to_account_info(),ctx.accounts.token_pool.to_account_info(),input,ctx.accounts.personal.amount)
+        };
+        let remaining = sol_source.lamports().checked_sub(sol_amount).ok_or(StoreError::InsufficientReserve)?;
+        require!(remaining >= Rent::get()?.minimum_balance(sol_source.data_len()) && available >= token_amount, StoreError::InsufficientReserve);
+        let dest_after = sol_dest.lamports().checked_add(sol_amount).ok_or(StoreError::Overflow)?;
+        **sol_source.try_borrow_mut_lamports()? = remaining;
+        **sol_dest.try_borrow_mut_lamports()? = dest_after;
+        let bump = [ctx.bumps.config];
+        let seeds: &[&[u8]] = &[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked {
+            from:token_source,to:token_dest,mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()
+        }, &[seeds]),token_amount,6)?;
+        Ok(())
+    }
+    pub fn swap_usdi_internal(ctx: Context<SwapSolInternal>, currency: u8, sell_sol: bool, input: u64, minimum: u64) -> Result<()> {
+        require!(!ctx.accounts.config.paused && currency == 1, StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
+        let pool_info = ctx.accounts.pool.to_account_info();
+        let sol_reserve = pool_info.lamports().checked_sub(Rent::get()?.minimum_balance(pool_info.data_len())).ok_or(StoreError::InsufficientReserve)?;
+        let token_reserve = ctx.accounts.token_pool.amount;
+        let oracle = ctx.remaining_accounts.first().ok_or(StoreError::InvalidItem)?;
+        let price = read_sol_usd(oracle, Clock::get()?.unix_timestamp)?;
+        let output = usdi_fixed_output(sell_sol, input, price).ok_or(StoreError::InsufficientReserve)?;
+        require!(output <= if sell_sol {token_reserve} else {sol_reserve}, StoreError::InsufficientReserve);
         require!(minimum > 0 && output >= minimum, StoreError::InvalidItem);
         let (sol_source,sol_dest,sol_amount,token_source,token_dest,token_amount,available) = if sell_sol {
             (ctx.accounts.wallet.to_account_info(),ctx.accounts.pool.to_account_info(),input,ctx.accounts.token_pool.to_account_info(),ctx.accounts.personal.to_account_info(),output,ctx.accounts.token_pool.amount)
@@ -1223,5 +1251,63 @@ mod devnet_mining_balance_tests {
         for now in [28800, 57600, 86400] { settle(&mut p, now).unwrap(); }
         assert_eq!(p.pending_hc, 936_000_000);
         assert_eq!(p.pending_hc - game_fee(p.pending_hc), 917_280_000);
+    }
+}
+
+ 
+// Pyth Core canonical SOL/USD shard-zero PriceUpdateV2 account.
+// Verify ownership, discriminator, Full verification, feed identity, time and confidence.
+// Price normalized to micro-USD per SOL; never substitute AMM reserves for USDI price.
+const SOL_USD_FEED_ID: [u8;32] = [239,13,139,111,218,44,235,164,29,161,93,64,149,209,218,57,42,13,47,142,208,198,199,188,15,76,250,200,194,128,181,109];
+fn parse_sol_usd(d: &[u8], now: i64) -> Option<u64> {
+    if d.len()<101 || d[..8]!=[34,241,35,99,157,126,244,205] || d[40]!=1 || d[41..73]!=SOL_USD_FEED_ID {return None;}
+    let price=i64::from_le_bytes(d[73..81].try_into().ok()?);
+    let conf=u64::from_le_bytes(d[81..89].try_into().ok()?);
+    let expo=i32::from_le_bytes(d[89..93].try_into().ok()?);
+    let published=i64::from_le_bytes(d[93..101].try_into().ok()?);
+    let age=now.checked_sub(published)?;
+    if !(0..=120).contains(&age) || price<=0 || (conf as u128)*10000>(price as u128)*50 || !(-12..=0).contains(&expo) {return None;}
+    let scale=expo+6;
+    let p=if scale>=0 {(price as u128).checked_mul(10u128.pow(scale as u32))?} else {(price as u128)/10u128.pow((-scale) as u32)};
+    let p=u64::try_from(p).ok()?;
+    if p==0 {None} else {Some(p)}
+}
+fn read_sol_usd(a:&AccountInfo, now:i64)->Result<u64>{
+    require_keys_eq!(a.key(), anchor_lang::solana_program::pubkey!("7UVimffxr9ow1uXYxsr4LHAcV58mLzhmwaeKvJ1pjLiE"), StoreError::InvalidItem);
+    require_keys_eq!(*a.owner, anchor_lang::solana_program::pubkey!("rec5EKMGg6MxZYaMdyBfgwp4d5rB9T1VQH5pJv5LtFJ"), StoreError::InvalidItem);
+    parse_sol_usd(&a.try_borrow_data()?,now).ok_or_else(||error!(StoreError::InvalidItem))
+}
+fn usdi_fixed_output(sell_sol:bool, input:u64, price:u64)->Option<u64>{
+    if input==0 || price==0 {return None;}
+    let net=input.checked_sub(input/50+u64::from(input%50!=0))? as u128;
+    let out=if sell_sol {net.checked_mul(price as u128)?/1_000_000_000} else {net.checked_mul(1_000_000_000)?/(price as u128)};
+    let out=u64::try_from(out).ok()?;
+    if out==0 {None} else {Some(out)}
+}
+#[cfg(test)]
+mod usdi_fixed_tests {
+    use super::*;
+    #[test] fn fixed_price_and_fee(){
+        assert_eq!(usdi_fixed_output(true,1_000_000_000,100_000_000),Some(98_000_000));
+        assert_eq!(usdi_fixed_output(false,100_000_000,100_000_000),Some(980_000_000));
+        assert_eq!(usdi_fixed_output(true,1_000_000_000,200_000_000),Some(196_000_000));
+        assert_eq!(usdi_fixed_output(false,100_000_000,200_000_000),Some(490_000_000));
+        assert_eq!(usdi_fixed_output(true,1,100_000_000),None);
+        assert_eq!(usdi_fixed_output(false,100,0),None);
+    }
+    #[test] fn reject_wrong_or_stale_oracle(){
+        let mut d=[0u8;134];
+        d[..8].copy_from_slice(&[34,241,35,99,157,126,244,205]);
+        d[40]=1;d[41..73].copy_from_slice(&SOL_USD_FEED_ID);
+        d[73..81].copy_from_slice(&10_000_000_000i64.to_le_bytes());
+        d[81..89].copy_from_slice(&1_000_000u64.to_le_bytes());
+        d[89..93].copy_from_slice(&(-8i32).to_le_bytes());
+        d[93..101].copy_from_slice(&1000i64.to_le_bytes());
+        assert_eq!(parse_sol_usd(&d,1120),Some(100_000_000));
+        assert_eq!(parse_sol_usd(&d,1121),None);
+        assert_eq!(parse_sol_usd(&d,999),None);
+        d[40]=0;assert_eq!(parse_sol_usd(&d,1000),None);
+        d[40]=1;d[41]^=1;assert_eq!(parse_sol_usd(&d,1000),None);
+        d[41]^=1;d[81..89].copy_from_slice(&100_000_000u64.to_le_bytes());assert_eq!(parse_sol_usd(&d,1000),None);
     }
 }
