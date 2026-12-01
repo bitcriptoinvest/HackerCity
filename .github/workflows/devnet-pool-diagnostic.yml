@@ -4,11 +4,18 @@ on:
     branches: ['diagnostics/devnet-pool-balances']
 permissions:
   contents: read
+  actions: read
 jobs:
   balances:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: hc-store-devnet
+          run-id: 46579376990
+          github-token: ${{ github.token }}
+          path: candidate
       - name: Read public Devnet accounts
         shell: bash
         run: |
@@ -62,10 +69,14 @@ jobs:
           print('PROGRAM_DATA',pd,'slot',struct.unpack_from('<Q',raw,4)[0],'bytes',len(raw),'authority',b58(raw[13:45]))
           admin=addresses['admin']
           buffers=rpc('getProgramAccounts',[loader,{'encoding':'base64','commitment':'confirmed','filters':[{'memcmp':{'offset':5,'bytes':admin}}]}])
+          from pathlib import Path
+          elf=next(Path('candidate').rglob('hc_store.so')).read_bytes()
+          print('CANDIDATE',len(elf),hashlib.sha256(elf).hexdigest())
           for b in buffers:
               a=b['account'];raw=base64.b64decode(a['data'][0])
               if len(raw)<37 or raw[:4]!=bytes([1,0,0,0]):continue
               payload=raw[37:]
+              print('REUSE',b['pubkey'],'same_size',len(payload)==len(elf),'matching_chunks',sum(payload[i:i+800]==elf[i:i+800] for i in range(0,len(elf),800)),'total_chunks',(len(elf)+799)//800)
               print('BUFFER',b['pubkey'],'lamports',a['lamports'],'bytes',len(payload),'nonzero',sum(x!=0 for x in payload),'sha256',hashlib.sha256(payload).hexdigest())
           for sig in rpc('getSignaturesForAddress',[admin,{'limit':8,'commitment':'confirmed'}]):
               print('LATEST',sig['signature'],sig['slot'],sig['blockTime'],sig['err'])
