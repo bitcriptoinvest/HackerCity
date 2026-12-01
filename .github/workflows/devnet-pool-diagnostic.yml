@@ -1,89 +1,23 @@
-name: Read-only Devnet pool diagnostic
+name: Read-only production frontend diagnostic
 on:
   push:
     branches: ['diagnostics/devnet-pool-balances']
 permissions:
   contents: read
-  actions: read
 jobs:
-  balances:
+  production:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: hc-store-devnet
-          run-id: 46579376990
-          github-token: ${{ github.token }}
-          path: candidate
-      - name: Read public Devnet accounts
-        shell: bash
+      - name: Verify live public site files
         run: |
           python3 - <<'PY'
-          import urllib.request,json,base64,struct,time,hashlib
-          endpoint='https://api.devnet.solana.com'
-          def rpc(method,params):
-              for attempt in range(4):
-                  try:
-                      req=urllib.request.Request(endpoint,data=json.dumps({'jsonrpc':'2.0','id':1,'method':method,'params':params}).encode(),headers={'Content-Type':'application/json'})
-                      with urllib.request.urlopen(req,timeout=20) as f: obj=json.load(f)
-                      if 'error' in obj: raise RuntimeError(str(obj['error']))
-                      return obj['result']
-                  except Exception as e:
-                      if attempt==3: raise
-                      print('RPC retry:',str(e))
-                      time.sleep(2**(attempt+1))
-          addresses={
-            'config':'6jCXDTTviBHyAoj1BWNRUuXyumVAf9m7yoTN81KQLmwp',
-            'admin':'434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt',
-            'USDI config':'2t7mieaWKrv2p5VReGHQV4aSm9cSEReaV7K4FrjXbu5D',
-            'USDI tokens':'DxERBToZ3gaN1E7Qs8J6XCGTm5maYSPKTLrN1exSHqoY',
-            'USDI SOL':'r4ZuSSdjKijmr973VqUinZgfxJgWScvNuKqGiU346bS',
-            'HC tokens':'5ojBMHjccW3NTeaygPWVn9Sz6JXNmYFB23QLzS3sdrPo',
-            'HC SOL':'9ZBdtuXQ5xSzjAubYd5XwijAVKPhg9oEqDUjg9FyfAN9'}
-          assert rpc('getGenesisHash',[]).startswith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')
-          result=rpc('getMultipleAccounts',[list(addresses.values()),{'encoding':'base64','commitment':'confirmed'}])
-          rent=rpc('getMinimumBalanceForRentExemption',[40,{'commitment':'confirmed'}])
-          program='7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'
-          token='TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'
-          print('SNAPSHOT_SLOT',result['context']['slot'],'RENT_40',rent)
-          for (label,address),account in zip(addresses.items(),result['value']):
-              if account is None:
-                  print('ACCOUNT',label,address,'NOT_FOUND');continue
-              data=base64.b64decode(account['data'][0])
-              out={'address':address,'owner':account['owner'],'lamports':account['lamports'],'bytes':len(data)}
-              if label=='config' and account['owner']==program and len(data)==169: out['paused']=bool(data[104])
-              if label.endswith('tokens') and account['owner']==token and len(data)>=72: out['token_units']=struct.unpack_from('<Q',data,64)[0]
-              if label.endswith(' SOL') and account['owner']==program and len(data)==40: out['available_lamports']=account['lamports']-rent
-              print('ACCOUNT',label,json.dumps(out))
-          loader='BPFLoaderUpgradeab1e11111111111111111111111'
-          pa=rpc('getAccountInfo',[program,{'encoding':'base64','commitment':'confirmed'}])['value']
-          alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
-          def b58(b):
-              n=int.from_bytes(b,'big');s=''
-              while n:n,r=divmod(n,58);s=alphabet[r]+s
-              return '1'*(len(b)-len(b.lstrip(bytes([0]))))+s
-          pd=b58(base64.b64decode(pa['data'][0])[4:36])
-          a=rpc('getAccountInfo',[pd,{'encoding':'base64','commitment':'confirmed'}])['value']
-          raw=base64.b64decode(a['data'][0])
-          print('PROGRAM_DATA',pd,'slot',struct.unpack_from('<Q',raw,4)[0],'bytes',len(raw),'authority',b58(raw[13:45]))
-          admin=addresses['admin']
-          addr='AcJBzqRPgJY1DC9ait6omeY8qdEMxxT79VKE16bL3MCh'
-          b=rpc('getAccountInfo',[addr,{'encoding':'base64','commitment':'confirmed'}])['value']
-          if b:
-              raw=base64.b64decode(b['data'][0])
-              print('TARGET_BUFFER',addr,'owner',b['owner'],'lamports',b['lamports'],'length',len(raw),'state',raw[:4].hex(),'authority',b58(raw[5:37]) if len(raw)>=37 else 'none')
-          else: print('TARGET_BUFFER',addr,'NOT_FOUND')
-          buffers=rpc('getProgramAccounts',[loader,{'encoding':'base64','commitment':'confirmed','filters':[{'memcmp':{'offset':5,'bytes':admin}}]}])
-          from pathlib import Path
-          elf=next(Path('candidate').rglob('hc_store.so')).read_bytes()
-          print('CANDIDATE',len(elf),hashlib.sha256(elf).hexdigest())
-          for b in buffers:
-              a=b['account'];raw=base64.b64decode(a['data'][0])
-              if len(raw)<37 or raw[:4]!=bytes([1,0,0,0]):continue
-              payload=raw[37:]
-              print('REUSE',b['pubkey'],'same_size',len(payload)==len(elf),'matching_chunks',sum(payload[i:i+800]==elf[i:i+800] for i in range(0,len(elf),800)),'total_chunks',(len(elf)+799)//800)
-              print('BUFFER',b['pubkey'],'lamports',a['lamports'],'bytes',len(payload),'nonzero',sum(x!=0 for x in payload),'sha256',hashlib.sha256(payload).hexdigest())
-          for sig in rpc('getSignaturesForAddress',[admin,{'limit':8,'commitment':'confirmed'}]):
-              print('LATEST',sig['signature'],sig['slot'],sig['blockTime'],sig['err'])
+          import urllib.request,re,time
+          for path in ['/?verify=505','/chain.js?v=505','/chain.js?v=504']:
+              try:
+                  req=urllib.request.Request('https://hackercity.vercel.app'+path,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
+                  with urllib.request.urlopen(req,timeout=15) as r:
+                      s=r.read().decode()
+                      print('LIVE',path,r.status,r.geturl(),'script',re.findall(r'chain\.js\?v=\d+',s),'new_button','INICIAR NOVO UPGRADE (NOVO BUFFER)' in s,'bytes',len(s),'cache',r.headers.get('x-vercel-cache'))
+              except Exception as e: print('LIVE_ERROR',path,str(e))
           PY
