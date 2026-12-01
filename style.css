@@ -200,3 +200,6 @@ body{overflow-x:hidden}.game{position:relative;width:min(100%,1800px);height:min
 .b-pvp{left:79%;top:7%;width:20%;height:15.5%}.arena-info{display:grid;gap:12px}.arena-info-header{padding:16px;border:1px solid #45779d;border-radius:10px;background:linear-gradient(135deg,#112e40,#231630)}.arena-info-header>span{font-size:11px;letter-spacing:1.6px;color:#79eaff}.arena-info h2{margin:8px 0;color:#e0faff}.arena-info p{margin:6px 0;line-height:1.5}.arena-mode{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px;border:1px solid #29495f;border-radius:8px;background:#0c1d2d}.arena-mode h3{margin:0;color:#c7eaff;font-size:15px}.arena-mode p{font-size:13px}.arena-mode>span{flex:none;color:#c6acef;font-size:11px;white-space:nowrap}.arena-info .action{width:100%}
 
 
+
+/* High-resolution procedural vehicle renders; keep the original road anchor and depth ordering. */
+.original-vehicle img{image-rendering:auto;object-fit:contain;object-position:center;filter:drop-shadow(0 1px 1px #03071180);}
