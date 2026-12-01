@@ -771,7 +771,7 @@ if(!info){if(action==='withdraw')throw Error('Saldo inexistente');if(k===2)ixs.p
 if(k===2)ixs.push(await dexIx(c,action==='deposit'?'deposit_sol':'withdraw_sol',[owner,config,player,w(vault),w(c.treasury),system],dexU64(n)));else{const ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),external=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ataProgram)[0],reserve=dexP(c,enc(k===0?'reserve':'reserve-usdi'),c.config.toBytes());if(action==='withdraw')ixs.push(new solanaWeb3.TransactionInstruction({programId:ataProgram,keys:[owner,w(external),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}));const keys=k===1?[owner,config,player,m(p.usdi),m(p.mint),w(external),w(vault),w(reserve),token]:action==='deposit'?[owner,config,player,m(p.mint),w(external),w(vault),token]:[owner,config,player,m(p.mint),w(vault),w(reserve),w(external),token];ixs.push(await dexIx(c,k===1?action+'_usdi':action==='deposit'?'deposit_hc':'withdraw_personal',keys,dexU64(n)));}
 const sig=await dexTx(c,ixs);out.textContent='Confirmado: '+sig;await syncWalletCity();
 }catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;refreshDexSnapshot();}});
-data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa Hacker" width="900" height="900" decoding="async"></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar · 2,5 USDI</button></div><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-notebook.webp?v=1" alt="Caixa Notebook" width="900" height="900" decoding="async"></div><h3>Caixa Notebook</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar · 2,5 USDI</button></div><h3>Como abrir</h3><p>Escolha Abrir caixa para iniciar o sorteio. O prêmio aparece durante a apresentação, após a confirmação.</p><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Requer contrato e SDK Switchboard validados; taxas de rede em SOL adicionais.</p><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status"></div>'}];
+data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa Hacker" width="900" height="900" decoding="async"></div><h3>Caixa Hacker</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="0">Comprar e abrir · 25.000 HC</button><button class="action" data-test-box="0" data-currency="1">Comprar e abrir · 2,5 USDI</button></div><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-notebook.webp?v=1" alt="Caixa Notebook" width="900" height="900" decoding="async"></div><h3>Caixa Notebook</h3><p>Sorteio verificável · Devnet.</p><div class="actions"><button class="action" data-test-box="1">Comprar e abrir · 25.000 HC</button><button class="action" data-test-box="1" data-currency="1">Comprar e abrir · 2,5 USDI</button></div><h3>Como funciona</h3><p>A abertura inicia automaticamente após a compra confirmada. Autorize a entrega na carteira quando o ORAO concluir o sorteio. Se interromper o processo, retome a mesma caixa em Minhas caixas sem pagar seu preço novamente.</p><h3>Probabilidades</h3><p>Comum 55% · Raro 28% · Épico 12% · Lendário 4% · Mítico 1%</p><p>Compra com saldo interno. Sorteio ORAO na Devnet; taxas do oráculo e da rede em SOL adicionais.</p><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status"></div>'}];
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
@@ -1106,7 +1106,7 @@ body.addEventListener('click',async e=>{
 });
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-test-box]');if(!btn||busy)return;busy=true;btn.disabled=true;
- let signature=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
+ let signature=null,scene=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
  try{
  const c=await context(),P=solanaWeb3.PublicKey;
  if(c.paused||!await load(c))throw Error('Economia pausada ou jogador não cadastrado.');
@@ -1119,15 +1119,23 @@ body.addEventListener('click',async e=>{
  const source=pool.personal,ecosystem=account(c.treasury),affiliate=ref?account(ref):source,vault=pda(enc(currency===0?'reserve':'reserve-usdi'),c.config.toBytes()),usdi=pda(enc('usdi'),c.config.toBytes());
  const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order),item=pda(enc('item'),receipt.toBytes());
  const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
- if(!confirm('Comprar caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Sorteio ORAO. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ if(!confirm('Comprar e abrir caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
  const o=await oraoSetup(c,receipt);
  const ixs=[];
  for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys())],[kind,currency,...order,...o.seed]);
  progress('Registrando compra e sorteio ORAO em uma transação...');signature=await sbBoxTx(c,[...ixs,purchase],[],progress);
- progress('Caixa comprada com sucesso! '+signature+' — escolha Abrir caixa em Minhas caixas.');
- await syncWalletCity();
- }catch(err){const msg=stage+' — '+(err.message||String(err))+(signature?'\nCompra registrada: '+signature:'');status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase',err);toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
+ progress('Compra confirmada: '+signature+' — abertura automática em andamento.');
+ if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
+ scene=startBoxPresentation(kind);
+ scene.setStatus('Compra confirmada. Consultando sorteio ORAO…');
+ const opening=await prepareBoxOpening(receipt,null,kind,scene);
+ if(!opening.c.owner.equals(c.owner))throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
+ if(opening.ixs.length)await sbBoxTx(opening.c,opening.ixs,[],undefined,scene.onSigning);
+ const reward=await boxDeadline(readBoxReward(opening.c,opening.item,kind),15000,'Entrega enviada. Consulte o inventário antes de retomar.');
+ scene.finish(reward);progress('Compra e abertura confirmadas: '+reward.name+' · '+signature);
+ void syncWalletCity();
+ }catch(err){const reason=err.message||String(err);const recovery=signature?'\nCompra confirmada: '+signature+'\nConfira o inventário e, se necessário, retome em Minhas caixas. Não compre novamente.':'';if(scene)scene.finish(null,reason+recovery);const msg=stage+' — '+reason+recovery;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
 });
 
 
