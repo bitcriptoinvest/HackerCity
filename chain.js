@@ -362,6 +362,7 @@ body.addEventListener('click',async e=>{
  const [br,pr,dr,balance]=await Promise.all([r.getMinimumBalanceForRentExemption(37+max),r.getMinimumBalanceForRentExemption(36),r.getMinimumBalanceForRentExemption(45+max),r.getBalance(owner)]);
  const storageKey='hc-upgrade-internal-box-buffer-'+program.toBase58();
  const saved=document.getElementById('hcUpgradeResume')?.value.trim()||localStorage.getItem(storageKey);
+ if(saved&&document.getElementById('hcUpgradeResume'))document.getElementById('hcUpgradeResume').value=saved;
  let existing=null;
  if(saved){
  stage='Validando endereço do buffer';let address;try{address=pk(saved.trim());}catch{throw Error('Endereço de buffer inválido. Informe somente a chave pública Solana, sem texto adicional.');}
@@ -370,7 +371,7 @@ body.addEventListener('click',async e=>{
  if(!existing.owner.equals(loader)||existing.executable||existing.data.length!==37+max||new DataView(existing.data.buffer,existing.data.byteOffset,existing.data.byteLength).getUint32(0,true)!==1||existing.data[4]!==1 )throw Error('Buffer salvo incompatível.');
  const savedTemp=localStorage.getItem('hc-deploy-temp-'+address.toBase58());const auth=pk(existing.data.slice(5,37));if(!auth.equals(owner)&&(!savedTemp||!auth.equals(solanaWeb3.Keypair.fromSecretKey(Uint8Array.from(JSON.parse(savedTemp))).publicKey)))throw Error('Autoridade do buffer incompatível.');
  buffer={publicKey:address};
- }
+ }else{throw Error('Buffer indicado não encontrado na Devnet. Confira o endereço; nenhum buffer novo foi criado.');}
  }
  const estimate=(existing?0:br)+Math.max(0,dr-pdAccount.lamports)+(count+25)*15000;
  if(balance<estimate)throw Error('Saldo insuficiente para estimativa conservadora: '+estimate/1e9+' SOL.');
@@ -421,24 +422,36 @@ body.addEventListener('click',async e=>{
  if(topup)setup.push(solanaWeb3.SystemProgram.transfer({fromPubkey:owner,toPubkey:tempAddress,lamports:topup}));
  if(authority.equals(owner))setup.push(change(owner,tempAddress));
  if(setup.length)await submit(setup);
- async function auto(instructions){
- const latest=await r.getLatestBlockhash('confirmed');
+ async function auto(instructions,done){
+ const transient=err=>/blockhash not found|blockhash.*expir|block height exceeded|blockheight exceeded|transactionexpiredblockheightexceeded|minimum context slot|429|503|502|504|failed to fetch|networkerror|fetch failed|timed? ?out/i.test(String(err?.message||err));
+ for(let attempt=0;attempt<8;attempt++){
+ if(!isCreator())throw Error('Carteira mudou. Retome neste navegador.');
+ try{
+ if(attempt>0&&done&&await done())return;
+ const {context:slotContext,value:latest}=await r.getLatestBlockhashAndContext('finalized');
  const tx=new solanaWeb3.Transaction({feePayer:tempAddress,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
  tx.sign(temp);
- const sig=await r.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed',maxRetries:3});
+ const sig=await r.sendRawTransaction(tx.serialize(),{preflightCommitment:'confirmed',minContextSlot:slotContext.slot,maxRetries:3});
  const result=await r.confirmTransaction({...latest,signature:sig},'confirmed');
- if(result.value.err)throw Error('Falha automática: '+sig);
+ if(result.value.err)throw Error('Falha automática: '+sig+' '+JSON.stringify(result.value.err));
+ return;
+ }catch(err){
+ if(!transient(err)||attempt===7)throw err;
+ out.textContent=stage+' · RPC temporariamente indisponível. Renovando blockhash ('+(attempt+1)+'/7). Buffer: '+buffer.publicKey.toBase58();
+ await new Promise(resolve=>setTimeout(resolve,Math.min(10000,500*2**attempt)));
+ }
+ }
  }
  for(let k=0;k<pending.length;k++){
  if(!isCreator())throw Error('Carteira mudou. Retome neste navegador.');
  const x=pending[k],part=elf.slice(x.offset,x.offset+chunk);
- stage='Gravação automática '+(k+1)+'/'+pending.length;
+ stage='Gravação automática '+(count-pending.length+k+1)+'/'+count;
  out.textContent=stage+' · '+Math.floor((count-pending.length+k)/count*100)+'%';
- await auto([ix([meta(buffer.publicKey,false,true),meta(tempAddress,true)],[...u32(1),...u32(x.offset),...u64(part.length),...part])]);
+ await auto([ix([meta(buffer.publicKey,false,true),meta(tempAddress,true)],[...u32(1),...u32(x.offset),...u64(part.length),...part])],async()=>{const a=await r.getAccountInfo(buffer.publicKey,'confirmed');return !!a?.owner.equals(loader)&&equal(a.data.slice(37+x.offset,37+x.offset+part.length),part);});
  }
  const verified=await r.getAccountInfo(buffer.publicKey,'confirmed');
  if(!verified||!equal(verified.data.slice(37),elf))throw Error('Buffer divergente.');
- if(pk(verified.data.slice(5,37)).equals(tempAddress))await auto([change(tempAddress,owner)]);
+ if(pk(verified.data.slice(5,37)).equals(tempAddress))await auto([change(tempAddress,owner)],async()=>{const a=await r.getAccountInfo(buffer.publicKey,'confirmed');return !!a?.owner.equals(loader)&&pk(a.data.slice(5,37)).equals(owner);});
  const restored=await r.getAccountInfo(buffer.publicKey,'confirmed');
  if(!restored||!pk(restored.data.slice(5,37)).equals(owner))throw Error('Autoridade ainda não restaurada.');
  const remaining=await r.getBalance(tempAddress,'confirmed');
@@ -467,7 +480,7 @@ body.addEventListener('click',async e=>{
  const updated=await r.getAccountInfo(pd,'confirmed');
  if(!updated||!equal(updated.data.slice(45,45+max),elf))throw Error('Upgrade requer revisão: '+sig);
  localStorage.removeItem(storageKey);out.textContent='Upgrade confirmado na Devnet. Transação: '+sig;
- }catch(err){if(out)out.textContent=stage+': '+err.message+(buffer?' | Buffer: '+buffer.publicKey.toBase58():'');}finally{busy=false;btn.disabled=false;}
+ }catch(err){if(out)out.textContent=stage+': '+err.message+(buffer?' | Buffer: '+buffer.publicKey.toBase58()+' · Retome com o mesmo ZIP neste navegador. Não limpe os dados locais.':'');}finally{busy=false;btn.disabled=false;}
 });
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-buffer-recover]')||busy)return;
