@@ -1205,47 +1205,71 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   for(const ch of raw){const digit=alphabet.indexOf(ch);if(digit<0)throw Error('Base58 inválido');n=n*58n+BigInt(digit);}
   const bytes=[];while(n){bytes.unshift(Number(n&255n));n>>=8n;}for(const ch of raw){if(ch!=='1')break;bytes.unshift(0);}return Uint8Array.from(bytes);
  }
+
+ // Read each purchase transaction individually; public RPCs may reject batched requests.
+ async function hcCommissionRead(fn){
+  try{return await fn();}catch(err){if(!/429|rate.limit|too many|503|fetch|timeout/i.test(String(err.message||err)))throw err;await new Promise(r=>setTimeout(r,1200));return await fn();}
+ }
  async function hcOraoCommissionPage(c,k,mint,limit=25){
   const token=dexToken(),ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
   const dest=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),token.toBytes(),mint.toBytes()],ataProgram)[0];
-  const rows=await c.r.getSignaturesForAddress(dest,{limit},'confirmed'),d=await disc('global:buy_box_orao'),entries=[];let partial=rows.length===limit;
+  const d=await disc('global:buy_box_orao'),entries=[],seen=new Set(),issues=[];let partial=false;
   const expected=k===0?2500000000n:250000n;
-  for(let i=0;i<rows.length;i+=5){
-   const batch=rows.slice(i,i+5).filter(x=>!x.err);
-   if(!batch.length)continue;
-   let txs;try{txs=await c.r.getParsedTransactions(batch.map(x=>x.signature),{commitment:'confirmed',maxSupportedTransactionVersion:0});}catch{partial=true;continue;}
-   for(let j=0;j<batch.length;j++){
-    const tx=txs[j];if(!tx||!tx.meta){partial=true;continue;}if(tx.meta.err)continue;
-    const instructions=tx.transaction.message.instructions;
-    for(let ixIndex=0;ixIndex<instructions.length;ixIndex++){
-     const ix=instructions[ixIndex];
-     if(ix.programId.toString()!==c.program.toString()||!ix.data||!Array.isArray(ix.accounts))continue;
-     let raw;try{raw=hcDecode58(ix.data);}catch{continue;}
-     if(raw.length!==50||!equal(raw.slice(0,8),d)||raw[8]>1||raw[9]!==k||ix.accounts.length<11)continue;
-     const a=ix.accounts.map(x=>x.toString()),buyer=pk(a[0]);
-     if(a[1]!==c.config.toString()||a[5]!==mint.toString()||a[9]!==dest.toString()||buyer.equals(c.owner))continue;
-     if(a[3]!==dexP(c,enc('referral'),c.config.toBytes(),buyer.toBytes()).toString()||a[10]!==dexP(c,enc('box'),c.config.toBytes(),buyer.toBytes(),raw.slice(10,18)).toString())continue;
-     const transfers=tx.meta.innerInstructions?.find(x=>x.index===ixIndex)?.instructions;
-     if(!transfers){partial=true;continue;}
-     const paid=transfers.some(x=>{const p=x.parsed,info=p?.info;return x.programId.toString()===token.toString()&&p?.type==='transferChecked'&&info?.source===a[6]&&info?.destination===dest.toString()&&info?.mint===mint.toString()&&info?.authority===c.config.toString()&&info?.tokenAmount?.amount===expected.toString()&&info?.tokenAmount?.decimals===6;});
-     if(paid)entries.push({n:expected,k,receipt:pk(a[10]),signature:batch[j].signature});
-    }
+  const read=async signature=>{
+   if(seen.has(signature))return;seen.add(signature);
+   let tx;try{tx=await hcCommissionRead(()=>c.r.getParsedTransaction(signature,{commitment:'confirmed',maxSupportedTransactionVersion:0}));}catch(err){partial=true;issues.push(String(err.message||err));return;}
+   if(!tx||!tx.meta){partial=true;issues.push('Transação indisponível: '+signature.slice(0,8));return;}if(tx.meta.err)return;
+   const instructions=tx.transaction.message.instructions;
+   for(let ixIndex=0;ixIndex<instructions.length;ixIndex++){
+    const ix=instructions[ixIndex];
+    if(ix.programId.toString()!==c.program.toString()||!ix.data||!Array.isArray(ix.accounts))continue;
+    let raw;try{raw=hcDecode58(ix.data);}catch{continue;}
+    if(raw.length!==50||!equal(raw.slice(0,8),d)||raw[8]>1||raw[9]!==k||ix.accounts.length<11)continue;
+    const a=ix.accounts.map(x=>x.toString()),buyer=pk(a[0]);
+    if(a[1]!==c.config.toString()||a[5]!==mint.toString()||a[9]!==dest.toString()||buyer.equals(c.owner))continue;
+    if(a[3]!==dexP(c,enc('referral'),c.config.toBytes(),buyer.toBytes()).toString()||a[10]!==dexP(c,enc('box'),c.config.toBytes(),buyer.toBytes(),raw.slice(10,18)).toString())continue;
+    const transfers=tx.meta.innerInstructions?.find(x=>x.index===ixIndex)?.instructions;
+    if(!transfers){partial=true;issues.push('Transferências internas indisponíveis');continue;}
+    const paid=transfers.some(x=>{const p=x.parsed,info=p?.info;return x.programId.toString()===token.toString()&&p?.type==='transferChecked'&&info?.source===a[6]&&info?.destination===dest.toString()&&info?.mint===mint.toString()&&info?.authority===c.config.toString()&&info?.tokenAmount?.amount===expected.toString()&&Number(info?.tokenAmount?.decimals)===6;});
+    if(paid)entries.push({n:expected,k,receipt:pk(a[10]),signature});
+    else {partial=true;issues.push('Compra localizada sem transferência de comissão verificável: '+signature.slice(0,8));}
    }
-  }
-  return {entries,partial};
+  };
+  try{const rows=await hcCommissionRead(()=>c.r.getSignaturesForAddress(dest,{limit},'confirmed'));partial=rows.length===limit;for(const row of rows)if(!row.err)await read(row.signature);}catch(err){partial=true;issues.push(String(err.message||err));}
+  // Independent receipt path: use canonical referrals and their box receipts, not wallet balances.
+  try{
+   const rd=await disc('account:Referral'),bd=await disc('account:BoxReceipt');
+   const links=await hcCommissionRead(()=>c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:72},{memcmp:{offset:40,bytes:c.owner.toBase58()}}]}));
+   const owners=links.filter(x=>equal(x.account.data.slice(0,8),rd)&&dexP(c,enc('referral'),c.config.toBytes(),x.account.data.slice(8,40)).equals(x.pubkey)).map(x=>pk(x.account.data.slice(8,40)));
+   if(owners.length>10)partial=true;
+   let count=0;
+   for(const buyer of owners.slice(0,10)){
+    const boxes=await hcCommissionRead(()=>c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:buyer.toBase58()}}]}));
+    for(const box of boxes){
+     const data=box.account.data;if(!equal(data.slice(0,8),bd)||data[41]!==k||!dexP(c,enc('box'),c.config.toBytes(),buyer.toBytes(),data.slice(42,50)).equals(box.pubkey)||entries.some(e=>e.receipt.equals(box.pubkey)))continue;
+     if(count++>=limit){partial=true;break;}
+     const rows=await hcCommissionRead(()=>c.r.getSignaturesForAddress(box.pubkey,{limit:8},'confirmed'));
+     if(rows.length===8)partial=true;
+     for(const row of rows.reverse()){if(!row.err)await read(row.signature);if(entries.some(e=>e.receipt.equals(box.pubkey)))break;}
+    }
+    if(count>=limit)break;
+   }
+  }catch(err){partial=true;issues.push(String(err.message||err));}
+  return {entries,partial,issues:[...new Set(issues)].slice(0,3)};
  }
+
  body.addEventListener('click',async e=>{
   const b=e.target.closest('[data-commission-load]');if(!b||busy)return;const out=document.getElementById('hcCommissionHistory');if(!out)return;busy=true;b.disabled=true;out.textContent='Consultando pagamentos na Devnet…';try{
-   const c=await context(),entries=[];let partial=false;
+   const c=await context(),entries=[],issues=[];let partial=false;
    try{
     const d=await disc('account:BoxRandomRequest'),rd=await disc('account:BoxReceipt'),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:144,bytes:c.owner.toString()}}]});
     for(const row of rows){const v=row.account.data;if(!equal(v.slice(0,8),d)||!pk(v.slice(144,176)).equals(c.owner)||!dexP(c,enc('box-random'),v.slice(112,144)).equals(row.pubkey))continue;const receipt=pk(v.slice(8,40)),a=await c.r.getAccountInfo(receipt,'confirmed');if(!a||!a.owner.equals(c.program)||a.data.length!==59||!equal(a.data.slice(0,8),rd)||a.data[41]>1||!dexP(c,enc('box'),c.config.toBytes(),a.data.slice(8,40),a.data.slice(42,50)).equals(receipt))continue;const n=new DataView(v.buffer,v.byteOffset,v.byteLength).getBigUint64(176,true);if(n>0n)entries.push({n,k:a.data[41],receipt});}
-   }catch{partial=true;}
-   for(const k of [0,1]){try{const p=await dexPool(c,k),page=await hcOraoCommissionPage(c,k,p.mint);entries.push(...page.entries);partial=partial||page.partial;}catch{partial=true;}}
+   }catch(err){partial=true;issues.push('Switchboard: '+String(err.message||err));}
+   for(const k of [0,1]){try{const p=await dexPool(c,k),page=await hcOraoCommissionPage(c,k,p.mint);entries.push(...page.entries);partial=partial||page.partial;issues.push(...page.issues.map(x=>dexNames[k]+': '+x));}catch(err){partial=true;issues.push(dexNames[k]+': '+String(err.message||err));}}
    if(!out.isConnected||connected!==c.owner.toString())return;
    const totals=[0n,0n],seen=new Set(),unique=[];for(const x of entries){const key=x.receipt.toString();if(seen.has(key))continue;seen.add(key);totals[x.k]+=x.n;unique.push(x);}
-   out.replaceChildren();const summary=document.createElement('p');summary.textContent='Comissões identificadas: '+amount(totals[0])+' HC / '+amount(totals[1])+' USDI';out.append(summary);
-   const note=document.createElement('small');note.textContent='ORAO: transferências verificadas nas últimas 25 transações de cada conta de token; Switchboard: recibos antigos. '+(partial?'Consulta parcial: pode haver pagamentos mais antigos ou indisponíveis.':'Consulta concluída dentro desse limite.')+' Não representa saldo atual.';out.append(note);
+   out.replaceChildren();const summary=document.createElement('p');summary.textContent=(partial&&!unique.length?'Nenhuma comissão verificada nesta consulta parcial: ':'Comissões identificadas: ')+amount(totals[0])+' HC / '+amount(totals[1])+' USDI';out.append(summary);
+   const note=document.createElement('small');note.textContent='ORAO: últimas 25 transações de cada conta de token e até 25 recibos por moeda, de até 10 indicados; Switchboard: recibos antigos. '+(partial?'Consulta parcial: pode haver pagamentos não localizados.':'Consulta concluída dentro desses limites.')+' Não representa saldo atual.';out.append(note);if(issues.length){const detail=document.createElement('p');detail.textContent='Detalhes da consulta: '+issues.slice(0,4).join(' | ');out.append(detail);}
    for(const x of unique){const p=document.createElement('div');p.className='item';p.textContent='+'+amount(x.n)+' '+dexNames[x.k]+' · Caixa '+x.receipt.toString().slice(0,12);if(x.signature){const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+x.signature+'?cluster=devnet';a.target='_blank';a.rel='noopener noreferrer';a.textContent=' Ver pagamento';p.append(a);}out.append(p);}
   }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
  });
