@@ -998,7 +998,7 @@ function startBoxPresentation(kind){
  art.onload=()=>{cancelAnimationFrame(frame);if(dialog.open&&!failed)render(performance.now());};
  frame=requestAnimationFrame(render);
  close.onclick=()=>dialog.close();dialog.onclose=()=>{cancelAnimationFrame(frame);dialog.remove();if(reward)openPanel('inventory')};
- return {onSigning:active=>{status.textContent=active?'Confirme a abertura na carteira.':'';status.hidden=!active},finish:(result,error)=>{
+ return {setStatus:message=>{status.textContent=message;status.hidden=false;},onSigning:active=>{status.textContent=active?'Confirme a abertura na carteira.':'Confirmando transação na Devnet…';status.hidden=false;},finish:(result,error)=>{
   cancelAnimationFrame(frame);
   if(result){reward=result;failed=true;canvas.hidden=true;gif.hidden=false;gif.alt=result.name;gif.src='assets/caixas/'+(kind===0?'hacker':'notebook')+'-'+['comum','raro','epico','lendario','mitico'][result.rarity]+'.gif';gif.onerror=()=>{gif.hidden=true;};title.textContent='Você ganhou '+result.name+'!';status.hidden=false;status.textContent='Item recebido no inventário.';close.hidden=false;close.textContent='Ir ao inventário';close.focus();}
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
@@ -1013,6 +1013,32 @@ async function oraoSetup(c,receipt){
  if(!state||!state.owner.equals(pk(ORAO_PID))||state.data.length<80||!equal(state.data.slice(0,8),Uint8Array.of(212,237,148,56,97,245,51,169)))throw Error('ORAO Devnet indisponível: configuração não encontrada.');
  const treasury=pk(state.data.slice(40,72));
  return {seed,randomness,request,keys:[meta(network,false,true),meta(treasury,false,true),meta(randomness,false,true),meta(pk(ORAO_PID)),meta(request,false,true)]};
+}
+// WebSocket notification is the fast path; bounded RPC polling is the fallback.
+function waitOraoResult(c,randomness,seed){
+ return new Promise((resolve,reject)=>{
+  let done=false,subscription=null,pollTimer=null,deadline=null;
+  const finish=(err,value)=>{
+   if(done)return;done=true;clearTimeout(pollTimer);clearTimeout(deadline);
+   if(subscription!==null){try{Promise.resolve(c.r.removeAccountChangeListener(subscription)).catch(()=>{});}catch{}}
+   if(err)reject(err);else resolve(value);
+  };
+  function inspect(oracle){
+   if(done||!oracle)return;
+   if(!oracle.owner.equals(pk(ORAO_PID))||oracle.data.length<73||!equal(oracle.data.slice(0,8),Uint8Array.of(139,239,184,215,227,86,191,226)))return;
+   if(oracle.data[8]!==1)return;
+   if(oracle.data.length<137||!pk(oracle.data.slice(9,41)).equals(c.owner)||!equal(oracle.data.slice(41,73),seed)){finish(Error('Resultado ORAO inválido.'));return;}
+   finish(null,true);
+  }
+  async function poll(){
+   if(done)return;
+   try{inspect(await boxDeadline(c.r.getAccountInfo(randomness,'confirmed'),5000,'RPC temporariamente indisponível.'));}catch{}
+   if(!done)pollTimer=setTimeout(poll,900);
+  }
+  deadline=setTimeout(()=>finish(null,false),60000);
+  try{subscription=c.r.onAccountChange(randomness,inspect,'confirmed');}catch{}
+  void poll();
+ });
 }
 async function prepareBoxOpening(receipt,oldKey,kind,scene){
  const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');
@@ -1037,16 +1063,12 @@ async function prepareBoxOpening(receipt,oldKey,kind,scene){
  if(!ra||!ra.owner.equals(c.program)||ra.data.length!==104||!equal(ra.data.slice(0,8),await disc('account:BoxOraoRequest'))||!pk(ra.data.slice(8,40)).equals(receipt))throw Error('Pedido ORAO inválido; consulte Minhas caixas.');
  const seed=ra.data.slice(40,72),randomness=pk(ra.data.slice(72,104));
  if(!randomness.equals(oraoP(enc('orao-vrf-randomness-request'),seed)))throw Error('Conta ORAO inválida.');
- scene.onSigning(false);
- for(let i=0;i<20;i++){
-  const oracle=await boxDeadline(c.r.getAccountInfo(randomness,'confirmed'),8000,'RPC indisponível. Sua caixa continua disponível.');
-  if(oracle&&oracle.owner.equals(pk(ORAO_PID))&&oracle.data.length>=73&&equal(oracle.data.slice(0,8),Uint8Array.of(139,239,184,215,227,86,191,226))&&oracle.data[8]===1){
-   if(oracle.data.length<137||!pk(oracle.data.slice(9,41)).equals(c.owner)||!equal(oracle.data.slice(41,73),seed))throw Error('Resultado ORAO inválido.');
-   return {c,item,ixs:[await dexIx(c,'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys())])]};
-  }
-  await new Promise(resolve=>setTimeout(resolve,1500));
- }
- throw Error('ORAO ainda não confirmou o sorteio. Abra a mesma caixa novamente, sem nova cobrança de compra.');
+ scene.setStatus('Aguardando confirmação do sorteio ORAO…');
+ const fulfilled=await waitOraoResult(c,randomness,seed);
+ if(!fulfilled)throw Error('ORAO ainda não confirmou o sorteio. Abra a mesma caixa novamente, sem nova cobrança de compra.');
+ scene.setStatus('Sorteio confirmado. Preparando entrega do item…');
+ return {c,item,ixs:[await dexIx(c,'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys())])]};
+
 }
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
