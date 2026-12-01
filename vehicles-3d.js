@@ -17,13 +17,22 @@ window.HC_VEHICLES=(function makeVehicles(){
   }
   if(!bike){
    for(const x of [-1.40,1.40])for(const y of [-.77,.77])wheel(x,y,.44,.44,.34);
-   // Rounded, beveled body with arched wheel openings and a separate greenhouse.
-   let xs=[-2.25,-2.15,-1.96,-1.82,-1.65,-1.40,-1.15,-.98,-.8,0,.8,.98,1.15,1.40,1.65,1.82,1.96,2.15,2.25];
-   const rings=xs.map(x=>{let a=Math.abs(x),w=a>2.15?.66:a>1.96?.82:.91;let top=x<-.9?.94:x>.75?.86:1.00;top-=a>2.15?.13:a>1.96?.045:0;let dx=Math.min(Math.abs(x-1.40),Math.abs(x+1.40)),arch=dx<.49?.44+Math.sqrt(.49**2-dx**2):.37;let low=Math.min(top-.065,Math.max(.37,arch));return [[x,-w*.65,.34],[x,-w,low],[x,-w,top-.13],[x,-w*.76,top],[x,w*.76,top],[x,w,top-.13],[x,w,low],[x,w*.65,.34]];});
-   hull(rings,color,.68,[0,0,.64]);
-   const rear=[[-1.30,-.68,.94],[-1.30,.68,.94]],r0=[[-.72,-.56,1.51],[-.72,.56,1.51]],r1=[[.40,-.51,1.48],[.40,.51,1.48]],front=[[1.15,-.68,.88],[1.15,.68,.88]];
-   face([rear[0],rear[1],r0[1],r0[0]],"#172e40",.92,[0,0,1.05]);face([r0[0],r0[1],r1[1],r1[0]],color,.85,[0,0,1.05]);face([r1[0],r1[1],front[1],front[0]],"#1b3548",.95,[0,0,1.05]);
-   for(const s of [0,1]){let side=s?1:-1;const n=[0,side,.1];face([rear[s],r0[s],r1[s],front[s]],"#112a3a",.85,null,n);tube(rear[s],r0[s],.035,.030,color,.75,8);tube(r0[s],r1[s],.040,.035,color,.8,8);tube(r1[s],front[s],.034,.035,color,.75,8);tube([-.12,side*.67,.95],[-.10,side*.54,1.49],.030,.027,"#293140",.3,8);tube([-.91,side*.91,.70],[.94,side*.91,.70],.012,.012,"#1e2034",.2,6);tube([-.10,side*.91,.88],[.09,side*.91,.88],.023,.023,"#b0c4d3",.7,6);tube([.84,side*.62,1.02],[.94,side*.92,1.02],.04,.035,"#18232f",.3,8);ball([.94,side*.93,1.04],[.14,.09,.065],color,.65,12,6);}
+   // Curved sports coupe, with smooth body sections and a rounded glass roof.
+   const sections=[[-2.25,.59,.77],[-2.10,.80,.88],[-1.82,.91,.96],[-1.4,.96,1.01],[-.9,.91,.97],[0,.88,.94],[.8,.91,.92],[1.4,.96,.91],[1.85,.91,.86],[2.12,.79,.77],[2.25,.58,.68]];
+   const interp=(rows,x)=>{let j=rows.findIndex(r=>r[0]>=x);if(j<=0)return rows[j===0?0:rows.length-1].slice(1);let a=rows[j-1],b=rows[j],t=(x-a[0])/(b[0]-a[0]);t=t*t*(3-2*t);return a.slice(1).map((v,i)=>v+(b[i+1]-v)*t);};
+   const rings=[];for(let i=0;i<=44;i++){let x=-2.25+4.5*i/44,[w,top]=interp(sections,x);let dx=Math.min(Math.abs(x-1.4),Math.abs(x+1.4)),arch=dx<.47?.44+Math.sqrt(.47**2-dx**2):.36;let low=Math.min(top-.075,Math.max(.36,arch));let r=[];for(let j=0;j<=20;j++){let t=Math.PI*j/20,y=w*Math.cos(t),z=low+(top-low)*Math.pow(Math.sin(t),.6);r.push([x,y,z]);}r.push([x,-w*.68,.34],[x,w*.68,.34]);rings.push(r);}
+   hull(rings,color,.82,[0,0,.64]);
+   const canopy=[[-1.39,.03,.96,.94],[-1.18,.61,1.09,.95],[-.89,.63,1.35,.96],[-.55,.59,1.53,.96],[-.12,.56,1.57,.96],[.3,.57,1.52,.94],[.67,.61,1.32,.93],[1.03,.64,1.01,.91],[1.18,.03,.92,.90]];
+   const cabin=[];for(let i=0;i<=28;i++){let x=-1.39+2.57*i/28,[w,top,base]=interp(canopy,x);cabin.push(Array.from({length:17},(_,j)=>{let t=Math.PI*j/16;return[x,w*Math.cos(t),base+(top-base)*Math.pow(Math.sin(t),.72)];}));}
+   for(let i=0;i<cabin.length-1;i++)for(let j=0;j<16;j++){let x=cabin[i][j][0],roof=x>-.64&&x<.41&&j>=5&&j<11;face([cabin[i][j],cabin[i+1][j],cabin[i+1][j+1],cabin[i][j+1]],roof?color:"#203d51",roof?.86:.96,[0,0,.93]);}
+   for(const side of [-1,1]){
+    const edge=cabin.map(r=>r[side===1?0:16]);for(let i=1;i<edge.length;i++)tube(edge[i-1],edge[i],.015,.015,color,.75,5);
+    tube([.58,side*.65,1.08],[.67,side*.92,1.06],.027,.027,"#293545",.3,8);
+    ball([.67,side*.94,1.08],[.14,.085,.065],color,.8,14,7);
+    tube([-.8,side*.9,.67],[.78,side*.9,.65],.012,.012,"#172b38",.25,6);
+    tube([-.34,side*.90,.83],[-.14,side*.90,.83],.019,.019,"#b0c4d3",.7,8);
+    for(const x of [-1.4,1.4])for(let j=0;j<14;j++){let t=Math.PI*j/14,u=Math.PI*(j+1)/14;tube([x+.47*Math.cos(t),side*.89,.44+.47*Math.sin(t)],[x+.47*Math.cos(u),side*.89,.44+.47*Math.sin(u)],.024,.024,color,.75,6);}
+   }
    // Bumpers, grille and individual LED assemblies.
    for(const s of [-1,1]){face([[2.256,s*.26,.62],[2.256,s*.64,.60],[2.256,s*.64,.72],[2.256,s*.26,.74]],"#a9ecff",.1,null,[1,0,0]);tube([2.267,s*.28,.72],[2.267,s*.62,.70],.018,.018,"#e9fbff",.1,6);face([[-2.256,s*.25,.61],[-2.256,s*.64,.60],[-2.256,s*.64,.73],[-2.256,s*.25,.74]],"#e52f59",.3,null,[-1,0,0]);tube([-2.267,s*.28,.72],[-2.267,s*.62,.71],.016,.016,"#ff92a8",.2,6);}
    face([[2.26,-.32,.40],[2.26,.32,.40],[2.26,.32,.58],[2.26,-.32,.58]],"#111923",.15,null,[1,0,0]);for(let i=0;i<3;i++)tube([2.27,-.30,.43+i*.055],[2.27,.30,.43+i*.055],.009,.009,"#60778d",.4,6);
