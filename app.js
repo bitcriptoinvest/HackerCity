@@ -158,22 +158,37 @@ setInterval(()=>{refresh();},10000);
 
 let connected=null,activeWallet=null,walletConnecting=false,walletStatus='',walletAttempt=0;
 const isSolanaProvider=p=>p&&typeof p.connect==='function'&&typeof p.signTransaction==='function';
-const walletCandidates=()=>[window.phantom?.solana,window.solana?.isPhantom?window.solana:null,window.solflare,window.backpack?.solana,window.solana].filter(isSolanaProvider);
+const namedWallets=()=>({
+ phantom:[window.phantom?.solana,window.solana?.isPhantom?window.solana:null].find(isSolanaProvider),
+ solflare:[window.solflare,window.solana?.isSolflare?window.solana:null].find(isSolanaProvider),
+ brave:[window.braveSolana,window.brave?.solana,window.solana?.isBraveWallet?window.solana:null].find(isSolanaProvider)
+});
+const walletCandidates=()=>Object.values(namedWallets()).filter(isSolanaProvider);
+function setWalletGate(){
+ const unlocked=!!connected&&!!activeWallet&&walletPublicKey(activeWallet.publicKey)===connected;
+ document.body.classList.toggle('wallet-locked',!unlocked);
+ const gate=$('walletGate');if(gate)gate.hidden=unlocked;
+ const game=document.querySelector('main.game');if(game){game.inert=!unlocked;game.setAttribute('aria-hidden',String(!unlocked));}
+ modal.inert=!unlocked;if(!unlocked)modal.hidden=true;
+}
+function gateButtons(disabled){document.querySelectorAll('[data-gate-wallet]').forEach(b=>b.disabled=disabled);}
+
 const walletProvider=()=>activeWallet||walletCandidates()[0]||null;
 const walletPublicKey=v=>{try{const w=window.solanaWeb3;if(!v||!w?.PublicKey)return null;return new w.PublicKey(v.toString()).toBase58();}catch{return null;}};
-function showWalletStatus(message){walletStatus=message;const el=$('walletConnectStatus');if(el)el.textContent=message;}
+function showWalletStatus(message){walletStatus=message;for(const id of ['walletConnectStatus','gateWalletStatus']){const el=$(id);if(el)el.textContent=message;}}
 const watchedWallets=new WeakSet();
 function watchWallet(provider){if(watchedWallets.has(provider)||typeof provider.on!=='function')return;watchedWallets.add(provider);
- provider.on('accountChanged',key=>{if(activeWallet!==provider)return;connected=walletPublicKey(key);$('solBalance').textContent='—';showWalletStatus(connected?'Conta alterada. Consulte o saldo.':'Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent=connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada';if(connected)readBalance();else activeWallet=null;});
- provider.on('disconnect',()=>{if(activeWallet!==provider)return;connected=null;activeWallet=null;$('solBalance').textContent='—';showWalletStatus('Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent='Desconectada';const balance=$('walletBalance');if(balance)balance.textContent='—';});
+ provider.on('accountChanged',key=>{if(activeWallet!==provider)return;connected=walletPublicKey(key);$('solBalance').textContent='—';showWalletStatus(connected?'Conta alterada. Consulte o saldo.':'Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent=connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada';if(connected)readBalance();else activeWallet=null;setWalletGate();});
+ provider.on('disconnect',()=>{if(activeWallet!==provider)return;connected=null;activeWallet=null;$('solBalance').textContent='—';showWalletStatus('Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent='Desconectada';const balance=$('walletBalance');if(balance)balance.textContent='—';setWalletGate();});
 }
-async function connectWallet(){
+async function connectWallet(choice){
  if(walletConnecting)return;
- const button=$('connectWallet');walletConnecting=true;if(button)button.disabled=true;
+ const button=$('connectWallet');walletConnecting=true;if(button)button.disabled=true;gateButtons(true);
  const attempt=++walletAttempt;
  try{
-  let provider=walletProvider();
-  if(!provider){showWalletStatus('Procurando a carteira no navegador…');for(let i=0;i<12&&!provider;i++){await new Promise(r=>setTimeout(r,150));provider=walletProvider();}if(provider){showWalletStatus('Carteira detectada. Toque novamente em Conectar carteira para autorizar.');return;}throw Error('Carteira Solana não detectada. Abra este endereço HTTPS diretamente no navegador interno da Phantom e tente novamente.');}
+  const pick=()=>choice?namedWallets()[choice]:walletProvider();
+  let provider=pick();
+  if(!provider){showWalletStatus('Procurando a carteira selecionada…');for(let i=0;i<12&&!provider;i++){await new Promise(r=>setTimeout(r,150));provider=pick();}if(provider){showWalletStatus('Carteira detectada. Toque novamente para autorizar.');return;}throw Error(choice==='brave'?'Brave Wallet Solana não detectada. Ative a carteira integrada no Brave.':choice==='solflare'?'Solflare não detectada. Use a extensão ou o navegador interno da Solflare.':'Phantom não detectada. Use a extensão ou o navegador interno da Phantom.');}
   watchWallet(provider);
   showWalletStatus('Autorize a conexão na sua carteira.');
   // Invoke the injected provider directly from the user's click, before any awaited RPC.
@@ -183,14 +198,14 @@ async function connectWallet(){
   if(!key)throw Error('A carteira não retornou um endereço Solana válido.');
   if(provider.publicKey&&walletPublicKey(provider.publicKey)!==key)throw Error('A conta da carteira mudou. Tente novamente.');
   activeWallet=provider;connected=key;walletStatus='Carteira conectada. Consultando saldo na Devnet.';
-  openPanel('wallet');await readBalance();
+  setWalletGate();if(choice){modal.hidden=true;}else openPanel('wallet');await readBalance();
  }catch(e){const msg=e?.code===4001?'Conexão recusada na carteira. Toque para tentar novamente.':String(e?.message||e||'Falha ao conectar.');showWalletStatus(msg);toast(msg);}
- finally{if(attempt===walletAttempt){walletConnecting=false;const current=$('connectWallet');if(current)current.disabled=false;}}
+ finally{if(attempt===walletAttempt){walletConnecting=false;const current=$('connectWallet');if(current)current.disabled=false;gateButtons(false);}}
 }
 async function readBalance(){
  const owner=connected;if(!owner)return;try{const response=await fetch('https://api.devnet.solana.com',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getBalance',params:[owner,{commitment:'confirmed'}]})});const j=await response.json();if(j.error||!j.result)throw Error('RPC indisponível');if(connected!==owner)return;let value=(j.result.value/1e9).toFixed(5);$('solBalance').textContent=value+' SOL';if($('walletBalance'))$('walletBalance').textContent=value+' SOL';showWalletStatus('Carteira conectada · Solana Devnet.');}catch{if(connected!==owner)return;if($('walletBalance'))$('walletBalance').textContent='RPC indisponível; tente novamente.';showWalletStatus('Carteira conectada, mas a consulta de saldo da Devnet falhou.');}}
 data.wallet=['Carteira Solana',()=>`<p>Solana Devnet · rede de teste. HC e USDI de teste não têm valor real.</p><div class="item">Carteira <strong id="walletAddress">${connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada'}</strong></div><div class="item">Saldo SOL <strong id="walletBalance">${connected?'Consultando…':'—'}</strong></div><p id="walletConnectStatus" role="status" aria-live="polite">Toque em Conectar carteira. No celular, abra o jogo no navegador interno da Phantom.</p><div class="actions"><button type="button" class="action" id="connectWallet">${connected?'Atualizar conexão':'Conectar carteira'}</button><button type="button" class="action" id="disconnectWallet">Desconectar</button><button type="button" class="action" id="refreshBalance">Atualizar saldo</button><a class="action" href="https://faucet.solana.com/" target="_blank" rel="noopener noreferrer">Obter SOL de teste</a></div>`];
-body.addEventListener('click',async e=>{const btn=e.target.closest('#connectWallet,#refreshBalance,#disconnectWallet');if(!btn)return;if(btn.id==='connectWallet'){e.preventDefault();connectWallet();}if(btn.id==='refreshBalance'&&connected)readBalance();if(btn.id==='disconnectWallet'){++walletAttempt;walletConnecting=false;try{await walletProvider()?.disconnect();}catch{}activeWallet=null;connected=null;$('solBalance').textContent='—';openPanel('wallet');showWalletStatus('Carteira desconectada.');}});
+body.addEventListener('click',async e=>{const btn=e.target.closest('#connectWallet,#refreshBalance,#disconnectWallet');if(!btn)return;if(btn.id==='connectWallet'){e.preventDefault();connectWallet();}if(btn.id==='refreshBalance'&&connected)readBalance();if(btn.id==='disconnectWallet'){++walletAttempt;walletConnecting=false;try{await walletProvider()?.disconnect();}catch{}activeWallet=null;connected=null;$('solBalance').textContent='—';setWalletGate();showWalletStatus('Carteira desconectada. Escolha sua carteira para entrar.');}});
 
 
 let boxRevealActive=false;
@@ -265,3 +280,7 @@ purchaseDevnet=async function(p){if(s.premium.pending){if(purchaseBusy)return;pu
 
 // Mission-side palms: depth sorted by trunk base, route unchanged.
 for(const [base,poly] of [[398.75, [[315.0, 343.75], [318.75, 348.75], [323.75, 343.75], [328.0, 345.0], [323.5, 352.0], [333.75, 347.5], [335.0, 350.5], [326.25, 356.25], [334.5, 356.75], [337.0, 362.0], [327.75, 360.5], [334.25, 368.25], [332.0, 373.0], [323.75, 364.5], [320.0, 366.0], [318.5, 398.75], [315.0, 398.75], [315.0, 366.25], [311.25, 363.5], [304.25, 371.5], [301.25, 370.5], [306.25, 362.0], [296.0, 365.0], [295.25, 362.0], [304.75, 355.75], [298.5, 352.0], [301.25, 350.0], [310.75, 354.25], [307.25, 345.5], [310.0, 343.75]]], [423.0, [[361.25, 372.5], [365.0, 376.25], [370.0, 371.75], [373.75, 374.0], [370.5, 380.0], [376.75, 375.75], [379.5, 378.75], [372.25, 384.5], [382.5, 384.75], [384.5, 388.25], [373.75, 388.5], [381.0, 395.25], [379.75, 398.25], [370.75, 391.75], [366.75, 395.0], [366.0, 423.0], [363.25, 423.0], [363.25, 395.25], [360.0, 392.0], [352.5, 399.5], [350.25, 397.25], [355.5, 390.5], [346.0, 393.5], [345.0, 390.5], [355.5, 385.25], [348.5, 382.25], [350.0, 379.5], [358.75, 382.5], [356.0, 375.0], [358.5, 373.75]]], [443.75, [[401.25, 401.0], [404.25, 404.75], [408.25, 400.25], [411.5, 402.0], [408.0, 407.75], [415.0, 404.25], [417.25, 407.25], [410.75, 411.5], [419.0, 412.75], [419.75, 416.25], [411.25, 415.75], [417.25, 422.0], [415.25, 424.75], [407.5, 418.75], [404.75, 421.75], [404.0, 443.75], [401.25, 443.75], [401.5, 422.0], [398.25, 418.75], [391.75, 424.75], [390.0, 422.0], [395.0, 416.25], [388.25, 417.75], [387.5, 414.75], [395.75, 410.5], [390.5, 407.5], [392.25, 405.25], [399.0, 408.25], [397.5, 402.25]]]]){const el=document.createElement("div");el.className="traffic-tree";el.style.clipPath="polygon("+poly.map(([x,y])=>`${x/10}% ${y/6.1}%`).join(",")+")";el.style.zIndex=Math.round(base/6.1*10);$("citizens").append(el);}
+
+// Entry screen does not request a signature or move funds; wallet authorization only.
+document.querySelectorAll('[data-gate-wallet]').forEach(btn=>btn.addEventListener('click',()=>connectWallet(btn.dataset.gateWallet)));
+setWalletGate();
