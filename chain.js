@@ -46,7 +46,7 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  // Predefine the compute budget for Phantom and Solflare registration.
  // Phantom was verified on Devnet; Solflare uses the same defensive preparation.
  // Preserve strict message integrity and submission to the official Devnet RPC.
- const walletRegistration=(registration||name==='purchase')?(provider===window.phantom?.solana||provider.isPhantom===true?'Phantom':provider===window.solflare||provider.isSolflare===true?'Solflare':null):null;
+ const walletRegistration=(registration||['purchase','equip_pair','harvest','claim_starter'].includes(name))?(provider===window.phantom?.solana||provider.isPhantom===true?'Phantom':provider===window.solflare||provider.isSolflare===true?'Solflare':null):null;
  if(walletRegistration){
   tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:200000}));
   tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
@@ -587,25 +587,45 @@ function paintChainHUD(){
 }
 const localRefresh=refresh;refresh=function(){localRefresh();paintChainHUD();};
 syncCityActors(null,null);
+let cityProgressStatus='Conecte a carteira.';
+function cityProgressNotice(message){
+ cityProgressStatus=message;
+ const status=document.getElementById('chainStatus');
+ if(status)status.textContent=message;
+}
+function renderCurrentMining(p,c){
+ const el=document.getElementById('hcChainDetails');if(el&&p)showChainDetails(p,c);
+}
 async function syncWalletCity(){
  const epoch=++cityChainEpoch,owner=connected;
+ const current=()=>epoch===cityChainEpoch&&connected===owner&&walletProvider()?.publicKey?.toString()===owner;
  const shelf=document.getElementById('hcPendingBoxes');if(shelf&&shelf.dataset.owner!==(owner||''))void refreshBoxShelf();
- if(!owner||walletProvider()?.publicKey?.toString()!==owner){personalUSDI=null;personalHC=null;personalSOL=null;hcWalletBalance=null;if(cityChainOwner||cityChainPlayer)syncCityActors(null,null);return;}
+ if(!owner||walletProvider()?.publicKey?.toString()!==owner){personalUSDI=null;personalHC=null;personalSOL=null;hcWalletBalance=null;if(cityChainOwner||cityChainPlayer)syncCityActors(null,null);cityProgressNotice('Conecte a carteira.');return;}
  if(cityChainOwner!==owner){personalUSDI=null;personalHC=null;personalSOL=null;hcWalletBalance=null;syncCityActors(null,owner);}
- try{const c=await context(),p=await load(c);let walletHC=null;try{const accounts=await c.r.getParsedTokenAccountsByOwner(c.owner,{mint:c.mint},'confirmed');walletHC=accounts.value.reduce((sum,a)=>sum+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n);}catch{}if(epoch!==cityChainEpoch||connected!==owner||walletProvider()?.publicKey?.toString()!==owner)return;
- const [pv]=solanaWeb3.PublicKey.findProgramAddressSync([enc('personal'),c.player.toBytes()],c.program);
- let personal=null;try{personal=await dexInternal(c,0,{mint:c.mint,personal:pv});}catch{}
- if(epoch!==cityChainEpoch||connected!==owner)return;
- let usd=null;try{const u=await dexPool(c,1);usd=await dexInternal(c,1,u);}catch{}if(epoch!==cityChainEpoch||connected!==owner)return;
- personalUSDI=usd;personalHC=personal;hcWalletBalance=walletHC;const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
- if(before!==after)syncCityActors(p,owner);else{cityChainPlayer=p;paintChainHUD();}
- }catch{if(epoch===cityChainEpoch&&connected===owner){hcWalletBalance=null;syncCityActors(null,owner);}}
+ cityProgressNotice('Consultando progresso na Solana Devnet…');
+ try{
+  const c=await boxDeadline(context(),15000,'A Devnet demorou a responder.'),p=await boxDeadline(load(c),15000,'A consulta do jogador demorou.');
+  if(!current())return;
+  const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
+  if(before!==after||cityChainOwner!==owner)syncCityActors(p,owner);else{cityChainPlayer=p;paintChainHUD();}
+  cityProgressNotice(p?'Progresso confirmado · '+p.equipment.filter(e=>e.active).length+' hackers equipados.':'Esta carteira ainda não possui cadastro na Devnet.');
+  renderCurrentMining(p,c);
+  // Balance lookups must never delay or erase the confirmed player state.
+  const tasks=[
+   [async()=>{const accounts=await c.r.getParsedTokenAccountsByOwner(c.owner,{mint:c.mint},'confirmed');return accounts.value.reduce((sum,a)=>sum+BigInt(a.account.data.parsed.info.tokenAmount.amount),0n);},v=>{hcWalletBalance=v;}],
+   [async()=>dexInternal(c,0,{mint:c.mint,personal:dexP(c,enc('personal'),c.player.toBytes())}),v=>{personalHC=v;}],
+   [async()=>dexInternal(c,1,await dexPool(c,1)),v=>{personalUSDI=v;}],
+   [async()=>dexInternal(c,2,null),v=>{personalSOL=v;}]
+  ];
+  await Promise.allSettled(tasks.map(async ([read,write])=>{const value=await boxDeadline(read(),12000,'Consulta de saldo demorou.');if(current()){write(value);paintChainHUD();}}));
+ }catch(err){if(current()){cityProgressNotice('Não foi possível atualizar: '+String(err.message||err)+'. '+(cityChainPlayer?'Último progresso confirmado preservado.':'Toque em Recuperar progresso para tentar novamente.'));paintChainHUD();}}
 }
+
 setInterval(()=>{if(!busy&&!document.hidden&&!body.querySelector('.dex-terminal'))syncWalletCity();},30000);
 body.addEventListener('click',e=>{if(e.target.id==='disconnectWallet'){++cityChainEpoch;personalHC=null;personalUSDI=null;personalSOL=null;hcWalletBalance=null;syncCityActors(null,null);}if(e.target.id==='connectWallet')setTimeout(syncWalletCity,1500);});
 const rarityNames=['Comum','Raro','Épico','Lendário','Mítico'];
 const chainControls=()=>'<div class="actions"><button class="action" data-chain="load">Recuperar progresso</button><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="starter">Receber hacker e laptop inicial grátis</button><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC para carteira</button></div>';
-const chainView=()=>'<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus">Conecte a carteira e recupere o progresso.</p><div id="hcChainDetails"></div>'+chainControls();
+const chainView=()=>{setTimeout(()=>{if(document.getElementById('hcChainDetails')&&connected&&!busy)void syncWalletCity();},0);return '<p>Mineração na Solana Devnet. Nenhum saldo local é resgatável.</p><p id="chainStatus" role="status" aria-live="polite">Consultando progresso…</p><div id="hcChainDetails"></div>'+chainControls();};
 data.chain[1]=chainView;
 data.servers=['Mineração · Solana Devnet',chainView];
 data.inventory=['Inventário · Solana Devnet',()=>'<p>Equipamentos adquiridos na Solana Devnet.</p><h3>Equipamentos individuais</h3><button class="action" data-inventory-load>Consultar inventário na blockchain</button><div id="hcInventoryItems" role="status"></div>'];
@@ -648,7 +668,7 @@ body.addEventListener('click',async e=>{
  const [assignment]=P.findProgramAddressSync([enc('assignment'),fresh.player.toBytes(),Uint8Array.of(slot)],fresh.program);
  if(!confirm('Equipar na posição '+(slot+1)+'? Requer contrato atualizado e taxas Devnet.'))return;
  await send(fresh,'equip_pair',[meta(fresh.owner,true,true),meta(fresh.config),meta(fresh.player,false,true),meta(new P(hs.value),false,true),meta(new P(ls.value),false,true),meta(assignment,false,true),meta(sys())],[Uint8Array.of(slot)]);
- out.textContent='Transação enviada. Consulte novamente o inventário.';
+ await syncWalletCity();out.textContent='Equipamento confirmado. Abra Mineração para consultar a produção.';const go=document.createElement('button');go.className='action';go.textContent='Ver progresso Solana';go.onclick=()=>openPanel('chain');out.append(go);
  }catch(err){out.textContent=err.message;}finally{busy=false;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
@@ -835,7 +855,7 @@ function showChainDetails(p,c){
  const active=p.equipment.map((e,i)=>({...e,i})).filter(e=>e.active);
  const rate=active.reduce((n,e)=>n+BigInt([5,8,12,20,30][e.laptop])*BigInt([100,105,110,120,130][e.hacker])*10000n,0n);
  el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b>'+amount(rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+ (c.paused?'Economia pausada':'Economia ativa')+'</p>'+active.map(e=>'<div class="item">Slot '+e.i+' · Hacker '+rarityNames[e.hacker]+' · Laptop '+rarityNames[e.laptop]+'</div>').join('');
- const tick=()=>{const target=document.getElementById('hcChainEstimate');if(!target||!el.isConnected)return;const elapsed=BigInt(Math.max(0,Math.min(28800,Math.floor(Date.now()/1000)-Number(p.last))));target.textContent=amount(p.pending+(rate*elapsed+p.remainder)/3600n)+' HC';setTimeout(tick,1000);};tick();
+ const estimate=el.querySelector('#hcChainEstimate');const tick=()=>{const target=estimate;if(!target||!target.isConnected||!el.isConnected)return;const elapsed=BigInt(Math.max(0,Math.min(28800,Math.floor(Date.now()/1000)-Number(p.last))));target.textContent=amount(p.pending+(rate*elapsed+p.remainder)/3600n)+' HC';setTimeout(tick,1000);};tick();
 }
 data.properties=['Base · Meus hackers',()=>{const p=cityChainOwner===connected?cityChainPlayer:null;const names=['Comum','Raro','Épico','Lendário','Mítico'];const active=(p?.equipment||[]).map((e,slot)=>({...e,slot})).filter(e=>e.active);return '<h3>Hackers ativos</h3><p>'+ (p?active.length+' de 16 posições ocupadas.':'Conecte a carteira para consultar sua equipe.')+'</p>'+active.map((e,i)=>'<div class="item">Hacker '+(e.slot+1)+' · '+names[e.hacker]+'<strong>Laptop '+names[e.laptop]+'</strong><button class="action" data-action="select:'+i+'">Selecionar</button></div>').join('')+'<div class="actions"><button class="action" data-open="inventory">Gerenciar equipamentos</button><button class="action" data-open="servers">Mineração</button></div>'; }];
 data.profile=['Perfil do Hacker',()=>data.properties[1]()];
@@ -844,7 +864,7 @@ body.addEventListener('click',async e=>{const btn=e.target.closest('[data-team-r
 
 
 
-const oldWallet=data.wallet[1];data.wallet[1]=()=>oldWallet()+`<div class="actions"><button class="action" data-open="chain">Progresso Solana</button>${isCreator()?'<button class="action" data-open="admin">Painel administrativo</button>':''}</div>`;
+const oldWallet=data.wallet[1];data.wallet[1]=()=>`<div class="actions"><button class="action" data-open="chain">Progresso Solana / Mineração</button>${isCreator()?'<button class="action" data-open="admin">Painel administrativo</button>':''}</div>`+oldWallet();
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-hc-faucet]')||busy)return;busy=true;const out=document.getElementById('hcFaucetStatus');
  try{if(!isCreator())throw Error('Acesso restrito.');const c=await context();if(!c.owner.equals(c.admin)||!c.mint.equals(pk('J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua')))throw Error('Somente o mint de teste autorizado.');
@@ -1441,7 +1461,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   invitationOwner=connected;const epoch=++invitationEpoch;
   void presentInvitation(connected,epoch);
  }
- setWalletGate=function(){originalGate();const owner=connected;if(owner!==invitationOwner){invitationOwner=owner;++invitationEpoch;if(inviteDialog?.open)inviteDialog.close();}if(owner&&hasInvite()&&!inviteDialog?.open)queueMicrotask(showInviteAgain);};
+ setWalletGate=function(){originalGate();const owner=connected;void syncWalletCity();if(owner!==invitationOwner){invitationOwner=owner;++invitationEpoch;if(inviteDialog?.open)inviteDialog.close();}if(owner&&hasInvite()&&!inviteDialog?.open)queueMicrotask(showInviteAgain);};
  const previousTeamPanel=data.team[1];
  data.team[1]=()=> (hasInvite()?'<button class="action" data-invite-reopen>Reabrir cadastro por convite</button>':'')+previousTeamPanel();
  const previousChainPanel=data.chain[1];
