@@ -979,7 +979,8 @@ function startBoxPresentation(kind){
  title.textContent='Abrindo '+label;title.setAttribute('aria-live','polite');
  status.setAttribute('role','status');status.style.overflowWrap='anywhere';status.hidden=true;
  close.className='action';close.hidden=true;
- dialog.append(canvas,title,status,close);document.body.append(dialog);dialog.showModal();
+ const gif=document.createElement('img');gif.hidden=true;gif.style.cssText='width:min(100%,380px);max-height:42vh;object-fit:contain';gif.alt=label;
+ dialog.append(canvas,gif,title,status,close);document.body.append(dialog);dialog.showModal();
  dialog.oncancel=e=>{if(close.hidden)e.preventDefault()};
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const start=performance.now();let reward=null,openedAt=null,frame=0,failed=false,rarityArt=null;
@@ -999,7 +1000,7 @@ function startBoxPresentation(kind){
  close.onclick=()=>dialog.close();dialog.onclose=()=>{cancelAnimationFrame(frame);dialog.remove();if(reward)openPanel('inventory')};
  return {onSigning:active=>{status.textContent=active?'Confirme a abertura na carteira.':'';status.hidden=!active},finish:(result,error)=>{
   cancelAnimationFrame(frame);
-  if(result){reward=result;openedAt=performance.now();status.hidden=true;render(openedAt);}
+  if(result){reward=result;failed=true;canvas.hidden=true;gif.hidden=false;gif.alt=result.name;gif.src='assets/caixas/'+(kind===0?'hacker':'notebook')+'-'+['comum','raro','epico','lendario','mitico'][result.rarity]+'.gif';gif.onerror=()=>{gif.hidden=true;};title.textContent='Você ganhou '+result.name+'!';status.hidden=false;status.textContent='Item recebido no inventário.';close.hidden=false;close.textContent='Ir ao inventário';close.focus();}
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
  }};
 }
@@ -1015,9 +1016,12 @@ async function prepareBoxOpening(receipt,randomnessKey,kind){
  if(seed!==view(ra.data).getBigUint64(40,true)||!equal(oracle.data.slice(72,104),ra.data.slice(48,80))||!equal(oracle.data.slice(112,144),ra.data.slice(80,112)))throw Error('Compromisso do oráculo foi alterado; não será realizado um novo sorteio.');
  const open=await dexIx(c,'reveal_box_random',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomnessKey),meta(request),meta(item,false,true),meta(sys())]);
  if(revealSlot>seed)return {c,item,ixs:[open]};
- const {sb,queue}=await boxSdk(c);
- const randomness=new sb.Randomness(queue.program,randomnessKey);
- const ix=await randomness.revealIx(c.owner);
+ const response=await fetch('/api/box-reveal',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({owner:c.owner.toString(),randomness:randomnessKey.toString()})});
+ const result=await response.json();
+ if(!response.ok)throw Error(result.error||'Gateway indisponível; tente a mesma caixa novamente.');
+ if(result.programId!==SB_PID||!Array.isArray(result.keys)||!Array.isArray(result.data)||!result.data.every(n=>Number.isInteger(n)&&n>=0&&n<=255))throw Error('Resposta do oráculo inválida');
+ const ix=new solanaWeb3.TransactionInstruction({programId:pk(result.programId),keys:result.keys.map(k=>meta(pk(k.pubkey),k.isSigner===true,k.isWritable===true)),data:Uint8Array.from(result.data)});
+ if(ix.keys.some(k=>k.isSigner&&!k.pubkey.equals(c.owner)))throw Error('Assinante inesperado');
  return {c,item,ixs:[ix,open]};
 }
 let boxShelfVersion=0;
