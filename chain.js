@@ -43,18 +43,18 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  if(options.confirmedRef!==ref.toBase58()&&!confirm('Registrar conta com afiliado '+ref.toBase58()+'? O vínculo é permanente.'))throw Error('Cadastro cancelado.');
  name='register_referred';keys=[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(refPlayer),meta(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),false,true),meta(sys())];args=[];
  }}
- // Phantom injects priority-fee instructions into unsigned transactions without a
- // compute budget. Set both explicitly before simulation and signing. Keep the
- // byte-for-byte integrity check and submit only to the official Devnet RPC.
- const phantomRegistration=registration&&(provider===window.phantom?.solana||provider.isPhantom===true);
- if(phantomRegistration){
+ // Predefine the compute budget for Phantom and Solflare registration.
+ // Phantom was verified on Devnet; Solflare uses the same defensive preparation.
+ // Preserve strict message integrity and submission to the official Devnet RPC.
+ const walletRegistration=registration?(provider===window.phantom?.solana||provider.isPhantom===true?'Phantom':provider===window.solflare||provider.isSolflare===true?'Solflare':null):null;
+ if(walletRegistration){
   tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:200000}));
   tx.add(solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}));
  }
  tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])}));
  options.progress?.('Simulando '+name+' na Devnet…');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
  if(connected!==c.owner.toBase58()||provider.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira mudou.');options.progress?.('Aguardando assinatura na carteira '+c.owner.toBase58()+'…');const expected=Uint8Array.from(tx.serializeMessage()),expectedBlockhash=tx.recentBlockhash,expectedPrograms=tx.instructions.map(ix=>ix.programId.toBase58());const signed=await provider.signTransaction(tx);if(!equal(expected,signed.serializeMessage())){
-  if(phantomRegistration){const receivedPrograms=signed.instructions?.map(ix=>ix.programId.toBase58())||[];throw Error('Phantom alterou a mensagem; envio bloqueado por segurança. Bloco '+(signed.recentBlockhash===expectedBlockhash?'igual':'alterado')+' | instruções esperadas: '+expectedPrograms.join(', ')+' | recebidas: '+receivedPrograms.join(', '));}
+  if(walletRegistration){const receivedPrograms=signed.instructions?.map(ix=>ix.programId.toBase58())||[];throw Error(walletRegistration+' alterou a mensagem; envio bloqueado por segurança. Bloco '+(signed.recentBlockhash===expectedBlockhash?'igual':'alterado')+' | instruções esperadas: '+expectedPrograms.join(', ')+' | recebidas: '+receivedPrograms.join(', '));}
   throw Error('Mensagem alterada.');
  }options.progress?.('Enviando transação assinada à Devnet…');const signature=await c.r.sendRawTransaction(signed.serialize());options.submitted?.(signature);options.progress?.('Transação enviada. Aguardando confirmação…');const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));if(registeredRef){options.progress?.('Verificando vínculo na blockchain…');await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
 const sys=()=>solanaWeb3.SystemProgram.programId;
