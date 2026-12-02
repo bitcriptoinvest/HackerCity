@@ -127,8 +127,8 @@ function crossingDistance(a){
   return Infinity;
 }
 // Preload directional PNGs; never generate 3D meshes inside the animation loop.
-const trafficFrames=Object.fromEntries(['bike','car'].map(type=>[type,Array.from({length:32},(_,frame)=>{const img=new Image();img.decoding='async';img.src=`assets/sprites/3d-${type}-0-${frame}.png`;if(img.decode)img.decode().catch(()=>{});return img;})]));
 let traffic=true;[2,0,2].forEach((type,j)=>{let a=spawn(true,type);a.paint=0;a.lap=lap;a.progress=-j*22;});
+const trafficFrames=Object.fromEntries(['bike','car'].map(type=>[type,Array.from({length:32},(_,frame)=>{const img=new Image();img.decoding='async';img.src=`assets/sprites/3d-${type}-0-${frame}.png`;if(img.decode)img.decode().catch(()=>{});return img;})]));
 // Foreground vegetation cutouts, sampled from the original scene.
 const trees=[
 {base:281,poly:[[271, 260], [276, 255], [284, 255], [290, 261], [288, 267], [282, 269], [282, 281], [278, 281], [278, 269], [271, 267]]},
