@@ -8,7 +8,8 @@
   "dependencies": {
     "@switchboard-xyz/on-demand": "3.10.1",
     "esbuild": "0.25.12",
-    "esbuild-plugin-polyfill-node": "0.3.0"
+    "esbuild-plugin-polyfill-node": "0.3.0",
+    "sharp": "0.34.5"
   },
   "engines": {
     "node": "22.x"
