@@ -1,0 +1,21 @@
+// Identity formats from Supabase Auth: legacy JSON id and documented provider_id.
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const s=readFileSync(new URL('../multiplayer.js',import.meta.url),'utf8');
+const matcher=s.slice(s.indexOf('function matchesUser('),s.indexOf('async function getClient('));
+const ctx=vm.createContext({validOwner:v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v)});
+vm.runInContext(matcher,ctx);
+const address='434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt',other='4csGxRDSDKzoPkJrFGEPEZegRbTKUzADy5QGeHyPXH56',key='web3:solana:'+address;
+const test=(identity,expected)=>assert.equal(ctx.matchesUser({identities:[identity]},address),expected);
+test({provider:'web3',id:key},true);
+test({provider:'web3',provider_id:key},true);
+test({provider:'web3',identity_data:{sub:key}},true);
+test({provider:'web3',identity_data:{chain:'solana',address}},true);
+test({provider:'web3',id:'web3:solana:'+other},false);
+test({provider:'email',id:key},false);
+test({provider:'web3',id:key,identity_data:{chain:'ethereum'}},false);
+test({provider:'web3',id:key,identity_data:{address:other}},false);
+assert.equal(ctx.matchesUser({user_metadata:{address}},address),false);
+assert.equal(ctx.matchesUser(null,address),false);
+console.log('Web3 identity tests passed');

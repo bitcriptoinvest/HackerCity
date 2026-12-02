@@ -75,14 +75,23 @@ function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
 }
 requestAnimationFrame(draw);
 async function stop(){++generation;ready=false;starting=false;owner=null;lastSent='';clear();const c=channel;channel=null;if(c&&client)try{await client.removeChannel(c);}catch{}}
-function matchesUser(user,address){return !!user?.identities?.some(i=>i.provider==='web3'&&(i.provider_id==='web3:solana:'+address||(i.identity_data?.chain==='solana'&&i.identity_data?.address===address)));}
+function matchesUser(user,address){
+ if(!validOwner(address)||!Array.isArray(user?.identities))return false;
+ const expected='web3:solana:'+address;
+ return user.identities.some(i=>{
+  if(i?.provider!=='web3')return false;
+  const d=i.identity_data||{};
+  if(d.chain&&d.chain!=='solana'||d.address&&d.address!==address)return false;
+  return i.provider_id===expected||i.id===expected||d.sub===expected||(d.chain==='solana'&&d.address===address);
+ });
+}
 async function getClient(){
  if(client)return client;
  if(!clientPromise)clientPromise=(async()=>{
   if(!config.url||!config.key)throw Error('Configuração indisponível');
   const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
   client=createClient(config.url,config.key,{auth:{persistSession:true,storage:sessionStorage,storageKey:'hc-mp-auth-v1',autoRefreshToken:true,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:2}}});
-  client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||(authOwner&&session?.user&&!matchesUser(session.user,authOwner))){authOwner=null;authChecked=null;void stop();}});
+  client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||(authOwner&&Array.isArray(session?.user?.identities)&&session.user.identities.length>0&&!matchesUser(session.user,authOwner))){authOwner=null;authChecked=null;void stop();}});
   return client;
  })().catch(e=>{clientPromise=null;throw e;});
  return clientPromise;
@@ -111,9 +120,15 @@ async function authorize(interactive=false){
    }};
    const response=await c.auth.signInWithWeb3({chain:'solana',wallet,statement:'Autenticar minha carteira no multiplayer HackerCity Devnet. Nenhuma transferencia ou transacao sera autorizada.',options:{url:location.origin+'/',signInWithSolana:{nonce:crypto.randomUUID().replaceAll('-',''),expirationTime:new Date(Date.now()+300000).toISOString()}}});
    if(response.error)throw response.error;
-   user=response.data.user;session=response.data.session;
+   session=response.data.session;
    check();
-   if(!matchesUser(user,p.owner)||!session)throw Error('A identidade autenticada não corresponde à carteira.');
+   if(!session)throw Error('Supabase não retornou uma sessão de login.');
+   // Read the authoritative user profile; a token response may omit identities.
+   const verified=await c.auth.getUser(session.access_token);
+   if(verified.error)throw verified.error;
+   user=verified.data.user;
+   check();
+   if(!matchesUser(user,p.owner))throw Error('A identidade Web3 verificada pelo Supabase não corresponde à carteira conectada.');
   }
   if(local()?.owner!==p.owner)return;
   authOwner=p.owner;await c.realtime.setAuth(session.access_token);

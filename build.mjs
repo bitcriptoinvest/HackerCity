@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 for (const file of ['vehicles-3d.js','app.js','chain.js','chain-config.js','multiplayer.js']) execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
+execFileSync(process.execPath,['tests/multiplayer-identity.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
 await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
