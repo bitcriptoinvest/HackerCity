@@ -85,6 +85,12 @@ function matchesUser(user,address){
   return i.provider_id===expected||i.id===expected||d.sub===expected||(d.chain==='solana'&&d.address===address);
  });
 }
+// Canonical SIWS field ordering, required by strict Phantom message parsers.
+function hcSiwsMessage(address,uri,nonce,issuedAt,expirationTime){
+ const url=new URL(uri);
+ if(!validOwner(address)||url.protocol!=='https:'||!/^[A-Za-z0-9]{8,}$/.test(nonce))throw Error('Dados de autenticação inválidos.');
+ return [url.host+' wants you to sign in with your Solana account:',address,'','Sign in to HackerCity Devnet. No transaction or transfer is authorized.','','URI: '+url.href,'Version: 1','Nonce: '+nonce,'Issued At: '+issuedAt,'Expiration Time: '+expirationTime].join('\n');
+}
 async function getClient(){
  if(client)return client;
  if(!clientPromise)clientPromise=(async()=>{
@@ -118,7 +124,18 @@ async function authorize(interactive=false){
      if(!(signature instanceof Uint8Array)||signature.length!==64)throw Error('Assinatura inválida da carteira.');
      return signature;
    }};
-   const response=await c.auth.signInWithWeb3({chain:'solana',wallet,statement:'Autenticar minha carteira no multiplayer HackerCity Devnet. Nenhuma transferencia ou transacao sera autorizada.',options:{url:location.origin+'/',signInWithSolana:{nonce:crypto.randomUUID().replaceAll('-',''),expirationTime:new Date(Date.now()+300000).toISOString()}}});
+   const uri=location.origin+'/',nonce=crypto.randomUUID().replaceAll('-',''),issuedAt=new Date().toISOString(),expirationTime=new Date(Date.now()+300000).toISOString();
+   let response;
+   if(activeWalletChoice==='brave'||provider.isBraveWallet){
+    // Preserve the already validated Brave flow.
+    response=await c.auth.signInWithWeb3({chain:'solana',wallet,statement:'Autenticar minha carteira no multiplayer HackerCity Devnet. Nenhuma transferencia ou transacao sera autorizada.',options:{url:uri,signInWithSolana:{nonce,expirationTime}}});
+   }else{
+    // Sign canonical SIWS bytes, then let Supabase verify the exact message and signature.
+    const message=hcSiwsMessage(p.owner,uri,nonce,issuedAt,expirationTime);
+    const signature=await wallet.signMessage(new TextEncoder().encode(message));
+    check();
+    response=await c.auth.signInWithWeb3({chain:'solana',message,signature});
+   }
    if(response.error)throw response.error;
    session=response.data.session;
    check();
