@@ -126,7 +126,7 @@ function crossingDistance(a){
   }
   return Infinity;
 }
-let traffic=true;for(let j=0;j<5;j++){let a=spawn(true,j%2===0?0:2);a.paint=Math.floor(j/2);a.lap=lap;a.progress=-j*22;}
+let traffic=true;[2,0,2].forEach((type,j)=>{let a=spawn(true,type);a.paint=0;a.lap=lap;a.progress=-j*22;});
 // Foreground vegetation cutouts, sampled from the original scene.
 const trees=[
 {base:281,poly:[[271, 260], [276, 255], [284, 255], [290, 261], [288, 267], [282, 269], [282, 281], [278, 281], [278, 269], [271, 267]]},
