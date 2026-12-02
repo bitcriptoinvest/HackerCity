@@ -260,3 +260,21 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 
 /* Original HackerCity crate artwork. */
 .hc-crate{display:grid;place-items:center;margin:8px auto 12px;max-width:100%}.hc-crate-art{width:min(100%,280px);height:auto;aspect-ratio:1;object-fit:contain;display:block;filter:drop-shadow(0 8px 16px rgba(0,0,0,.28))}
+
+/* HackerCity — consumíveis ilustrados na BASE */
+.hc-consumable-heading{margin:12px 0 6px;font-size:12px;letter-spacing:.04em;color:#b8d9ed}
+.hc-consumable-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;align-items:stretch;margin:4px 0 6px}
+.hc-consumable.action{--hc-glow:#37dce7;display:flex;flex-direction:column;align-items:center;justify-content:space-between;gap:4px;text-align:center;min-width:0;width:100%;margin:0;padding:9px 4px 7px;border:1px solid #36556e;border-radius:11px;background:radial-gradient(ellipse at 50% 35%,#19334b 0%,#0c172b 65%);color:#eaf7ff;white-space:normal;transition:transform .18s,border-color .18s,box-shadow .18s}
+.hc-consumable--violet.action{--hc-glow:#bd8cff}
+.hc-consumable--blue.action{--hc-glow:#4ab6ff}
+.hc-consumable.action img{display:block;width:100%;max-width:112px;height:100px;object-fit:contain;filter:drop-shadow(0 0 8px color-mix(in srgb,var(--hc-glow) 40%,transparent));transition:transform .18s}
+.hc-consumable.action:not(:disabled):hover,.hc-consumable.action:focus-visible{border-color:var(--hc-glow);box-shadow:0 0 15px color-mix(in srgb,var(--hc-glow) 25%,transparent);transform:translateY(-2px)}
+.hc-consumable.action:not(:disabled):hover img{transform:scale(1.05)}
+.hc-consumable-name{font-size:11px;font-weight:700;line-height:1.25}
+.hc-consumable-energy{color:#74e9bc;font-size:11px;line-height:1.2}
+.hc-consumable-price{font-size:12px;color:#eef7ff}
+.hc-consumable-cta{font-size:10px;line-height:1.25;color:var(--hc-glow);padding:4px 0}
+.hc-consumable.action:disabled{opacity:.62;cursor:not-allowed}
+.hc-consumable-note{display:block;color:#91a9bb;margin:0 0 9px;font-size:10px}
+@media(max-width:420px){.hc-consumable-grid{gap:5px}.hc-consumable.action{padding:6px 3px}.hc-consumable.action img{height:74px}.hc-consumable-name,.hc-consumable-energy{font-size:10px}.hc-consumable-price{font-size:11px}}
+@media(prefers-reduced-motion:reduce){.hc-consumable.action,.hc-consumable.action img{transition:none}}
