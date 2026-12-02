@@ -708,13 +708,13 @@ async function syncWalletCity(){
    [async()=>dexInternal(c,2,null),v=>{personalSOL=v;}]
   ];
   await Promise.allSettled(tasks.map(async ([read,write])=>{const value=await boxDeadline(read(),12000,'Consulta de saldo demorou.');if(current()){write(value);paintChainHUD();}}));
- }catch(err){if(current()){console.warn('Atualização do progresso:',err);cityProgressNotice('Não foi possível atualizar. '+(cityChainPlayer?'Seu último progresso confirmado foi preservado.':'Tente recuperar seu progresso.'));paintChainHUD();}}
+ }catch(err){if(current()){console.warn('Atualização do progresso:',err);cityProgressNotice('Não foi possível atualizar. '+(cityChainPlayer?'Seu último progresso confirmado foi preservado.':'A atualização será tentada novamente.'));paintChainHUD();}}
 }
 
 setInterval(()=>{if(!busy&&!document.hidden&&!body.querySelector('.dex-terminal'))syncWalletCity();},30000);
 body.addEventListener('click',e=>{if(e.target.id==='disconnectWallet'){++cityChainEpoch;personalHC=null;personalUSDI=null;personalSOL=null;hcWalletBalance=null;syncCityActors(null,null);}if(e.target.id==='connectWallet')setTimeout(syncWalletCity,1500);});
 const rarityNames=['Comum','Raro','Épico','Lendário','Mítico'];
-const chainControls=()=>'<section class="hc-menu-card"><h3>Minha produção</h3><div class="actions"><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC</button></div><small class="muted">Taxa de 2% na colheita e no saque.</small></section><div class="actions"><button class="action" data-open="inventory">Equipamentos</button><button class="action" data-open="shop">Expandir base</button></div><details class="hc-menu-card hc-menu-details"'+(!cityChainPlayer?' open':'')+'><summary>Cadastro e recuperação</summary><div class="actions"><button class="action" data-chain="register">Criar conta</button><button class="action" data-chain="starter">Receber kit inicial grátis</button><button class="action" data-chain="laboratories">Ativar / recuperar laboratório</button><button class="action hc-quiet" data-chain="load">↻ Recuperar progresso</button></div></details>';
+const chainControls=()=>'<section class="hc-menu-card"><h3>Minha produção</h3><div class="actions"><button class="action harvest-button" data-chain="harvest">COLHER HC</button><button class="action" data-chain="claim">Sacar HC</button></div><small class="muted">Taxa de 2% na colheita e no saque.</small></section><div class="actions"><button class="action" data-open="inventory">Equipamentos</button><button class="action" data-open="shop">Expandir base</button></div>';
 const chainView=()=>{setTimeout(()=>{if(document.getElementById('hcChainDetails')&&connected&&!busy)void syncWalletCity();},0);return '<p>Produção com ativos de teste, sem valor real.</p><p id="chainStatus" role="status" aria-live="polite">Consultando progresso…</p><div id="hcChainDetails"></div>'+chainControls();};
 data.chain[1]=chainView;
 data.servers=['Mineração · Solana Devnet',chainView];
@@ -982,7 +982,7 @@ function miningProjection(p,now=Math.floor(Date.now()/1000)){
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;const v=miningProjection(p);
  el.innerHTML='<div class="stats"><div class="stat"><small>Produção HC/h</small><b id="hcCurrentRate">'+amount(v.rate)+'</b></div><div class="stat"><small>HC colhido</small><b>'+amount(p.hc)+'</b></div><div class="stat"><small>Estimativa pendente</small><b id="hcChainEstimate">—</b></div></div><p>'+(c.paused?'Economia pausada':'Economia ativa')+' · '+v.slots.length+' / '+(p.capacity??16)+' slots · Bônus +'+v.bonus/100+'%</p>'+v.slots.map(e=>'<div class="item">Slot '+(e.i+1)+' · Hacker '+rarityNames[e.hacker]+' · Notebook '+rarityNames[e.laptop]+' · '+(e.running?'Minerando':e.resting?'Na BASE':'Parado')+'</div>').join('')+'<button class="action" data-open="properties">Energia e manutenção na BASE</button>';
- const estimate=el.querySelector('#hcChainEstimate'),rate=el.querySelector('#hcCurrentRate');const tick=()=>{if(!estimate?.isConnected)return;const v=miningProjection(p);estimate.textContent=amount(v.pending)+' HC';rate.textContent=amount(v.rate);setTimeout(tick,1000);};tick();
+ el.querySelector('[data-open="properties"]').onclick=()=>openPanel('properties');const estimate=el.querySelector('#hcChainEstimate'),rate=el.querySelector('#hcCurrentRate');const tick=()=>{if(!estimate?.isConnected)return;const v=miningProjection(p);estimate.textContent=amount(v.pending)+' HC';rate.textContent=amount(v.rate);setTimeout(tick,1000);};tick();
 }
 const hcConsumables=[
  {name:'Energético Hacker',image:'energetico',energy:25,price:'102',tone:'cyan'},
@@ -1070,7 +1070,7 @@ body.addEventListener('click',async e=>{
  const n=await load({...c,owner,player});if(!n?.equipment[slot]?.active||n.equipment[slot].hacker!==hacker||n.equipment[slot].laptop!==laptop)throw Error('Conferir transação '+sig);out.textContent='Equipamento confirmado: '+sig;
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-async function run(action,item){if(busy)return;beginBusy("Mineração / cadastro");try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='laboratories'){if(!p)throw Error('Cadastre a carteira primeiro.');await laboratoryMetas(c);}else if(action==='starter'){if(!p||c.paused)throw Error('Crie sua conta e aguarde a economia ativa.');if(p.equipment.some(e=>e.active))throw Error('Você já possui equipamento.');const [starter]=solanaWeb3.PublicKey.findProgramAddressSync([enc('starter'),c.config.toBytes(),c.owner.toBytes()],c.program);if(await c.r.getAccountInfo(starter))throw Error('Benefício inicial já recebido.');if(!confirm('Receber equipamento inicial gratuito na Devnet? Apenas custos de rede e aluguel da conta. Requer atualização do programa.'))return;await send(c,'claim_starter',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(starter,false,true),meta(sys()),...await laboratoryMetas(c,true)]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true),...await laboratoryMetas(c)]);else{const i=premiumCatalog.indexOf(item);if(i<0||(i!==6&&p.premium[i]))throw Error('Item inválido ou já adquirido.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys()),...await premiumBonusMetas(c)],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');openPanel('chain');const el=document.getElementById('chainStatus');el.textContent=p?`HC colhido: ${amount(p.hc)} | HC pendente registrado: ${amount(p.pending)} | Equipamentos ativos: ${p.equipment.filter(e=>e.active).length} | Compras: ${p.premium.map((n,i)=>premiumCatalog[i][1]+': '+n).join(' · ')}`:'Nenhuma conta registrada.';showChainDetails(p,c);syncCityActors(p,c.owner.toString());}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
+async function run(action,item){if(busy)return;beginBusy("Mineração / cadastro");try{const c=await context();let p=await load(c);if(action==='register'&&!p){await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())]);}else if(action==='laboratories'){if(!p)throw Error('Cadastre a carteira primeiro.');await laboratoryMetas(c);}else if(action==='starter'){if(!p||c.paused)throw Error('Crie sua conta e aguarde a economia ativa.');if(p.equipment.some(e=>e.active))throw Error('Você já possui equipamento.');const [starter]=solanaWeb3.PublicKey.findProgramAddressSync([enc('starter'),c.config.toBytes(),c.owner.toBytes()],c.program);if(await c.r.getAccountInfo(starter))throw Error('Benefício inicial já recebido.');if(!confirm('Receber equipamento inicial gratuito na Devnet? Apenas custos de rede e aluguel da conta. Requer atualização do programa.'))return;await send(c,'claim_starter',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(starter,false,true),meta(sys()),...await laboratoryMetas(c,true)]);}else if(action==='claim'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');await claimHC(c);}else if(action==='harvest'||action==='purchase'){if(!p||c.paused)throw Error('Conta ausente ou contrato pausado.');if(action==='harvest')await send(c,'harvest',[meta(c.owner,true),meta(c.config),meta(c.player,false,true),...await laboratoryMetas(c)]);else{const i=premiumCatalog.indexOf(item);if(i<0||(i!==6&&p.premium[i]))throw Error('Item inválido ou já adquirido.');if(!confirm('Compra exclusivamente Devnet: '+solFmt(item[2]*1.02)+' (inclui 2% de taxa do jogo) + taxas de rede e aluguel.'))return;const order=crypto.getRandomValues(new Uint8Array(8));const [receipt]=solanaWeb3.PublicKey.findProgramAddressSync([enc('receipt'),c.config.toBytes(),c.owner.toBytes(),order],c.program);await send(c,'purchase',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(c.buyback,false,true),meta(c.treasury,false,true),meta(receipt,false,true),meta(sys()),...await premiumBonusMetas(c)],[i,...order]);}}p=await load(c);if(connected!==c.owner.toString())throw Error('Carteira mudou; consulte novamente.');syncCityActors(p,c.owner.toString());openPanel(body.dataset.panel==='servers'?'servers':'chain');const el=document.getElementById('chainStatus');el.textContent=p?'Progresso atualizado.':'Nenhuma conta registrada.';showChainDetails(p,c);}catch(e){const status=document.getElementById('chainStatus');if(status)status.textContent=e.message;toast(e.message);}finally{busy=false;}}
 body.addEventListener('click',e=>{const a=e.target.closest('[data-chain]')?.dataset.chain;if(a)run(a);});
 // Disable the legacy direct transfers and local ownership checks for purchases.
 const oldAct=act;act=function(a){if(a.startsWith('premium:')){const item=premiumCatalog.find(p=>p[0]===a.split(':')[1]);if(item)hcPremiumPurchase(item);return;}if(a.startsWith('select:'))return oldAct(a);toast('Ação de demonstração desativada na economia Devnet.');};
@@ -1617,80 +1617,132 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    catch(err){if(out.isConnected)out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
  });
 
- // Invite onboarding is retryable; the actual purchase/registration still needs wallet consent.
- let invitationEpoch=0,invitationOwner=null,inviteDialog=null;
+ // Registration and starter kit are prepared at wallet login. All new accounts
+ // are initialized atomically; the on-chain StarterReceipt prevents repeat grants.
+ let loginOwner=null,loginEpoch=0,loginDialog=null,loginComplete=null;
  const originalGate=setWalletGate;
- function showInviteAgain(){
-  if(!connected||!hasInvite()||inviteDialog?.open)return;
-  invitationOwner=connected;const epoch=++invitationEpoch;
-  void presentInvitation(connected,epoch);
+ function loginCurrent(owner,epoch){return epoch===loginEpoch&&connected===owner&&walletPublicKey(walletProvider()?.publicKey)===owner;}
+ function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;originalGate();void syncWalletCity();}
+ async function loginPlan(c){
+  const p=await boxDeadline(load(c),15000,'Não foi possível verificar seu cadastro.');
+  const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player,false,true),system=meta(sys()),lab=laboratoryKey(c),bonus=bonusKey(c),cycle=cycleKey(c),shop=dexP(c,enc('shop'),c.player.toBytes()),starter=dexP(c,enc('starter'),c.config.toBytes(),c.owner.toBytes());
+  let receipt=null,ref=null;const ixs=[],sizes=[];
+  if(p&&!p.equipment.some(e=>e.active)){
+   receipt=await boxDeadline(c.r.getAccountInfo(starter,'confirmed'),15000,'Não foi possível verificar o kit inicial.');
+   if(receipt&&(!receipt.owner.equals(c.program)||receipt.data.length!==40||!equal(receipt.data.slice(0,8),await disc('account:StarterReceipt'))||!pk(receipt.data.slice(8,40)).equals(c.owner)))throw Error('Registro do kit inicial inválido.');
+  }
+  const kit=!p||(!p.equipment.some(e=>e.active)&&!receipt);
+  const needLab=!p||p.labs===null,needBonus=!p||!p.bonuses,needCycle=!p||!p.cycle;
+  if(p&&!kit&&!needLab&&!needBonus&&!needCycle)return {p,ixs,sizes,kit:false,ref:null};
+  if(c.paused&&kit)throw Error('Cadastro e kit inicial temporariamente indisponíveis. Tente novamente quando a economia estiver ativa.');
+  if(!(await laboratoryMode(c))||!(await cycleMode(c)))throw Error('O cadastro inicial ainda não está disponível nesta versão.');
+  if(!p){
+   if(hasInvite()){
+    if(!incomingInvite)throw Error('Convite incompleto. Abra o link original.');
+    ref=pk(incomingInvite);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
+    const refPlayer=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes()),account=await c.r.getAccountInfo(refPlayer,'confirmed');
+    if(!account||!account.owner.equals(c.program)||account.data.length!==180||!equal(account.data.slice(0,8),await disc('account:Player'))||!pk(account.data.slice(8,40)).equals(ref)||!pk(account.data.slice(40,72)).equals(c.config))throw Error('Convite inválido. O indicador precisa ter conta no jogo.');
+    ixs.push(await dexIx(c,'register_referred',[owner,config,player,meta(refPlayer),meta(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),false,true),system]));sizes.push(180,72);
+   }else{ixs.push(await dexIx(c,'register_player',[owner,config,player,system]));sizes.push(180);}
+  }
+  if(needLab){ixs.push(await dexIx(c,'initialize_laboratories',[owner,config,player,meta(shop),meta(lab,false,true),system]));sizes.push(33);}
+  if(needBonus){ixs.push(await dexIx(c,'initialize_mining_bonuses',[owner,config,player,meta(lab),meta(shop),meta(bonus,false,true),system]));sizes.push(20);}
+  if(needCycle){ixs.push(await dexIx(c,'initialize_mining_cycle',[owner,config,player,meta(lab),meta(bonus),meta(cycle,false,true),system]));sizes.push(224);}
+  if(kit){ixs.push(await dexIx(c,'claim_starter',[owner,config,player,meta(starter,false,true),system,meta(lab,false,true),meta(bonus),meta(cycle,false,true)]));sizes.push(40);}
+  return {p,ixs,sizes,kit,ref};
  }
- setWalletGate=function(){originalGate();const owner=connected;void syncWalletCity();if(owner!==invitationOwner){invitationOwner=owner;++invitationEpoch;if(inviteDialog?.open)inviteDialog.close();}if(owner&&hasInvite()&&!inviteDialog?.open)queueMicrotask(showInviteAgain);};
- const previousTeamPanel=data.team[1];
- data.team[1]=()=> (hasInvite()?'<button class="action" data-invite-reopen>Reabrir cadastro por convite</button>':'')+previousTeamPanel();
- const previousChainPanel=data.chain[1];
- data.chain[1]=()=> (hasInvite()?'<button class="action" data-invite-reopen>Reabrir cadastro por convite</button>':'')+previousChainPanel();
- body.addEventListener('click',e=>{if(e.target.closest('[data-invite-reopen]'))showInviteAgain();});
- async function presentInvitation(owner,epoch){
-  const current=()=>epoch===invitationEpoch&&connected===owner&&walletProvider()?.publicKey?.toString()===owner;
+ async function loginTransaction(c,plan){
+  const latest=await boxDeadline(c.r.getLatestBlockhash('confirmed'),15000,'A rede está indisponível.');
+  const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs);
+  return {latest,tx};
+ }
+ function showLogin(){
+  const owner=connected;if(!owner||loginDialog?.open||loginComplete===owner)return;
+  const epoch=++loginEpoch;void presentLogin(owner,epoch);
+ }
+ setWalletGate=function(){
+  originalGate();const owner=connected;
+  if(owner!==loginOwner){loginOwner=owner;loginComplete=null;++loginEpoch;if(loginDialog?.open)loginDialog.close();}
+  if(!owner){void syncWalletCity();return;}
+  if(loginComplete!==owner){
+   const game=document.querySelector('main.game');if(game){game.inert=true;game.setAttribute('aria-hidden','true');}
+   modal.inert=true;modal.hidden=true;queueMicrotask(showLogin);
+  }else void syncWalletCity();
+ };
+ async function presentLogin(owner,epoch){
+  const current=()=>loginCurrent(owner,epoch);
   if(!current())return;
-  const dialog=document.createElement('dialog');inviteDialog=dialog;dialog.style.cssText='background:#0b1020;color:white;border:1px solid #7560bb;border-radius:16px;width:min(460px,90vw);overflow-wrap:anywhere';
-  const title=document.createElement('h2'),account=document.createElement('p'),status=document.createElement('p'),register=document.createElement('button'),retry=document.createElement('button'),close=document.createElement('button'),faucet=document.createElement('a'),receipt=document.createElement('p');
-  title.textContent='Cadastro HackerCity · Devnet';account.textContent='Carteira conectada: '+owner+' | Convite: '+(incomingInvite||'incompleto');
-  status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent='Verificando cadastro…';
-  register.className=retry.className=close.className=faucet.className='action';
-  register.textContent='Criar conta e vincular afiliado';register.disabled=true;retry.textContent='Tentar novamente';retry.hidden=true;retry.style.display='none';close.textContent='Voltar ao jogo';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.hidden=true;
-  dialog.append(title,account,status,receipt,register,retry,faucet,close);document.body.append(dialog);
-  dialog.onclose=()=>{dialog.remove();if(inviteDialog===dialog)inviteDialog=null;};close.onclick=()=>dialog.close();
-  try{dialog.showModal();}catch{dialog.setAttribute('open','');dialog.style.cssText+=';position:fixed;top:12%;left:50%;transform:translateX(-50%);z-index:2147483647;max-height:80vh;overflow:auto;';}
-  let c,ref,ready=false,checking=false,submitted=false;
-  const progress=message=>{if(current()&&dialog.open)status.textContent=message;};
-  const showRetry=(label='Tentar novamente')=>{retry.textContent=label;retry.hidden=false;retry.style.removeProperty('display');};
-  const hideRetry=()=>{retry.hidden=true;retry.style.display='none';};
+  const dialog=document.createElement('dialog');loginDialog=dialog;dialog.className='hc-login-dialog';dialog.style.cssText='background:linear-gradient(145deg,#17293e,#0a1022);color:#effaff;border:1px solid #438ba6;border-radius:16px;width:min(440px,90vw);padding:24px;box-sizing:border-box;overflow-wrap:anywhere';
+  const title=document.createElement('h2'),status=document.createElement('p'),gift=document.createElement('div'),register=document.createElement('button'),retry=document.createElement('button'),close=document.createElement('button'),faucet=document.createElement('a'),receipt=document.createElement('p');
+  title.textContent='Entrando na cidade';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent='Verificando seu cadastro…';
+  gift.style.cssText='display:none;padding:14px;margin:12px 0;border:1px solid #42687e;border-radius:12px;background:#10263a;color:#c7f8ef';
+  gift.textContent='Seu presente inicial: 1 Hacker Comum + 1 Notebook Comum, já equipados.';
+  register.className=retry.className=close.className=faucet.className='action';register.textContent='Começar a jogar';register.style.display='none';retry.textContent='Tentar novamente';retry.style.display='none';close.textContent='Trocar carteira';faucet.textContent='Obter SOL de teste';faucet.href='https://faucet.solana.com/';faucet.target='_blank';faucet.rel='noopener noreferrer';faucet.style.display='none';
+  dialog.append(title,gift,status,receipt,register,retry,faucet,close);document.body.append(dialog);
+  dialog.oncancel=e=>e.preventDefault();
+  dialog.onclose=()=>{dialog.remove();if(loginDialog===dialog)loginDialog=null;};
+  close.onclick=async()=>{if(!current()||busy)return;try{await walletProvider()?.disconnect();}catch{}if(current()){++walletAttempt;activeWallet=null;activeWalletChoice=null;connected=null;setWalletGate();showWalletStatus('Escolha sua carteira para entrar.');}};
+  dialog.showModal();
+  let c,plan,checking=false,submitting=false,pending=null;
+  const say=message=>{if(current()&&dialog.open)status.textContent=message;};
+  const retryVisible=(label='Tentar novamente')=>{retry.textContent=label;retry.style.display='inline-block';};
+  const finish=()=>{if(!current())return;if(hasInvite())clearPendingInvite();finishLogin(owner,epoch);dialog.close();};
   async function verify(){
-   if(checking||!current()||!dialog.open)return;checking=true;ready=false;register.disabled=true;retry.disabled=true;hideRetry();faucet.hidden=true;
+   if(checking||submitting||!current()||!dialog.open)return;checking=true;register.disabled=true;register.style.display='none';retry.style.display='none';faucet.style.display='none';
    try{
-    progress('Consultando contrato e carteira…');c=await context();if(!current()||!dialog.open)return;
-    if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
-    const p=await load(c);if(!current()||!dialog.open)return;
-    if(p){const link=await c.r.getAccountInfo(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),'confirmed');if(!current()||!dialog.open)return;
-     if(link&&link.owner.equals(c.program)&&link.data.length===72&&equal(link.data.slice(0,8),await disc('account:Referral'))&&pk(link.data.slice(8,40)).equals(c.owner)){
-      const actual=pk(link.data.slice(40,72)).toBase58();progress('Conta confirmada. Afiliado registrado: '+actual);if(actual===incomingInvite)clearPendingInvite();
-     }else progress('Esta carteira já possui conta sem afiliado. Não é possível alterar o vínculo.');
-     register.hidden=true;close.textContent='Voltar ao jogo';return;
-    }
-    if(!incomingInvite)throw Error('Link de indicação incompleto. Abra o convite original.');ref=pk(incomingInvite);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
-    const refOwner=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes()),a=await c.r.getAccountInfo(refOwner,'confirmed');
-    if(!a||!a.owner.equals(c.program)||a.data.length!==180||!equal(a.data.slice(0,8),await disc('account:Player'))||!pk(a.data.slice(8,40)).equals(ref)||!pk(a.data.slice(40,72)).equals(c.config))throw Error('Convite inválido: afiliado não cadastrado.');
-    if(c.paused)throw Error('Economia pausada.');
-    const [balance,pr,rr]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),c.r.getMinimumBalanceForRentExemption(72)]);
-    if(!current()||!dialog.open)return;
-    const needed=pr+rr+5000;faucet.hidden=balance>=needed;
-    if(submitted){progress('Transação anterior enviada, mas cadastro ainda não localizado. Verifique a assinatura abaixo antes de tentar novamente.');showRetry('Consultar confirmação');return;}
-    progress('Carteira sem cadastro. Afiliado: '+ref.toBase58()+' | SOL disponível: '+(balance/1e9).toFixed(9)+' | mínimo estimado: '+(needed/1e9).toFixed(9)+(faucet.hidden?' — clique para criar a conta com este vínculo permanente.':' — obtenha SOL Devnet e atualize o saldo.'));
-    ready=faucet.hidden;register.disabled=!ready;if(!ready)showRetry('Atualizar saldo');
-   }catch(err){progress('Falha na verificação: '+String(err.message||err));showRetry();}
-   finally{checking=false;retry.disabled=false;}
+    say('Verificando seu cadastro…');c=await context();
+    if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conecte-se à Solana Devnet.');
+    plan=await loginPlan(c);if(!current())return;
+    if(!plan.ixs.length){finish();return;}
+    if(pending){const result=await c.r.getSignatureStatuses([pending.signature],{searchTransactionHistory:true});const value=result.value[0];if(value&&!value.err){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}if(!value&&await c.r.getBlockHeight('confirmed')<=pending.lastValidBlockHeight){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}pending=null;}
+    title.textContent=plan.kit?'Bem-vindo à cidade':'Concluir preparação da conta';gift.style.display=plan.kit?'block':'none';
+    const [{tx},balance,rents]=await Promise.all([loginTransaction(c,plan),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]);
+    const fee=await c.r.getFeeForMessage(tx.compileMessage(),'confirmed');if(!current())return;
+    if(fee.value===null)throw Error('Não foi possível calcular a taxa da rede.');
+    const needed=rents.reduce((a,b)=>a+b,0)+fee.value;
+    const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
+    say((plan.kit?'O kit é gratuito. ':'')+'Custo estimado de rede e criação das contas: '+(needed/1e9).toFixed(6)+' SOL de teste.'+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
+    faucet.style.display=balance<needed?'inline-block':'none';
+    register.style.display=balance>=needed?'inline-block':'none';register.disabled=balance<needed;
+    if(balance<needed)retryVisible('Atualizar saldo');
+   }catch(err){console.warn('Login:',err);say(String(err.message||err));retryVisible();}
+   finally{checking=false;}
   }
   retry.onclick=()=>void verify();
   register.onclick=async()=>{
-   if(!current()||!ready||checking||submitted)return;
-   if(busy){progress('Outra operação em andamento. Tente novamente.');return;}
-   beginBusy("Cadastro por indicação");ready=false;register.disabled=true;retry.disabled=true;hideRetry();close.disabled=true;dialog.oncancel=e=>e.preventDefault();
+   if(checking||submitting||busy||!current()||!plan?.ixs.length||pending)return;
+   submitting=true;beginBusy('Cadastro inicial');register.disabled=true;close.disabled=true;retry.style.display='none';
    try{
-    const selected=ref.toBase58();
-    if(incomingInvite!==selected)throw Error('Convite mudou; reabra o cadastro.');
-    const sig=await send(c,'register_player',[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(sys())],[],{confirmedRef:selected,progress,submitted:signature=>{
-      submitted=true;if(!current()||!dialog.open)return;const a=document.createElement('a');a.href='https://explorer.solana.com/tx/'+signature+'?cluster=devnet';a.target='_blank';a.rel='noopener noreferrer';a.textContent='Transação: '+signature;receipt.replaceChildren(a);
-    }});
-    if(!current()||!dialog.open)return;
-    progress('Cadastro confirmado! Afiliado registrado: '+selected);register.hidden=true;close.textContent='Começar a jogar';void syncWalletCity();
-   }catch(err){progress('Falha no cadastro: '+String(err.message||err)+(submitted?' — transação enviada: verifique a assinatura e consulte a confirmação.':' — tente novamente.'));showRetry(submitted?'Consultar confirmação':'Tentar novamente');}
-   finally{busy=false;retry.disabled=false;close.disabled=false;dialog.oncancel=null;}
+    const fresh=await context(),next=await loginPlan(fresh);
+    if(!current())return;
+    if(!next.ixs.length){finish();return;}
+    const previousRef=plan.ref?.toBase58()||null,nextRef=next.ref?.toBase58()||null;
+    if(previousRef!==nextRef||!!plan.p!==!!next.p||plan.kit!==next.kit||!equal(plan.sizes,next.sizes))throw Error('O cadastro mudou. Confira novamente antes de autorizar.');
+    const {latest,tx}=await loginTransaction(fresh,next);
+    say('Preparando seu cadastro…');const sim=await boxDeadline(fresh.r.simulateTransaction(tx),20000,'A rede demorou a responder.');
+    if(sim.value.err){console.warn('Simulação do cadastro:',sim.value);throw Error('Não foi possível preparar o cadastro. Verifique o saldo e tente novamente.');}
+    say('Autorize o cadastro na sua carteira.');const signed=await hcSignWallet(tx,fresh.owner);
+    if(!current())return;
+    // Store the signed transaction ID before sending; if delivery is uncertain,
+    // only query its confirmation until the blockhash expires.
+    const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const bytes=signed.signature;if(!bytes)throw Error('Assinatura não recebida.');
+    let n=0n;for(const v of bytes)n=(n<<8n)+BigInt(v);let id='';while(n){id=alphabet[Number(n%58n)]+id;n/=58n;}for(const v of bytes){if(v)break;id='1'+id;}
+    pending={signature:id,lastValidBlockHeight:latest.lastValidBlockHeight};
+    say('Confirmando seu cadastro e os equipamentos…');
+    const signature=await boxDeadline(fresh.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3}),30000,'Envio ainda não confirmado. Verifique a confirmação.');
+    if(signature!==id)throw Error('Verifique a confirmação da transação.');
+    const result=await boxDeadline(fresh.r.confirmTransaction({...latest,signature},'confirmed'),65000,'Cadastro aguardando confirmação.');
+    if(result.value.err)throw Error('O cadastro não foi concluído. Verifique novamente.');
+    if(next.ref)await verifyReferral(fresh,next.ref);
+    const saved=await load(fresh);if(!saved||next.kit&&!saved.equipment.some(e=>e.active))throw Error('Cadastro aguardando confirmação.');
+    if(current()){syncCityActors(saved,owner);finish();}
+   }catch(err){console.warn('Cadastro:',err);say(pending?'Confira a confirmação antes de tentar novamente.':String(err.message||err));retryVisible(pending?'Verificar confirmação':'Tentar novamente');}
+   finally{submitting=false;busy=false;close.disabled=false;}
   };
   await verify();
  }
- if(connected&&hasInvite())queueMicrotask(showInviteAgain);
+ if(connected)queueMicrotask(showLogin);
 
 const hcAutoReads=new WeakMap();
 function hcLoadVisibleMenu(){
