@@ -6,6 +6,28 @@ const remotes=new Map();
 let client=null,channel=null,owner=null,ready=false,starting=false,lastSent='',lastAt=0,generation=0;
 let authOwner=null,authBusy=false,authChecked=null,authError='',clientPromise=null;
 let listSignature='',listNode=null;const SEND_MS=500,RENDER_LAG=650;
+const SPEECH_MS=5000,SPEECH_MAX=100,SPEECH_RANGE=24;
+let speech=null,speechInput=null,speechActor=null,lastSpeechAt=0;
+function speechText(value){return typeof value==='string'?Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\s+/g,' ').trim()).slice(0,SPEECH_MAX).join(''):'';}
+function speechValid(v){return !!v&&typeof v==='object'&&validId(v.id)&&Number.isInteger(v.i)&&v.i>=0&&v.i<24&&typeof v.text==='string'&&v.text.length<=200&&speechText(v.text)===v.text&&v.text.length>0;}
+const speechStyle=document.createElement('style');
+speechStyle.textContent='.hc-speech,.hc-speech-input{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);z-index:12;font:700 12px/1.35 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;max-width:190px;box-sizing:border-box}.hc-speech{width:max-content;white-space:normal;overflow-wrap:anywhere;text-align:center;pointer-events:none;padding:5px 8px;background:#090b1be8;border:1px solid #55dfff;border-radius:5px;box-shadow:0 0 7px #39dcff44}.hc-remote-person .hc-speech{bottom:calc(100% + 18px)}.hc-speech-input{width:170px;max-width:none;background:#0e1023;border:1px solid #39dcff;border-radius:5px;padding:7px;outline:none;pointer-events:auto}.hc-speech-input:focus{box-shadow:0 0 9px #39dcff80}';
+document.head.append(speechStyle);
+function bubble(a,text){if(!a?.el?.isConnected)return;a.el.querySelector('.hc-speech')?.remove();const node=document.createElement('span');node.className='hc-speech';node.textContent=text;a.el.append(node);setTimeout(()=>node.remove(),SPEECH_MS);}
+function closeSpeech(){speechInput?.remove();speechInput=null;speechActor=null;}
+function startSpeech(){
+ if(!ready||!local()||!selected||selected.vehicle||!selected.el.isConnected||!modal.hidden)return;
+ const a=selected,idx=actors.filter(x=>!x.vehicle).indexOf(a);if(idx<0||idx>=24)return;
+ closeSpeech();const input=document.createElement('input');input.type='text';input.className='hc-speech-input';input.placeholder='Digite e pressione Enter';input.setAttribute('aria-label','Mensagem do personagem');input.maxLength=SPEECH_MAX;input.autocomplete='off';
+ a.el.querySelector('.hc-speech')?.remove();speechInput=input;speechActor=a;a.el.append(input);
+ input.addEventListener('pointerdown',e=>e.stopPropagation());input.addEventListener('click',e=>e.stopPropagation());
+ input.addEventListener('blur',()=>{if(speechInput===input)closeSpeech()});
+ input.addEventListener('keydown',e=>{e.stopPropagation();if(e.isComposing)return;if(e.key==='Escape'){e.preventDefault();closeSpeech();return;}if(e.key!=='Enter')return;e.preventDefault();const text=speechText(input.value),now=Date.now();if(!text){closeSpeech();return;}if(now-lastSpeechAt<SPEECH_MS){input.setCustomValidity('Aguarde alguns segundos antes de enviar outra mensagem.');input.reportValidity();return;}if(!ready||local()?.owner!==owner||selected!==a||actors.filter(x=>!x.vehicle)[idx]!==a){closeSpeech();return;}lastSpeechAt=now;speech={id:crypto.randomUUID(),i:idx,text,until:now+SPEECH_MS};closeSpeech();bubble(a,text);});
+ input.addEventListener('input',()=>input.setCustomValidity(''));input.focus({preventScroll:true});
+}
+window.addEventListener('keydown',e=>{if(e.key!=='Enter'||e.repeat||e.isComposing||e.defaultPrevented||e.target?.closest?.('input,textarea,button,select,[contenteditable=true]')||!modal.hidden||!ready||!selected)return;e.preventDefault();e.stopPropagation();startSpeech();},true);
+function receiveSpeech(peer,v){if(!speechValid(v)||peer.lastSpeechId===v.id)return;peer.lastSpeechId=v.id;const now=Date.now();if(now-(peer.lastSpeechAt||0)<SPEECH_MS-500)return;peer.lastSpeechAt=now;const a=peer.hackers.get(v.i);if(!a)return;const near=actors.some(b=>!b.vehicle&&Math.hypot((b.pos[0]-a.x)*1416/864,b.pos[1]-a.y)<=SPEECH_RANGE);if(near)bubble(a,v.text);}
+
 const short=v=>v.slice(0,4)+'…'+v.slice(-4);
 const validOwner=v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
 const rarities=['#a9c1ce','#39aaff','#bb70ff','#ffb340','#ff557d'];
@@ -29,7 +51,7 @@ function count(){if(!ready)return;const unique=new Set([...remotes.values()].map
 function snapshot(){
  const p=local();if(!p)return null;
  const own=actors.filter(a=>!a.vehicle).slice(0,24);
- return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,i%3,p.rarities[i]??0])};
+ return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
 }
 function receive(payload){
  if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>24)return;
@@ -49,6 +71,7 @@ function receive(payload){
   a.samples.push(point);if(a.samples.length>8)a.samples.shift();
  });
  for(const [i,a] of peer.hackers)if(i>=payload.h.length){a.el.remove();peer.hackers.delete(i);}
+ receiveSpeech(peer,payload.speech);
  count();
 }
 // A small playback buffer renders successive network snapshots at display refresh rate.
@@ -74,7 +97,7 @@ function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
  requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
-async function stop(){++generation;ready=false;starting=false;owner=null;lastSent='';clear();const c=channel;channel=null;if(c&&client)try{await client.removeChannel(c);}catch{}}
+async function stop(){closeSpeech();speech=null;lastSpeechAt=0;++generation;ready=false;starting=false;owner=null;lastSent='';clear();const c=channel;channel=null;if(c&&client)try{await client.removeChannel(c);}catch{}}
 function matchesUser(user,address){
  if(!validOwner(address)||!Array.isArray(user?.identities))return false;
  const expected='web3:solana:'+address;
@@ -168,9 +191,10 @@ async function start(p){
   });
  }catch(e){if(g===generation){starting=false;ready=false;authError=String(e.message||e);status('Multiplayer indisponível');}}
 }
-async function send(){if(!ready||!channel)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify(p.h),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;lastSent=text;lastAt=now;try{await channel.send({type:'broadcast',event:'state',payload:p});}catch{}}
+async function send(){if(!ready||!channel)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;lastSent=text;lastAt=now;try{await channel.send({type:'broadcast',event:'state',payload:p});}catch{}}
 let retryAt=0;
 setInterval(async()=>{
+ if(speechInput&&(!ready||selected!==speechActor||!speechActor?.el.isConnected||!modal.hidden))closeSpeech();
  const p=local();
  if(!p){if(owner||channel)await stop();if(!connected){authOwner=null;authChecked=null;}status('Multiplayer: conecte e cadastre');return;}
  if(owner&&owner!==p.owner){await stop();authOwner=null;authChecked=null;}
