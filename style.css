@@ -339,3 +339,21 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 #modalBody #back{background:#111d30;border-color:#384d65;color:#b6c9db;min-height:32px;font-size:11px}
 @media(max-width:480px){#modalBody .hc-menu-card{padding:12px}#modalBody .terminal-heading{padding:13px 11px}#modalBody .terminal-heading h2{font-size:15px}}
 @media(prefers-reduced-motion:reduce){#modalBody[data-panel] .action{transition:none!important}}
+
+/* Compact, responsive player-facing crate selection. */
+#modalBody .hc-box-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#modalBody .hc-box-card{display:flex;flex-direction:column;align-items:center;text-align:center;margin:0;padding:12px;gap:7px;background:radial-gradient(ellipse at 50% 27%,#2c4160,#111c31 70%)}
+#modalBody .hc-box-card .hc-crate{max-width:100%;margin:0}
+#modalBody .hc-box-card .hc-crate-art{width:min(100%,210px)}
+#modalBody .hc-box-card h3{margin:0;font-size:16px}
+#modalBody .hc-box-card small{color:#b4c9df}
+#modalBody .hc-box-card .actions{display:grid;grid-template-columns:1fr;gap:6px;width:100%;margin:4px 0 0}
+#modalBody .hc-box-card .action{margin:0;width:100%}
+#modalBody .hc-rarity-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+#modalBody .hc-rarity-strip>div{border:1px solid color-mix(in srgb,var(--rarity) 45%,#26364a);border-radius:8px;background:#0c1727;padding:8px 2px;text-align:center;min-width:0}
+#modalBody .hc-rarity-strip strong,#modalBody .hc-rarity-strip small{display:block;color:var(--rarity);line-height:1.35}
+#modalBody .hc-rarity-strip strong{font-size:17px}
+#modalBody .hc-rarity-strip small{font-size:10px}
+#modalBody .hc-menu-details>.actions{margin-top:12px}
+#modalBody #hcCommissionHistory a:any-link{color:#e1f6ff}
+@media(max-width:380px){#modalBody .hc-box-grid{grid-template-columns:1fr}#modalBody .hc-rarity-strip small{font-size:8px}}
