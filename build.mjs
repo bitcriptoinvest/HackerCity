@@ -11,7 +11,7 @@ await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
   outfile:'dist/vendor/switchboard.js',bundle:true,format:'esm',platform:'browser',target:'es2022',plugins:[polyfillNode()],logLevel:'info'
 });
-for (const file of ['index.html','vehicles-3d.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
+for (const file of ['index.html','landing.html','vehicles-3d.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
 
 const chainSource = await readFile('chain.js');
 const chainHash = createHash('sha256').update(chainSource).digest('hex').slice(0,16);
