@@ -5,11 +5,12 @@ const id=crypto.randomUUID();
 const remotes=new Map();
 let client=null,channel=null,owner=null,ready=false,starting=false,lastSent='',lastAt=0,generation=0;
 let authOwner=null,authBusy=false,authChecked=null,authError='',clientPromise=null;
+let listSignature='',listNode=null;const SEND_MS=500,RENDER_LAG=650;
 const short=v=>v.slice(0,4)+'…'+v.slice(-4);
 const validOwner=v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
 const rarities=['#a9c1ce','#39aaff','#bb70ff','#ffb340','#ff557d'];
 const validId=v=>typeof v==='string'&&/^[0-9a-f-]{36}$/.test(v);
-function status(message,on=false){badge.textContent='● '+message;badge.classList.toggle('hc-online-active',on);}
+function status(message,on=false){const label='● '+message;if(badge.textContent!==label)badge.textContent=label;badge.classList.toggle('hc-online-active',on);}
 function remove(key){const peer=remotes.get(key);if(peer){for(const a of peer.hackers.values())a.el.remove();remotes.delete(key);}}
 function clear(){for(const key of remotes.keys())remove(key);}
 function local(){const p=window.HC_MULTIPLAYER_PLAYER?.();return p&&validOwner(p.owner)?p:null;}
@@ -17,6 +18,7 @@ function renderList(){
  const list=document.getElementById('hcOnlineList');if(!list)return;
  const wallets=new Map();const p=local();if(p)wallets.set(p.owner,{count:p.rarities.length,local:true});
  for(const v of remotes.values())if(!wallets.has(v.owner))wallets.set(v.owner,{count:v.hackers.size,local:false});
+ const sig=JSON.stringify([ready,authBusy,authOwner,authError,[...wallets]]);if(list===listNode&&sig===listSignature)return;listNode=list;listSignature=sig;
  list.replaceChildren();
  const intro=document.createElement('p');intro.textContent=ready?wallets.size+' jogador(es) nesta cidade · Devnet':'Multiplayer ainda não conectado.';list.append(intro);
  if(!ready&&local()){const b=document.createElement('button');b.type='button';b.className='action';b.textContent=authBusy?'Aguardando autenticação…':authOwner===local()?.owner?'Reconectar cidade':'Autenticar carteira · sem taxa';b.disabled=authBusy;b.onclick=()=>void authorize(true);list.append(b);const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'Assine uma mensagem de login para entrar na cidade compartilhada. Não é uma transação.';list.append(hint);}
@@ -38,27 +40,36 @@ function receive(payload){
  let peer=remotes.get(payload.id);
  if(peer&&peer.owner!==payload.owner){remove(payload.id);peer=null;}
  if(!peer){peer={owner:payload.owner,seen:Date.now(),hackers:new Map()};remotes.set(payload.id,peer);}
- peer.seen=Date.now();
+ peer.seen=Date.now();const received=performance.now();
  payload.h.forEach((h,i)=>{
   let a=peer.hackers.get(i);
-  if(!a){const el=document.createElement('div');el.className='original-actor original-person hc-remote-person';const img=document.createElement('img');img.alt='';const tag=document.createElement('span');tag.className='hc-remote-tag';tag.textContent='Hacker '+short(peer.owner)+(payload.h.length>1?' #'+(i+1):'');el.append(img,tag);document.getElementById('citizens').append(el);a={el,img,tag,x:h[0],y:h[1],phase:0};peer.hackers.set(i,a);}
-  a.tx=h[0];a.ty=h[1];a.dir=h[2];a.moving=h[3];a.sprite=h[4];a.rarity=h[5];
-  if(Math.hypot(a.tx-a.x,a.ty-a.y)>8){a.x=a.tx;a.y=a.ty;}
+  if(!a){const el=document.createElement('div');el.className='original-actor original-person hc-remote-person';const img=document.createElement('img');img.alt='';const tag=document.createElement('span');tag.className='hc-remote-tag';tag.textContent='Hacker '+short(peer.owner)+(payload.h.length>1?' #'+(i+1):'');el.append(img,tag);document.getElementById('citizens').append(el);a={el,img,tag,x:h[0],y:h[1],phase:0,samples:[],lastSprite:null,lastDir:null,lastRarity:null};peer.hackers.set(i,a);}
+  const last=a.samples.at(-1),point={t:received,x:h[0],y:h[1],dir:h[2],moving:h[3],sprite:h[4],rarity:h[5]};
+  if(last&&(received-last.t>2000||Math.hypot(point.x-last.x,point.y-last.y)>10)){a.samples=[];if(!last.moving&&Math.hypot(point.x-last.x,point.y-last.y)<5)a.samples.push({...last,t:received-SEND_MS});}
+  a.samples.push(point);if(a.samples.length>8)a.samples.shift();
  });
  for(const [i,a] of peer.hackers)if(i>=payload.h.length){a.el.remove();peer.hackers.delete(i);}
  count();
 }
+// A small playback buffer renders successive network snapshots at display refresh rate.
 let previous=0;
-function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
+function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;const playback=time-RENDER_LAG;
  for(const peer of remotes.values())for(const a of peer.hackers.values()){
-  const dx=a.tx-a.x,dy=a.ty-a.y,k=Math.min(1,dt*8);a.x+=dx*k;a.y+=dy*k;
-  const moving=a.moving&&Math.hypot(dx,dy)>.015;
-  if(moving)a.phase+=dt*9;
-  const src='assets/sprites/walk'+a.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
-  if(a.img.getAttribute('src')!==src)a.img.src=src;
-  const scale=.65+a.y/100*.65;
-  a.el.style.left=a.x+'%';a.el.style.top=a.y+'%';a.el.style.width=2.6*scale+'%';a.el.style.height=7*scale+'%';a.el.style.zIndex=Math.round(a.y*10);
-  a.img.style.transform='scaleX('+a.dir+')';a.img.style.filter='drop-shadow(0 0 4px '+rarities[a.rarity]+')';
+  const frames=a.samples;if(!frames.length)continue;
+  while(frames.length>2&&frames[1].t<=playback)frames.shift();
+  const p=frames[0],q=frames[1]||p;
+  const f=q.t===p.t?1:Math.max(0,Math.min(1,(playback-p.t)/(q.t-p.t)));
+  const x=p.x+(q.x-p.x)*f,y=p.y+(q.y-p.y)*f;
+  const travelled=Math.hypot((x-a.x)*1416/864,y-a.y);
+  const moving=travelled>.0001||(q.moving===1&&playback<=q.t+150);
+  if(moving)a.phase+=Math.max(travelled*3,dt*6);
+  a.x=x;a.y=y;
+  const state=f<1?p:q,src='assets/sprites/walk'+state.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
+  if(a.lastSprite!==src){a.img.src=src;a.lastSprite=src;}
+  if(a.lastDir!==state.dir){a.img.style.transform='scaleX('+state.dir+')';a.lastDir=state.dir;}
+  if(a.lastRarity!==state.rarity){a.img.style.filter='drop-shadow(0 0 4px '+rarities[state.rarity]+')';a.lastRarity=state.rarity;}
+  const scale=.65+y/100*.65;
+  a.el.style.left=x+'%';a.el.style.top=y+'%';a.el.style.width=2.6*scale+'%';a.el.style.height=7*scale+'%';a.el.style.zIndex=Math.round(y*10);
  }
  requestAnimationFrame(draw);
 }
@@ -135,6 +146,8 @@ setInterval(async()=>{
  if(!ready&&!starting&&!authBusy&&Date.now()>retryAt){retryAt=Date.now()+15000;await stop();await start(p);return;}
  for(const [key,v] of remotes)if(Date.now()-v.seen>22000)remove(key);
  if(ready){count();await send();}
-},500);
+},SEND_MS);
 window.addEventListener('pagehide',()=>{if(channel)void channel.untrack();});
+// Preload the same 24 walk frames used by the city, avoiding stalls when motion starts.
+for(let i=0;i<3;i++)for(let j=0;j<8;j++){const img=new Image();img.src='assets/sprites/walk'+i+'-'+j+'.png';}
 status('Multiplayer: aguardando carteira');
