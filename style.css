@@ -296,3 +296,13 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 
 /* Shared city: remote actors are display-only and never controllable locally. */
 .hc-remote-person{pointer-events:none!important;cursor:default!important}.hc-remote-tag{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);padding:2px 5px;white-space:nowrap;background:#061520e8;border:1px solid #4cdeee88;border-radius:4px;color:#c6fcff;font-size:10px;line-height:1.2;text-shadow:0 1px 2px #000;box-shadow:0 0 7px #36d6e440}.camera-tools #hcOnline{font-size:11px}.camera-tools #hcOnline.hc-online-active{color:#66f0b7;border-color:#66f0b7aa}
+
+/* White referral link and opaque DEX currency menus. */
+#modalBody #hcReferralLink:not(:empty){display:grid;gap:10px;padding:12px;border:1px solid #32516c;border-radius:9px;background:#0a1527}
+#modalBody #hcReferralLink a:any-link{color:#fff!important;text-decoration:underline;text-decoration-color:#fff;text-underline-offset:3px;overflow-wrap:anywhere;font-weight:600}
+#modalBody #hcReferralLink a:hover,#modalBody #hcReferralLink a:focus-visible{color:#fff!important}
+#modalBody #hcReferralLink .action{margin:0}
+#modalBody .dex-terminal select{color-scheme:dark;background-color:#14283d!important;color:#edf7ff!important;cursor:pointer}
+#modalBody .dex-terminal select option,#modalBody .dex-terminal select optgroup{background-color:#14283d!important;color:#edf7ff!important;opacity:1}
+#modalBody .dex-terminal select option:checked{background-color:#23516b!important;color:#fff!important}
+#modalBody .dex-terminal .dex-select select{background-color:#14283d!important;color:#edf7ff!important;min-width:64px}
