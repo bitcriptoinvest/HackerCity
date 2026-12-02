@@ -278,3 +278,18 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .hc-consumable-note{display:block;color:#91a9bb;margin:0 0 9px;font-size:10px}
 @media(max-width:420px){.hc-consumable-grid{gap:5px}.hc-consumable.action{padding:6px 3px}.hc-consumable.action img{height:74px}.hc-consumable-name,.hc-consumable-energy{font-size:10px}.hc-consumable-price{font-size:11px}}
 @media(prefers-reduced-motion:reduce){.hc-consumable.action,.hc-consumable.action img{transition:none}}
+
+/* Illustrated infrastructure and premium items */
+.hc-illustrated-shop{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.hc-shop-card{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px;min-width:0;text-align:center;padding:12px 7px;background:radial-gradient(ellipse at 50% 27%,#223d53,#101b2e 65%);border:1px solid #36536c;border-radius:12px;transition:border-color .18s,box-shadow .18s,transform .18s}
+.hc-shop-card:hover,.hc-shop-card:focus-within{border-color:#50d9ed;box-shadow:0 0 15px #32c9e526}
+.hc-shop-art{display:block;width:100%;max-width:132px;aspect-ratio:1;flex-shrink:0;background-image:url("assets/loja/catalogo.webp");background-size:400% 300%;background-position:var(--hc-art-x) var(--hc-art-y);background-repeat:no-repeat;filter:drop-shadow(0 0 7px #6c9ce84d);transition:transform .18s}
+.hc-shop-card:hover .hc-shop-art{transform:scale(1.06)}
+.hc-shop-card h3{font-size:13px;line-height:1.3;margin:0;color:#e8f7ff}
+.hc-shop-card p{font-size:11px;line-height:1.35;margin:0}
+.hc-shop-card .hc-shop-benefit{color:#74e9bc}
+.hc-shop-card strong{font-size:13px;color:#f2f8ff}
+.hc-shop-card small{font-size:10px;line-height:1.35;color:#94aabc}
+.hc-shop-card .action{margin-top:auto;width:100%;min-width:0;white-space:normal}
+@media(max-width:480px){.hc-illustrated-shop{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.hc-shop-card{padding:9px 5px}.hc-shop-art{max-width:108px}}
+@media(prefers-reduced-motion:reduce){.hc-shop-card,.hc-shop-art{transition:none}}
