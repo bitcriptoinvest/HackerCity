@@ -1,0 +1,92 @@
+// Public Devnet presence only. No token transfers, authority or economic data.
+const config=window.HC_MULTIPLAYER_CONFIG||{};
+const badge=document.getElementById('hcOnline');
+const id=crypto.randomUUID();
+const remotes=new Map();
+let client=null,channel=null,owner=null,ready=false,starting=false,lastSent='',lastAt=0,generation=0;
+const short=v=>v.slice(0,4)+'…'+v.slice(-4);
+const validOwner=v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
+const rarities=['#a9c1ce','#39aaff','#bb70ff','#ffb340','#ff557d'];
+const validId=v=>typeof v==='string'&&/^[0-9a-f-]{36}$/.test(v);
+function status(message,on=false){badge.textContent='● '+message;badge.classList.toggle('hc-online-active',on);}
+function remove(key){const peer=remotes.get(key);if(peer){for(const a of peer.hackers.values())a.el.remove();remotes.delete(key);}}
+function clear(){for(const key of remotes.keys())remove(key);}
+function local(){const p=window.HC_MULTIPLAYER_PLAYER?.();return p&&validOwner(p.owner)?p:null;}
+function renderList(){
+ const list=document.getElementById('hcOnlineList');if(!list)return;
+ const wallets=new Map();const p=local();if(p)wallets.set(p.owner,{count:p.rarities.length,local:true});
+ for(const v of remotes.values())if(!wallets.has(v.owner))wallets.set(v.owner,{count:v.hackers.size,local:false});
+ list.replaceChildren();
+ const intro=document.createElement('p');intro.textContent=ready?wallets.size+' jogador(es) nesta cidade · Devnet':'Multiplayer ainda não conectado.';list.append(intro);
+ for(const [address,v] of wallets){const row=document.createElement('div');row.className='item';const title=document.createElement('span');title.textContent='Hacker '+short(address)+(v.local?' (você)':'');const count=document.createElement('strong');count.textContent=v.count+' hacker(es)';row.append(title,count);list.append(row);}
+}
+badge.onclick=()=>{openPanel('ranking');renderList();};
+function count(){if(!ready)return;const unique=new Set([...remotes.values()].map(v=>v.owner));if(owner)unique.add(owner);status(unique.size+' online',true);renderList();}
+function snapshot(){
+ const p=local();if(!p)return null;
+ const own=actors.filter(a=>!a.vehicle).slice(0,24);
+ return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,i%3,p.rarities[i]??0])};
+}
+function receive(payload){
+ if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>24)return;
+ if(!payload.h.every(h=>Array.isArray(h)&&h.length===6&&Number.isFinite(h[0])&&h[0]>=0&&h[0]<=100&&Number.isFinite(h[1])&&h[1]>=0&&h[1]<=100&&[-1,1].includes(h[2])&&[0,1].includes(h[3])&&[0,1,2].includes(h[4])&&Number.isInteger(h[5])&&h[5]>=0&&h[5]<5))return;
+ // Only show actors near the same legal sidewalk network; never add them to the local owned actor array.
+ if(payload.h.some(h=>!edges.some(([u,v])=>{const a=nodes[u],b=nodes[v],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((h[0]-a[0])*dx+(h[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(h[0]-a[0]-t*dx,h[1]-a[1]-t*dy)<1.2;})))return;
+ if(!remotes.has(payload.id)&&remotes.size>=40)return;
+ let peer=remotes.get(payload.id);
+ if(peer&&peer.owner!==payload.owner){remove(payload.id);peer=null;}
+ if(!peer){peer={owner:payload.owner,seen:Date.now(),hackers:new Map()};remotes.set(payload.id,peer);}
+ peer.seen=Date.now();
+ payload.h.forEach((h,i)=>{
+  let a=peer.hackers.get(i);
+  if(!a){const el=document.createElement('div');el.className='original-actor original-person hc-remote-person';const img=document.createElement('img');img.alt='';const tag=document.createElement('span');tag.className='hc-remote-tag';tag.textContent='Hacker '+short(peer.owner)+(payload.h.length>1?' #'+(i+1):'');el.append(img,tag);document.getElementById('citizens').append(el);a={el,img,tag,x:h[0],y:h[1],phase:0};peer.hackers.set(i,a);}
+  a.tx=h[0];a.ty=h[1];a.dir=h[2];a.moving=h[3];a.sprite=h[4];a.rarity=h[5];
+  if(Math.hypot(a.tx-a.x,a.ty-a.y)>8){a.x=a.tx;a.y=a.ty;}
+ });
+ for(const [i,a] of peer.hackers)if(i>=payload.h.length){a.el.remove();peer.hackers.delete(i);}
+ count();
+}
+let previous=0;
+function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
+ for(const peer of remotes.values())for(const a of peer.hackers.values()){
+  const dx=a.tx-a.x,dy=a.ty-a.y,k=Math.min(1,dt*8);a.x+=dx*k;a.y+=dy*k;
+  const moving=a.moving&&Math.hypot(dx,dy)>.015;
+  if(moving)a.phase+=dt*9;
+  const src='assets/sprites/walk'+a.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
+  if(a.img.getAttribute('src')!==src)a.img.src=src;
+  const scale=.65+a.y/100*.65;
+  a.el.style.left=a.x+'%';a.el.style.top=a.y+'%';a.el.style.width=2.6*scale+'%';a.el.style.height=7*scale+'%';a.el.style.zIndex=Math.round(a.y*10);
+  a.img.style.transform='scaleX('+a.dir+')';a.img.style.filter='drop-shadow(0 0 4px '+rarities[a.rarity]+')';
+ }
+ requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+async function stop(){++generation;ready=false;starting=false;owner=null;lastSent='';clear();const c=channel;channel=null;if(c&&client)try{await client.removeChannel(c);}catch{}}
+async function start(p){
+ if(starting)return;starting=true;const g=++generation;owner=p.owner;status('Conectando multiplayer');
+ try{
+  if(!config.url||!config.key)throw Error('Configuração indisponível');
+  if(!client){const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');client=createClient(config.url,config.key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:2}}});}
+  if(g!==generation)return;
+  const c=client.channel('hackercity-devnet-global-v1',{config:{broadcast:{self:false},presence:{key:id},private:false}});
+  channel=c;
+  c.on('broadcast',{event:'state'},({payload})=>{if(g===generation)receive(payload);});
+  c.on('presence',{event:'sync'},()=>{if(g!==generation)return;const keys=new Set(Object.keys(c.presenceState()));for(const key of remotes.keys())if(!keys.has(key))remove(key);count();});
+  c.subscribe(async state=>{if(g!==generation)return;
+   if(state==='SUBSCRIBED'){ready=true;starting=false;lastSent='';lastAt=0;await c.track({joined:true});if(g===generation){count();await send();}}
+   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(state)){ready=false;starting=false;clear();status('Multiplayer reconectando');}
+  });
+ }catch(e){if(g===generation){starting=false;ready=false;status('Multiplayer indisponível');console.warn('HackerCity Realtime:',e.message);}}
+}
+async function send(){if(!ready||!channel)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify(p.h),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;lastSent=text;lastAt=now;try{await channel.send({type:'broadcast',event:'state',payload:p});}catch{}}
+let retryAt=0;
+setInterval(async()=>{
+ const p=local();
+ if(!p){if(owner||channel)await stop();status('Multiplayer: conecte e cadastre');return;}
+ if(owner!==p.owner){await stop();retryAt=0;await start(p);return;}
+ if(!ready&&!starting&&Date.now()>retryAt){retryAt=Date.now()+15000;await stop();await start(p);return;}
+ for(const [key,v] of remotes)if(Date.now()-v.seen>22000)remove(key);
+ if(ready){count();await send();}
+},500);
+window.addEventListener('pagehide',()=>{if(channel)void channel.untrack();});
+status('Multiplayer: aguardando carteira');

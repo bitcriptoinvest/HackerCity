@@ -662,6 +662,7 @@ function syncCityActors(p,owner){
 }
 let hcWalletBalance=null;
 let personalHC=null,personalSOL=null;
+window.HC_MULTIPLAYER_PLAYER=()=>cityChainOwner===connected&&cityChainPlayer&&connected?{owner:connected,rarities:cityChainPlayer.equipment.filter(e=>e.active).map(e=>e.hacker)}:null;
 function paintChainHUD(){
  const p=cityChainPlayer;
  $('hc').textContent=cityChainOwner===connected&&connected&&personalHC!==null?amount(personalHC):'—';

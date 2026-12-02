@@ -293,3 +293,6 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .hc-shop-card .action{margin-top:auto;width:100%;min-width:0;white-space:normal}
 @media(max-width:480px){.hc-illustrated-shop{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.hc-shop-card{padding:9px 5px}.hc-shop-art{max-width:108px}}
 @media(prefers-reduced-motion:reduce){.hc-shop-card,.hc-shop-art{transition:none}}
+
+/* Shared city: remote actors are display-only and never controllable locally. */
+.hc-remote-person{pointer-events:none!important;cursor:default!important}.hc-remote-tag{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);padding:2px 5px;white-space:nowrap;background:#061520e8;border:1px solid #4cdeee88;border-radius:4px;color:#c6fcff;font-size:10px;line-height:1.2;text-shadow:0 1px 2px #000;box-shadow:0 0 7px #36d6e440}.camera-tools #hcOnline{font-size:11px}.camera-tools #hcOnline.hc-online-active{color:#66f0b7;border-color:#66f0b7aa}
