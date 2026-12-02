@@ -1651,10 +1651,34 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   if(kit){ixs.push(await dexIx(c,'claim_starter',[owner,config,player,meta(starter,false,true),system,meta(lab,false,true),meta(bonus),meta(cycle,false,true)]));sizes.push(40);}
   return {p,ixs,sizes,kit,ref};
  }
- async function loginTransaction(c,plan){
+ // Keep the same wallet-specific transaction formats used by the box flow.
+ function loginWalletFormat(kind){return kind==='brave'?'v0':'legacy';}
+ function loginSignatureId(signed){
+  const bytes=typeof signed.serializeMessage==='function'?signed.signature:signed.signatures?.[0];
+  if(!bytes||bytes.length!==64||!bytes.some(Boolean))throw Error('Assinatura não recebida.');
+  const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+  let n=0n;for(const v of bytes)n=(n<<8n)+BigInt(v);let id='';while(n){id=alphabet[Number(n%58n)]+id;n/=58n;}for(const v of bytes){if(v)break;id='1'+id;}
+  return id;
+ }
+ async function loginTransaction(c,plan,provider=walletProvider()){
+  hcWalletAssert(provider,c.owner);
   const latest=await boxDeadline(c.r.getLatestBlockhash('confirmed'),15000,'A rede está indisponível.');
-  const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs);
-  return {latest,tx};
+  const format=loginWalletFormat(hcWalletKind(provider));
+  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
+  const tx=format==='v0'?new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message()):new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
+  return {latest,tx,format,message:format==='v0'?tx.message:tx.compileMessage()};
+ }
+ const loginPendingCache=new Map();
+ function loginPendingKey(owner){return 'hc-login-pending:'+cfg.program+':'+cfg.config+':'+owner;}
+ function readLoginPending(owner){
+  const key=loginPendingKey(owner);let value=loginPendingCache.get(key);
+  if(!value)try{value=JSON.parse(sessionStorage.getItem(key)||'null');}catch{}
+  return value&&/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(value.signature)&&Number.isSafeInteger(value.lastValidBlockHeight)?value:null;
+ }
+ function writeLoginPending(owner,value){
+  const key=loginPendingKey(owner);
+  if(value)loginPendingCache.set(key,value);else loginPendingCache.delete(key);
+  try{if(value)sessionStorage.setItem(key,JSON.stringify(value));else sessionStorage.removeItem(key);}catch{}
  }
  function showLogin(){
   const owner=connected;if(!owner||loginDialog?.open||loginComplete===owner)return;
@@ -1683,21 +1707,22 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   dialog.onclose=()=>{dialog.remove();if(loginDialog===dialog)loginDialog=null;};
   close.onclick=async()=>{if(!current()||busy)return;try{await walletProvider()?.disconnect();}catch{}if(current()){++walletAttempt;activeWallet=null;activeWalletChoice=null;connected=null;setWalletGate();showWalletStatus('Escolha sua carteira para entrar.');}};
   dialog.showModal();
-  let c,plan,checking=false,submitting=false,pending=null;
+  const provider=walletProvider();const walletName=hcWalletLabel(provider);
+  let c,plan,checking=false,submitting=false,pending=readLoginPending(owner);
   const say=message=>{if(current()&&dialog.open)status.textContent=message;};
   const retryVisible=(label='Tentar novamente')=>{retry.textContent=label;retry.style.display='inline-block';};
-  const finish=()=>{if(!current())return;if(hasInvite())clearPendingInvite();finishLogin(owner,epoch);dialog.close();};
+  const finish=()=>{if(!current())return;writeLoginPending(owner,null);if(hasInvite())clearPendingInvite();finishLogin(owner,epoch);dialog.close();};
   async function verify(){
    if(checking||submitting||!current()||!dialog.open)return;checking=true;register.disabled=true;register.style.display='none';retry.style.display='none';faucet.style.display='none';
    try{
     say('Verificando seu cadastro…');c=await context();
     if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conecte-se à Solana Devnet.');
     plan=await loginPlan(c);if(!current())return;
-    if(!plan.ixs.length){finish();return;}
-    if(pending){const result=await c.r.getSignatureStatuses([pending.signature],{searchTransactionHistory:true});const value=result.value[0];if(value&&!value.err){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}if(!value&&await c.r.getBlockHeight('confirmed')<=pending.lastValidBlockHeight){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}pending=null;}
+    if(!plan.ixs.length){if(pending?.ref)await verifyReferral(c,pk(pending.ref));if(current()){syncCityActors(plan.p,owner);finish();}return;}
+    if(pending){const result=await boxDeadline(c.r.getSignatureStatuses([pending.signature],{searchTransactionHistory:true}),15000,'Não foi possível verificar a confirmação.');const value=result.value[0];if(value&&!value.err){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}if(!value&&await boxDeadline(c.r.getBlockHeight('confirmed'),15000,'Não foi possível verificar a rede.')<=pending.lastValidBlockHeight){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}pending=null;writeLoginPending(owner,null);}
     title.textContent=plan.kit?'Bem-vindo à cidade':'Concluir preparação da conta';gift.style.display=plan.kit?'block':'none';
-    const [{tx},balance,rents]=await Promise.all([loginTransaction(c,plan),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]);
-    const fee=await c.r.getFeeForMessage(tx.compileMessage(),'confirmed');if(!current())return;
+    const [{message},balance,rents]=await Promise.all([loginTransaction(c,plan,provider),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]);
+    const fee=await c.r.getFeeForMessage(message,'confirmed');if(!current())return;
     if(fee.value===null)throw Error('Não foi possível calcular a taxa da rede.');
     const needed=rents.reduce((a,b)=>a+b,0)+fee.value;
     const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
@@ -1718,17 +1743,15 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     if(!next.ixs.length){finish();return;}
     const previousRef=plan.ref?.toBase58()||null,nextRef=next.ref?.toBase58()||null;
     if(previousRef!==nextRef||!!plan.p!==!!next.p||plan.kit!==next.kit||!equal(plan.sizes,next.sizes))throw Error('O cadastro mudou. Confira novamente antes de autorizar.');
-    const {latest,tx}=await loginTransaction(fresh,next);
-    say('Preparando seu cadastro…');const sim=await boxDeadline(fresh.r.simulateTransaction(tx),20000,'A rede demorou a responder.');
+    const {latest,tx,format}=await loginTransaction(fresh,next,provider);
+    say('Preparando seu cadastro…');const sim=await boxDeadline(format==='v0'?fresh.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}):fresh.r.simulateTransaction(tx),20000,'A rede demorou a responder.');
     if(sim.value.err){console.warn('Simulação do cadastro:',sim.value);throw Error('Não foi possível preparar o cadastro. Verifique o saldo e tente novamente.');}
-    say('Autorize o cadastro na sua carteira.');const signed=await hcSignWallet(tx,fresh.owner);
+    say('Autorize o cadastro na '+walletName+'.');const signed=await hcSignWallet(tx,fresh.owner,provider);
     if(!current())return;
     // Store the signed transaction ID before sending; if delivery is uncertain,
     // only query its confirmation until the blockhash expires.
-    const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
-    const bytes=signed.signature;if(!bytes)throw Error('Assinatura não recebida.');
-    let n=0n;for(const v of bytes)n=(n<<8n)+BigInt(v);let id='';while(n){id=alphabet[Number(n%58n)]+id;n/=58n;}for(const v of bytes){if(v)break;id='1'+id;}
-    pending={signature:id,lastValidBlockHeight:latest.lastValidBlockHeight};
+    const id=loginSignatureId(signed);
+    pending={signature:id,lastValidBlockHeight:latest.lastValidBlockHeight,ref:next.ref?.toBase58()||null};writeLoginPending(owner,pending);
     say('Confirmando seu cadastro e os equipamentos…');
     const signature=await boxDeadline(fresh.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3}),30000,'Envio ainda não confirmado. Verifique a confirmação.');
     if(signature!==id)throw Error('Verifique a confirmação da transação.');
@@ -1737,7 +1760,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     if(next.ref)await verifyReferral(fresh,next.ref);
     const saved=await load(fresh);if(!saved||next.kit&&!saved.equipment.some(e=>e.active))throw Error('Cadastro aguardando confirmação.');
     if(current()){syncCityActors(saved,owner);finish();}
-   }catch(err){console.warn('Cadastro:',err);say(pending?'Confira a confirmação antes de tentar novamente.':String(err.message||err));retryVisible(pending?'Verificar confirmação':'Tentar novamente');}
+   }catch(err){console.warn('Cadastro:',err);say(pending?'Confira a confirmação antes de tentar novamente.':(err?.code===4001||/reject|declin|recus|cancel/i.test(String(err.message||err)))?'Autorização cancelada. Nenhum cadastro enviado nesta tentativa.':String(err.message||err));retryVisible(pending?'Verificar confirmação':'Tentar novamente');}
    finally{submitting=false;busy=false;close.disabled=false;}
   };
   await verify();
