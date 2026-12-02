@@ -306,3 +306,36 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 #modalBody .dex-terminal select option,#modalBody .dex-terminal select optgroup{background-color:#14283d!important;color:#edf7ff!important;opacity:1}
 #modalBody .dex-terminal select option:checked{background-color:#23516b!important;color:#fff!important}
 #modalBody .dex-terminal .dex-select select{background-color:#14283d!important;color:#edf7ff!important;min-width:64px}
+
+/* Refined CyberCity menu hierarchy; keep all transaction controls explicit. */
+#modalBody[data-panel]{--term-border:#304561;--menu-accent:#6be8f5}
+.modal{border-color:#476c90;border-radius:18px;background:radial-gradient(ellipse at top right,#39235140,transparent 42%),linear-gradient(150deg,#111d35,#090e20 75%);box-shadow:0 22px 80px #000b,0 0 24px #40c8e51c}
+.modal h1{font-size:clamp(21px,4vw,28px);letter-spacing:-.025em}
+#modalBody .terminal-heading{position:relative;overflow:hidden;border:1px solid #49648a;background:radial-gradient(ellipse at 100% 0,#65328a52,transparent 70%),linear-gradient(115deg,#153547,#151a35);padding:19px 17px}
+#modalBody .terminal-heading:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:linear-gradient(#63e8f2,#ae75ef)}
+#modalBody .terminal-heading small{font-weight:800;letter-spacing:.13em}
+#modalBody .terminal-heading h2{font-size:18px}
+#modalBody[data-panel] .action:not(.hc-consumable){transition:background .16s,border-color .16s,box-shadow .16s,transform .16s;font-weight:650}
+#modalBody[data-panel] .action:not(:disabled):hover{border-color:#72dcea;box-shadow:0 0 12px #40d1ed22}
+#modalBody[data-panel] .action:focus-visible,#modalBody summary:focus-visible{outline:2px solid #77ecf7;outline-offset:3px}
+#modalBody[data-panel] .hc-quiet{display:inline-flex;align-items:center;justify-content:center;width:auto;min-height:28px;padding:5px 9px;margin:0;border:1px solid #39536e;background:#111d30;color:#b6d8e9;font-size:11px;box-shadow:none}
+#modalBody .hc-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0}
+#modalBody .hc-section-head h3{margin:0}
+#modalBody .hc-menu-card{min-width:0;display:block;margin:12px 0;padding:16px;border:1px solid #364d69;border-radius:13px;background:linear-gradient(145deg,#15243a,#0c1528)}
+#modalBody .hc-menu-card>h3:first-child,#modalBody .hc-menu-card>.hc-section-head:first-child{margin-top:0}
+#modalBody .hc-team-intro{background:radial-gradient(ellipse at 95% 10%,#60419666,transparent 70%),linear-gradient(125deg,#15323f,#131a30);border-color:#547194}
+#modalBody .hc-team-intro small{display:block;font-size:10px;font-weight:800;letter-spacing:.12em;color:#a6d9e6}
+#modalBody .hc-team-intro strong{display:block;font-size:36px;line-height:1.1;color:#8cebdc;margin-top:8px}
+#modalBody .hc-team-intro p{margin:5px 0 0}
+#modalBody .hc-menu-details summary{font-weight:700;color:#e2f1ff;cursor:pointer;padding:3px 0}
+#modalBody .hc-menu-details[open] summary{margin-bottom:10px}
+#modalBody #hcReferralLink{font-size:12px;line-height:1.5}
+#modalBody #hcTeamList .item{font-size:12px}
+#modalBody .dex-terminal .dex-card{border-color:#42617c;background:linear-gradient(145deg,#172a40,#0c1628)}
+#modalBody .dex-terminal .dex-primary{font-size:14px;font-weight:800;min-height:46px}
+#modalBody .dex-terminal .dex-actions:has(> :only-child){grid-template-columns:1fr}
+#modalBody .dex-terminal .dex-asset{background:linear-gradient(145deg,#1c2d45,#101c2d)}
+#modalBody[data-panel] .notice{font-size:11px;line-height:1.5}
+#modalBody #back{background:#111d30;border-color:#384d65;color:#b6c9db;min-height:32px;font-size:11px}
+@media(max-width:480px){#modalBody .hc-menu-card{padding:12px}#modalBody .terminal-heading{padding:13px 11px}#modalBody .terminal-heading h2{font-size:15px}}
+@media(prefers-reduced-motion:reduce){#modalBody[data-panel] .action{transition:none!important}}
