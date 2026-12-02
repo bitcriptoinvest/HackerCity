@@ -283,15 +283,16 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .hc-illustrated-shop{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
 .hc-shop-card{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:7px;min-width:0;text-align:center;padding:12px 7px;background:radial-gradient(ellipse at 50% 27%,#223d53,#101b2e 65%);border:1px solid #36536c;border-radius:12px;transition:border-color .18s,box-shadow .18s,transform .18s}
 .hc-shop-card:hover,.hc-shop-card:focus-within{border-color:#50d9ed;box-shadow:0 0 15px #32c9e526}
-.hc-shop-art{display:block;width:100%;max-width:132px;aspect-ratio:1;flex-shrink:0;background-image:url("assets/loja/catalogo.webp");background-size:400% 300%;background-position:var(--hc-art-x) var(--hc-art-y);background-repeat:no-repeat;filter:drop-shadow(0 0 7px #6c9ce84d);transition:transform .18s}
-.hc-shop-card:hover .hc-shop-art{transform:scale(1.06)}
+.hc-shop-art-frame{width:100%;height:112px;min-width:0;flex:none;display:grid;place-items:center;overflow:hidden;padding:8px;box-sizing:border-box;border-radius:9px;background:radial-gradient(ellipse at center,#37526a33,transparent 75%)}
+.hc-shop-art{display:block;width:96px;height:96px;max-width:100%;overflow:hidden;flex:none;image-rendering:auto;filter:drop-shadow(0 3px 3px #050a1680)}
+.hc-shop-card:hover .hc-shop-art{transform:none}
 .hc-shop-card h3{font-size:13px;line-height:1.3;margin:0;color:#e8f7ff}
 .hc-shop-card p{font-size:11px;line-height:1.35;margin:0}
 .hc-shop-card .hc-shop-benefit{color:#74e9bc}
 .hc-shop-card strong{font-size:13px;color:#f2f8ff}
 .hc-shop-card small{font-size:10px;line-height:1.35;color:#94aabc}
 .hc-shop-card .action{margin-top:auto;width:100%;min-width:0;white-space:normal}
-@media(max-width:480px){.hc-illustrated-shop{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.hc-shop-card{padding:9px 5px}.hc-shop-art{max-width:108px}}
+@media(max-width:480px){.hc-illustrated-shop{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.hc-shop-card{padding:9px 5px}.hc-shop-art-frame{height:104px;padding:4px}}
 @media(prefers-reduced-motion:reduce){.hc-shop-card,.hc-shop-art{transition:none}}
 
 /* Shared city: remote actors are display-only and never controllable locally. */
@@ -357,3 +358,11 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 #modalBody .hc-menu-details>.actions{margin-top:12px}
 #modalBody #hcCommissionHistory a:any-link{color:#e1f6ff}
 @media(max-width:380px){#modalBody .hc-box-grid{grid-template-columns:1fr}#modalBody .hc-rarity-strip small{font-size:8px}}
+
+/* Shop cards use fixed, isolated art viewports instead of scaled CSS atlas backgrounds. */
+#modalBody .hc-illustrated-shop,#modalBody .premium-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px;align-items:stretch}
+#modalBody .hc-shop-card{min-width:0;padding:12px 10px;overflow:hidden;gap:8px}
+#modalBody .hc-shop-card h3{font-size:14px;min-height:2.6em;display:grid;place-items:center}
+#modalBody .hc-shop-card .hc-shop-benefit{font-size:11px}
+#modalBody .hc-shop-card .action{margin-top:auto}
+@media(max-width:400px){#modalBody .hc-illustrated-shop,#modalBody .premium-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#modalBody .hc-shop-card{padding:9px 6px}#modalBody .hc-shop-card h3{font-size:12px}#modalBody .hc-shop-art-frame{height:104px;padding:4px}}
