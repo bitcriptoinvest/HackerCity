@@ -764,7 +764,7 @@ body.addEventListener('click',async e=>{
  }catch(err){out.textContent=err.message;}finally{busy=false;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas dependem do contrato de sorteio validado.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p><button class="action" data-referral-check>Consultar vínculo</button><p id="hcReferralStatus" role="status"></p>'];
+data.referrals=['Afiliados · Solana Devnet',()=>'<p>Comissão de 10% sobre o preço das caixas indicadas. Vendas dependem do contrato de sorteio validado.</p><button class="action" data-referral-link>Gerar meu link de indicação</button><p id="hcReferralLink" role="status"></p><section class="item" style="display:grid;gap:8px;margin-top:14px"><strong>Quem me indicou</strong><div id="hcReferralStatus" role="status" style="color:#fff;overflow-wrap:anywhere">Consultando indicação…</div></section>'];
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-referral-link]'))return;
  const out=document.getElementById('hcReferralLink');if(!out)return;
@@ -772,22 +772,43 @@ body.addEventListener('click',async e=>{
  const url=new URL('https://hackercity.vercel.app/');url.searchParams.set('ref',c.owner.toBase58());const a=document.createElement('a');a.href=url.href;a.textContent=url.href;a.style.overflowWrap='anywhere';const copy=document.createElement('button');copy.className='action';copy.textContent='Copiar link completo';copy.onclick=async()=>{try{await navigator.clipboard.writeText(url.href);copy.textContent='Link copiado';}catch{copy.textContent='Selecione e copie o link acima';}};out.replaceChildren(a,copy);
  }catch(err){out.textContent=err.message;}
 });
-body.addEventListener('click',async e=>{
- const bind=e.target.closest('[data-referral-bind]'),check=e.target.closest('[data-referral-check]');
- if((!bind&&!check)||busy)return;
- const out=document.getElementById('hcReferralStatus');if(!out)return;
- beginBusy("Consulta de indicação");
+// Read the registered referrer automatically; no signing or transaction is needed.
+let referralReadNode=null,referralReadOwner=null,referralReadVersion=0;
+async function refreshMyReferrer(){
+ const out=document.getElementById('hcReferralStatus');
+ if(!out){referralReadNode=null;referralReadOwner=null;++referralReadVersion;return;}
+ const address=connected||null;
+ if(out===referralReadNode&&address===referralReadOwner)return;
+ referralReadNode=out;referralReadOwner=address;
+ const version=++referralReadVersion;
+ const current=()=>out.isConnected&&document.getElementById('hcReferralStatus')===out&&(connected||null)===address&&version===referralReadVersion;
+ if(!address){out.textContent='Conecte sua carteira para visualizar seu indicador.';return;}
+ out.textContent='Consultando indicação na Solana…';
  try{
- const c=await context(),P=solanaWeb3.PublicKey;
- const [link]=P.findProgramAddressSync([enc('referral'),c.config.toBytes(),c.owner.toBytes()],c.program);
- const existing=await c.r.getAccountInfo(link,'confirmed');
- if(existing){
- if(!existing.owner.equals(c.program)||existing.data.length!==72||!equal(existing.data.slice(0,8),await disc('account:Referral'))||!new P(existing.data.slice(8,40)).equals(c.owner))throw Error('Registro de indicação inválido.');
- out.textContent='Afiliado registrado: '+new P(existing.data.slice(40,72)).toBase58();return;
+  const c=await context(),P=solanaWeb3.PublicKey;
+  if(!current()||c.owner.toBase58()!==address)return;
+  const [link]=P.findProgramAddressSync([enc('referral'),c.config.toBytes(),c.owner.toBytes()],c.program);
+  const existing=await boxDeadline(c.r.getAccountInfo(link,'confirmed'),15000,'A consulta da indicação demorou.');
+  if(!current())return;
+  if(existing){
+   if(!existing.owner.equals(c.program)||existing.data.length!==72||!equal(existing.data.slice(0,8),await disc('account:Referral'))||!new P(existing.data.slice(8,40)).equals(c.owner))throw Error('Registro de indicação inválido.');
+   if(!current())return;
+   const ref=new P(existing.data.slice(40,72)).toBase58();
+   out.textContent=ref;
+   return;
+  }
+  const player=await boxDeadline(c.r.getAccountInfo(c.player,'confirmed'),15000,'A consulta do cadastro demorou.');
+  if(!current())return;
+  if(player&&(!player.owner.equals(c.program)||player.data.length!==180||!equal(player.data.slice(0,8),await disc('account:Player'))||!new P(player.data.slice(8,40)).equals(c.owner)||!new P(player.data.slice(40,72)).equals(c.config)))throw Error('Cadastro inválido.');
+  if(current())out.textContent=player?'Você não possui indicador registrado.':'Sua carteira ainda não possui cadastro. O indicador é definido no cadastro pelo link de convite.';
+ }catch(err){
+  if(!current())return;
+  out.textContent='Não foi possível consultar a indicação: '+String(err.message||err);
+  const retry=document.createElement('button');retry.type='button';retry.className='action';retry.textContent='Tentar novamente';retry.onclick=()=>{if(current()){referralReadNode=null;void refreshMyReferrer();}};out.append(retry);
  }
- out.textContent=await load(c)?'Nenhum afiliado registrado. O vínculo só pode ser criado no cadastro inicial.':'Abra o link de convite e cadastre sua carteira para registrar o vínculo.';
- }catch(err){out.textContent=err.message;}finally{busy=false;}
-});
+}
+new MutationObserver(()=>{void refreshMyReferrer();}).observe(body,{childList:true,subtree:true});
+setInterval(()=>{if(document.getElementById('hcReferralStatus'))void refreshMyReferrer();},1000);
 data.shop=['Loja · Equipamentos',()=>'<h3>Equipamentos e infraestrutura</h3><div class="item">Kit de ferramentas</div><button class="action" disabled>Comprar kit</button><div class="item">Servidor</div><button class="action" disabled>Comprar servidor</button><p>Compras diretas aguardam integração ao contrato. Nenhum pagamento será solicitado.</p><button class="action" data-open="inventory">Meu inventário</button>'];
 const crateStyle=document.createElement('style');crateStyle.textContent='.hc-crate{transition:transform .22s ease,filter .22s ease;max-width:300px;margin:12px auto}.hc-crate:hover{transform:scale(1.05);filter:brightness(1.25)}@media(prefers-reduced-motion:reduce){.hc-crate{transition:none}.hc-crate:hover{transform:none}}';document.head.appendChild(crateStyle);
 
