@@ -68,8 +68,8 @@ function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
   if(a.lastSprite!==src){a.img.src=src;a.lastSprite=src;}
   if(a.lastDir!==state.dir){a.img.style.transform='scaleX('+state.dir+')';a.lastDir=state.dir;}
   if(a.lastRarity!==state.rarity){a.img.style.filter='drop-shadow(0 0 4px '+rarities[state.rarity]+')';a.lastRarity=state.rarity;}
-  const scale=.65+y/100*.65;
-  a.el.style.left=x+'%';a.el.style.top=y+'%';a.el.style.width=2.6*scale+'%';a.el.style.height=7*scale+'%';a.el.style.zIndex=Math.round(y*10);
+  if(a.renderX!==x){a.el.style.left=x+'%';a.renderX=x;}
+  if(a.renderY!==y){const scale=.65+y/100*.65;a.el.style.top=y+'%';a.el.style.width=2.6*scale+'%';a.el.style.height=7*scale+'%';const z=Math.round(y*10);if(a.renderZ!==z){a.el.style.zIndex=z;a.renderZ=z;}a.renderY=y;}
  }
  requestAnimationFrame(draw);
 }

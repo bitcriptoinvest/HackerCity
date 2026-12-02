@@ -92,19 +92,36 @@ window.addEventListener('keydown',e=>{if(!selected||!modal.hidden||e.target.matc
 const anchors=[[924.2618,946.4083],[862.4727,849.8361],[817.4182,779.0164],[772.3636,708.1967],[731.1709,650.2534],[710.5745,610.3368],[709.2873,584.5842],[727.3091,558.1192],[767.7891,527.7914],[809.5564,497.1759],[846.4618,464.9851],[872.7818,433.7943],[882.08,404.8912],[871.4945,377.2757],[847.4618,355.0984],[813.4182,334.4963],[770.3636,317.7571],[720.8727,305.8808],[669.3818,300.4426],[617.8909,299.155],[566.4,303.0179],[513.9091,312.3189],[462.7055,325.4829],[415.6509,344.7973],[366.1709,367.9747],[326.2764,394.0149],[325.76,415.72],[351.416,443.04],[398.728,473.192],[457.368,496.68],[516.84,516.92],[573.48,531.08],[616.96,542.992],[638.2,570.064],[664.104,618.792],[693.84,671.184],[736.32,740.568],[778.8,814.2],[835.44,913.32],[877.92,962.88]];
 const ring=[anchors[0].map((v,k)=>v/(k?8.64:14.16))];for(let i=1;i<anchors.length-1;i++){let a=anchors[i-1],b=anchors[i],c=anchors[i+1];let u=b.map((v,k)=>v+(a[k]-v)*.16),w=b.map((v,k)=>v+(c[k]-v)*.16);for(let j=0;j<=8;j++){let t=j/8;ring.push(u.map((v,k)=>((1-t)**2*v+2*t*(1-t)*b[k]+t*t*w[k])/(k?8.64:14.16)));}}ring.push(anchors.at(-1).map((v,k)=>v/(k?8.64:14.16)));
 function routeLength(r){return r.slice(1).reduce((sum,p,i)=>sum+distance(p,r[i]),0);}
-const lap=routeLength(ring);
-function laneAt(a,d){d=Math.max(0,Math.min(lap,d));for(let i=1;i<ring.length;i++){let len=distance(ring[i-1],ring[i]);if(d<=len){let t=d/len;return ring[i-1].map((v,k)=>v+(ring[i][k]-v)*t);}d-=len;}return ring.at(-1);}
+// Cache arc length once: every car and crossing probe uses a binary search, not a full route scan.
+const laneLengths=ring.map((p,i)=>i?distance(ring[i-1],p):0);
+const laneEnds=[0];for(let i=1;i<ring.length;i++)laneEnds.push(laneEnds[i-1]+laneLengths[i]);
+const lap=laneEnds.at(-1);
+function laneAt(a,d){
+ d=Math.max(0,Math.min(lap,d));let lo=1,hi=ring.length-1;
+ while(lo<hi){const mid=(lo+hi)>>1;if(laneEnds[mid]<d)lo=mid+1;else hi=mid;}
+ const p=ring[lo-1],q=ring[lo],t=laneLengths[lo]?(d-laneEnds[lo-1])/laneLengths[lo]:0;
+ return [p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
+}
 // Look ahead along the actual lane, not a straight line through the plaza.
 function crossingDistance(a){
-  const people=actors.filter(b=>!b.vehicle);
+  const radius=a.index===2?3.8:5.3,speed=Math.max(a.speed,4);
+  const origin=laneAt(a,a.progress),maxTravel=18*7/speed;
+  const people=[];
+  for(const b of actors){
+    if(b.vehicle)continue;
+    const pos=b.pos,q=b.queue[0],len=q?distance(pos,q):0;
+    // Triangle inequality: a distant pedestrian cannot reach this look-ahead zone.
+    if(distance(origin,pos)>18+radius+Math.min(len,maxTravel))continue;
+    people.push({x:pos[0],y:pos[1],dx:q?q[0]-pos[0]:0,dy:q?q[1]-pos[1]:0,len});
+  }
+  if(!people.length)return Infinity;
+  const aspect=1416/864,limit=radius*radius;
   for(let d=0;d<=18;d+=.35){
-    const p=laneAt(a,a.progress+d);
+    const p=laneAt(a,a.progress+d),travel=d*7/speed;
     for(const b of people){
-      const t=d/Math.max(a.speed,4), q=b.queue[0];
-      let predicted=b.pos;
-      if(q){const len=distance(b.pos,q);if(len>0)predicted=b.pos.map((v,k)=>v+(q[k]-v)*Math.min(1,t*7/len));}
-      const radius=(a.index===2?3.8:5.3);
-      if(distance(p,b.pos)<radius||distance(p,predicted)<radius)return d;
+      const dx=(p[0]-b.x)*aspect,dy=p[1]-b.y;
+      if(dx*dx+dy*dy<limit)return d;
+      if(b.len>0){const f=Math.min(1,travel/b.len),x=dx-b.dx*f*aspect,y=dy-b.dy*f;if(x*x+y*y<limit)return d;}
     }
   }
   return Infinity;
@@ -140,8 +157,8 @@ for(const [poly,base] of [[[[430, 295], [445, 239], [463, 236], [456, 258], [478
 // 4.24: additional plaza vegetation silhouettes, sorted by trunk ground contact.
 for(const [base,poly] of [[365, [[378, 329], [382, 320], [391, 315], [401, 316], [408, 311], [418, 315], [425, 320], [433, 326], [430, 334], [422, 338], [414, 345], [408, 344], [409, 365], [403, 365], [402, 345], [393, 342], [384, 337]]], [356, [[552, 319], [560, 309], [571, 306], [580, 308], [588, 302], [598, 307], [607, 313], [609, 321], [604, 329], [595, 334], [587, 338], [585, 356], [580, 356], [580, 337], [570, 335], [561, 329]]], [278, [[369, 244], [377, 236], [387, 232], [395, 234], [403, 238], [413, 244], [410, 251], [402, 257], [396, 258], [396, 278], [391, 278], [390, 258], [380, 255], [372, 250]]], [279, [[532, 246], [539, 238], [549, 235], [558, 236], [568, 240], [577, 247], [574, 255], [564, 260], [558, 260], [558, 279], [553, 279], [552, 260], [541, 256]]], [382, [[212, 344], [219, 334], [230, 329], [240, 330], [250, 325], [260, 333], [268, 343], [264, 349], [251, 345], [260, 358], [252, 360], [242, 349], [242, 382], [237, 382], [236, 350], [225, 360], [218, 357], [228, 345]]], [401, [[668, 370], [677, 361], [687, 355], [697, 357], [707, 361], [714, 369], [710, 374], [700, 370], [707, 381], [701, 383], [691, 372], [692, 401], [687, 401], [686, 373], [676, 383], [671, 380], [679, 370]]], [353, [[509, 318], [517, 309], [526, 305], [535, 306], [545, 313], [548, 320], [542, 323], [532, 317], [539, 330], [534, 332], [528, 321], [528, 353], [523, 353], [523, 321], [513, 331], [508, 328], [517, 318]]], [322, [[318, 287], [326, 279], [336, 275], [346, 276], [356, 282], [359, 290], [353, 293], [343, 287], [350, 300], [345, 302], [340, 291], [340, 322], [335, 322], [334, 291], [325, 301], [320, 298], [328, 287]]]]){const el=document.createElement("div");el.className="traffic-tree";el.style.clipPath="polygon("+poly.map(([x,y])=>`${x/11}% ${y/6.71}%`).join(",")+")";el.style.zIndex=Math.round(base/6.71*10);$("citizens").append(el);}
 $('trafficToggle').onclick=()=>{traffic=!traffic;$('trafficToggle').textContent='Trânsito: '+(traffic?'ligado':'desligado');};
-let last=0;function animate(ms){let dt=Math.min(.05,(ms-last)/1000||0);last=ms;for(let a of actors){let src,flip=1;if(a.vehicle){a.el.hidden=!traffic;if(!traffic)continue;let gap=Math.min(Infinity,...actors.filter(b=>b.vehicle&&b!==a&&b.progress>a.progress).map(b=>b.progress-a.progress));let obstacle=a.progress>=0?crossingDistance(a):Infinity;let clearance=Math.min(gap-10,obstacle-2.0);let target=Math.min(7,Math.sqrt(2*10*Math.max(0,clearance)));a.speed+=Math.max(-dt*14,Math.min(dt*5,target-a.speed));let advance=Math.min(a.speed*dt,Math.max(0,clearance));if(advance<a.speed*dt)a.speed=0;a.progress+=advance;if(a.progress>=lap){a.progress=Math.min(-24,...actors.filter(b=>b.vehicle&&b!==a).map(b=>b.progress-22));a.speed=0;}a.el.hidden=a.progress<0;if(a.progress<0)continue;a.pos=laneAt(a,a.progress);let next=laneAt(a,a.progress+.5),dx=(next[0]-a.pos[0])*12,dy=(next[1]-a.pos[1])*7.32;let bike=a.index===2;let angle=Math.atan2(dy/.65,dx);let frame=(Math.round(angle*32/(2*Math.PI))+32)%32;src=window.HC_VEHICLES?.sprite(bike,bike?0:(a.paint??0),frame)||`assets/sprites/3d-${bike?'bike':'car'}-${bike?0:(a.paint??0)}-${frame}.png`;flip=1;}else{a.el.style.filter=`drop-shadow(0 0 4px ${hackerType(a.index)[4]})`;let moving=a.queue.length>0;if(moving){let t=a.queue[0],d=distance(a.pos,t),step=dt*(a===selected&&s.premium?.ride==='car'?12:a===selected&&s.premium?.ride==='bike'?10:7);if(d<=step){a.pos=[...t];a.queue.shift();if(!a.queue.length&&a.arrival){let k=a.arrival;a.arrival=null;if(a===selected)openPanel(k);}}else{a.dir=Math.abs(t[0]-a.pos[0])>.02?Math.sign(t[0]-a.pos[0]):a.dir;a.pos=a.pos.map((v,i)=>v+(t[i]-v)*step/d);a.phase+=step;}}src=`assets/sprites/walk${a.index%3}-${moving?Math.floor(a.phase*3)%8:0}.png`;flip=a.dir;if(false&&moving&&a===selected&&['bike','car'].includes(s.premium?.ride)){src=`assets/sprites/3d-${s.premium.ride==='bike'?'bike':'car'}-0-${a.dir>=0?0:16}.png`;flip=1;}}
-let [x,y]=a.pos,scale=.65+Math.max(0,y)/100*.65;a.el.style.width=(a.vehicle?(a.index===2?4.8:6.6):2.6)*scale+'%';a.el.style.height=(a.vehicle?8.9:7)*scale+'%';a.el.style.left=x+'%';a.el.style.top=y+'%';a.el.style.zIndex=Math.round(y*10);if(a.img.getAttribute('src')!==src)a.img.src=src;a.img.style.transform=`scaleX(${flip})`;}
+let last=0;function animate(ms){let dt=Math.min(.05,(ms-last)/1000||0);last=ms;for(let a of actors){let src,flip=1;if(a.vehicle){a.el.hidden=!traffic;if(!traffic)continue;let gap=Math.min(Infinity,...actors.filter(b=>b.vehicle&&b!==a&&b.progress>a.progress).map(b=>b.progress-a.progress));let obstacle=a.progress>=0?crossingDistance(a):Infinity;let clearance=Math.min(gap-10,obstacle-2.0);let target=Math.min(7,Math.sqrt(2*10*Math.max(0,clearance)));a.speed+=Math.max(-dt*14,Math.min(dt*5,target-a.speed));let advance=Math.min(a.speed*dt,Math.max(0,clearance));if(advance<a.speed*dt)a.speed=0;a.progress+=advance;if(a.progress>=lap){a.progress=Math.min(-24,...actors.filter(b=>b.vehicle&&b!==a).map(b=>b.progress-22));a.speed=0;}a.el.hidden=a.progress<0;if(a.progress<0)continue;a.pos=laneAt(a,a.progress);let next=laneAt(a,a.progress+.5),dx=(next[0]-a.pos[0])*12,dy=(next[1]-a.pos[1])*7.32;let bike=a.index===2;let angle=Math.atan2(dy/.65,dx);let frame=(Math.round(angle*32/(2*Math.PI))+32)%32;src=window.HC_VEHICLES?.sprite(bike,bike?0:(a.paint??0),frame)||`assets/sprites/3d-${bike?'bike':'car'}-${bike?0:(a.paint??0)}-${frame}.png`;flip=1;}else{const glow=hackerType(a.index)[4];if(a.lastGlow!==glow){a.el.style.filter=`drop-shadow(0 0 4px ${glow})`;a.lastGlow=glow;}let moving=a.queue.length>0;if(moving){let t=a.queue[0],d=distance(a.pos,t),step=dt*(a===selected&&s.premium?.ride==='car'?12:a===selected&&s.premium?.ride==='bike'?10:7);if(d<=step){a.pos=[...t];a.queue.shift();if(!a.queue.length&&a.arrival){let k=a.arrival;a.arrival=null;if(a===selected)openPanel(k);}}else{a.dir=Math.abs(t[0]-a.pos[0])>.02?Math.sign(t[0]-a.pos[0]):a.dir;a.pos=a.pos.map((v,i)=>v+(t[i]-v)*step/d);a.phase+=step;}}src=`assets/sprites/walk${a.index%3}-${moving?Math.floor(a.phase*3)%8:0}.png`;flip=a.dir;if(false&&moving&&a===selected&&['bike','car'].includes(s.premium?.ride)){src=`assets/sprites/3d-${s.premium.ride==='bike'?'bike':'car'}-0-${a.dir>=0?0:16}.png`;flip=1;}}
+let [x,y]=a.pos;if(a.renderX!==x){a.el.style.left=x+'%';a.renderX=x;}if(a.renderY!==y){const scale=.65+Math.max(0,y)/100*.65;a.el.style.width=(a.vehicle?(a.index===2?4.8:6.6):2.6)*scale+'%';a.el.style.height=(a.vehicle?8.9:7)*scale+'%';a.el.style.top=y+'%';const z=Math.round(y*10);if(a.renderZ!==z){a.el.style.zIndex=z;a.renderZ=z;}a.renderY=y;}if(a.renderSrc!==src){a.img.src=src;a.renderSrc=src;}if(a.renderFlip!==flip){a.img.style.transform=`scaleX(${flip})`;a.renderFlip=flip;}}
 if(following&&selected){camX+=(vp.clientWidth/2-selected.pos[0]/100*city.offsetWidth-camX)*Math.min(1,dt*5);camY+=(vp.clientHeight/2-selected.pos[1]/100*city.offsetHeight-camY)*Math.min(1,dt*5);camera();}requestAnimationFrame(animate);}camera();requestAnimationFrame(animate);
 document.querySelectorAll('[data-panel]').forEach(b=>b.addEventListener('click',e=>{e.stopPropagation();const key=b.dataset.panel;if(b.classList.contains('building')||key==='team'){if(key==='arena'){openPanel(key);return;}if(selected){modal.hidden=true;travel(key);}else openPanel(key);}else openPanel(key);}));
 $('close').onclick=()=>modal.hidden=true;modal.addEventListener('click',e=>{if(e.target===modal)modal.hidden=true;});document.addEventListener('keydown',e=>{if(e.key==='Escape')modal.hidden=true;});
