@@ -7,6 +7,7 @@ for (const file of ['vehicles-3d.js','app.js','chain.js','chain-config.js','mult
 execFileSync(process.execPath,['tests/multiplayer-identity.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/traffic-performance.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/login-wallets.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['tests/idlehub.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
 await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
