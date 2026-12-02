@@ -764,7 +764,7 @@ body.addEventListener('click',async e=>{
  }catch(err){out.textContent=err.message;}finally{busy=false;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
-data.referrals=['Afiliados · Solana Devnet',()=>'<section class="hc-menu-card"><div class="hc-section-head"><h3>Meu link de indicação</h3><button class="action hc-quiet" data-referral-link>↻ Atualizar</button></div><p id="hcReferralLink" role="status">Carregando link…</p><h3>Quem me indicou</h3><div id="hcReferralStatus" role="status" style="color:#fff;overflow-wrap:anywhere">Consultando indicação…</div></section>'];
+data.referrals=['Afiliados · Solana Devnet',()=>'<section class="hc-menu-card"><div class="hc-section-head"><h3>Meu link de indicação</h3><button type="button" hidden aria-hidden="true" tabindex="-1" data-referral-link></button></div><p id="hcReferralLink" role="status">Carregando link…</p><h3>Quem me indicou</h3><div id="hcReferralStatus" role="status" style="color:#fff;overflow-wrap:anywhere">Consultando indicação…</div></section>'];
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-referral-link]'))return;
  const out=document.getElementById('hcReferralLink');if(!out)return;
