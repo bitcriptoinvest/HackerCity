@@ -64,7 +64,7 @@ function renderList(){
  list.replaceChildren();
  const intro=document.createElement('p');intro.textContent=ready?wallets.size+' jogador(es) nesta cidade · Devnet':'Multiplayer ainda não conectado.';list.append(intro);
  if(!ready&&local()){const b=document.createElement('button');b.type='button';b.className='action';b.textContent=authBusy?'Aguardando autenticação…':authOwner===local()?.owner?'Reconectar cidade':'Autenticar carteira · sem taxa';b.disabled=authBusy;b.onclick=()=>void authorize(true);list.append(b);const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'Assine uma mensagem de login para entrar na cidade compartilhada. Não é uma transação.';list.append(hint);}
- for(const [address,v] of wallets){const row=document.createElement('div');row.className='item';const title=document.createElement('span');title.textContent='Hacker '+short(address)+(v.local?' (você)':'');const count=document.createElement('strong');count.textContent=v.count+' hacker(es)';row.append(title,count);list.append(row);}
+ for(const [address,v] of wallets){const row=document.createElement('div');row.className='item';const title=document.createElement('span');title.textContent='CyberPunk '+short(address)+(v.local?' (você)':'');const count=document.createElement('strong');count.textContent=v.count+' CyberPunk(s)';row.append(title,count);list.append(row);}
 }
 badge.onclick=()=>{openPanel('ranking');renderList();};
 function count(){if(!ready)return;const unique=new Set([...remotes.values()].map(v=>v.owner));if(owner)unique.add(owner);status(unique.size+' online',true);renderList();}
@@ -85,7 +85,7 @@ function receive(payload){
  peer.seen=Date.now();const received=performance.now();
  payload.h.forEach((h,i)=>{
   let a=peer.hackers.get(i);
-  if(!a){const el=document.createElement('div');el.className='original-actor original-person hc-remote-person';const img=document.createElement('img');img.alt='';const tag=document.createElement('span');tag.className='hc-remote-tag';tag.textContent='Hacker '+short(peer.owner)+(payload.h.length>1?' #'+(i+1):'');el.append(img,tag);document.getElementById('citizens').append(el);a={el,img,tag,x:h[0],y:h[1],phase:0,samples:[],lastSprite:null,lastDir:null,lastRarity:null};peer.hackers.set(i,a);}
+  if(!a){const el=document.createElement('div');el.className='original-actor original-person hc-remote-person';const img=document.createElement('img');img.alt='';const tag=document.createElement('span');tag.className='hc-remote-tag';tag.textContent='CyberPunk '+short(peer.owner)+(payload.h.length>1?' #'+(i+1):'');el.append(img,tag);document.getElementById('citizens').append(el);a={el,img,tag,x:h[0],y:h[1],phase:0,samples:[],lastSprite:null,lastDir:null,lastRarity:null};peer.hackers.set(i,a);}
   const last=a.samples.at(-1),point={t:received,x:h[0],y:h[1],dir:h[2],moving:h[3],sprite:h[4],rarity:h[5]};
   if(last&&(received-last.t>2000||Math.hypot(point.x-last.x,point.y-last.y)>10)){a.samples=[];if(!last.moving&&Math.hypot(point.x-last.x,point.y-last.y)<5)a.samples.push({...last,t:received-SEND_MS});}
   a.samples.push(point);if(a.samples.length>8)a.samples.shift();
