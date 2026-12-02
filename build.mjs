@@ -14,6 +14,8 @@ await build({
 });
 for (const file of ['index.html','landing.html','vehicles-3d.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
 
+execFileSync(process.execPath,['scripts/render-premium-traffic.mjs'],{stdio:'inherit'});
+
 const chainSource = await readFile('chain.js');
 const chainHash = createHash('sha256').update(chainSource).digest('hex').slice(0,16);
 const chainFile = 'chain.' + chainHash + '.js';
