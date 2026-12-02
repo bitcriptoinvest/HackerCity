@@ -4,6 +4,7 @@ const badge=document.getElementById('hcOnline');
 const id=crypto.randomUUID();
 const remotes=new Map();
 let client=null,channel=null,owner=null,ready=false,starting=false,lastSent='',lastAt=0,generation=0;
+let authOwner=null,authBusy=false,authChecked=null,authError='',clientPromise=null;
 const short=v=>v.slice(0,4)+'…'+v.slice(-4);
 const validOwner=v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v);
 const rarities=['#a9c1ce','#39aaff','#bb70ff','#ffb340','#ff557d'];
@@ -18,6 +19,7 @@ function renderList(){
  for(const v of remotes.values())if(!wallets.has(v.owner))wallets.set(v.owner,{count:v.hackers.size,local:false});
  list.replaceChildren();
  const intro=document.createElement('p');intro.textContent=ready?wallets.size+' jogador(es) nesta cidade · Devnet':'Multiplayer ainda não conectado.';list.append(intro);
+ if(!ready&&local()){const b=document.createElement('button');b.type='button';b.className='action';b.textContent=authBusy?'Aguardando autenticação…':authOwner===local()?.owner?'Reconectar cidade':'Autenticar carteira · sem taxa';b.disabled=authBusy;b.onclick=()=>void authorize(true);list.append(b);const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'Assine uma mensagem de login para entrar na cidade compartilhada. Não é uma transação.';list.append(hint);}
  for(const [address,v] of wallets){const row=document.createElement('div');row.className='item';const title=document.createElement('span');title.textContent='Hacker '+short(address)+(v.local?' (você)':'');const count=document.createElement('strong');count.textContent=v.count+' hacker(es)';row.append(title,count);list.append(row);}
 }
 badge.onclick=()=>{openPanel('ranking');renderList();};
@@ -62,29 +64,75 @@ function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
 }
 requestAnimationFrame(draw);
 async function stop(){++generation;ready=false;starting=false;owner=null;lastSent='';clear();const c=channel;channel=null;if(c&&client)try{await client.removeChannel(c);}catch{}}
-async function start(p){
- if(starting)return;starting=true;const g=++generation;owner=p.owner;status('Conectando multiplayer');
- try{
+function matchesUser(user,address){return !!user?.identities?.some(i=>i.provider==='web3'&&(i.provider_id==='web3:solana:'+address||(i.identity_data?.chain==='solana'&&i.identity_data?.address===address)));}
+async function getClient(){
+ if(client)return client;
+ if(!clientPromise)clientPromise=(async()=>{
   if(!config.url||!config.key)throw Error('Configuração indisponível');
-  if(!client){const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');client=createClient(config.url,config.key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:2}}});}
-  if(g!==generation)return;
-  const c=client.channel('hackercity-devnet-global-v1',{config:{broadcast:{self:false},presence:{key:id},private:false}});
+  const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
+  client=createClient(config.url,config.key,{auth:{persistSession:true,storage:sessionStorage,storageKey:'hc-mp-auth-v1',autoRefreshToken:true,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:2}}});
+  client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||(authOwner&&session?.user&&!matchesUser(session.user,authOwner))){authOwner=null;authChecked=null;void stop();}});
+  return client;
+ })().catch(e=>{clientPromise=null;throw e;});
+ return clientPromise;
+}
+async function authorize(interactive=false){
+ const p=local();if(!p||authBusy)return;
+ if(ready)return;
+ if(channel)await stop();
+ authBusy=true;authChecked=p.owner;authError='';renderList();
+ try{
+  const c=await getClient();
+  let {data:{session}}=await c.auth.getSession();
+  let user=null;
+  if(session){const response=await c.auth.getUser();if(!response.error)user=response.data.user;}
+  if(!matchesUser(user,p.owner)){
+   if(!interactive){status('Autenticar multiplayer');return;}
+   const provider=walletProvider();
+   const check=()=>{if(local()?.owner!==p.owner||walletProvider()!==provider||walletPublicKey(provider?.publicKey)!==p.owner)throw Error('A carteira mudou. Tente novamente.');};
+   check();
+   if(typeof provider?.signMessage!=='function')throw Error('Esta carteira não oferece assinatura de mensagem. Use uma carteira compatível.');
+   const wallet={publicKey:{toBase58:()=>p.owner},signMessage:async(message)=>{
+     check();const signed=await provider.signMessage(message,'utf8');check();
+     const signature=signed?.signature??signed;
+     if(!(signature instanceof Uint8Array)||signature.length!==64)throw Error('Assinatura inválida da carteira.');
+     return signature;
+   }};
+   const response=await c.auth.signInWithWeb3({chain:'solana',wallet,statement:'Autenticar minha carteira no multiplayer HackerCity Devnet. Nenhuma transferencia ou transacao sera autorizada.',options:{url:location.origin+'/',signInWithSolana:{nonce:crypto.randomUUID().replaceAll('-',''),expirationTime:new Date(Date.now()+300000).toISOString()}}});
+   if(response.error)throw response.error;
+   user=response.data.user;session=response.data.session;
+   check();
+   if(!matchesUser(user,p.owner)||!session)throw Error('A identidade autenticada não corresponde à carteira.');
+  }
+  if(local()?.owner!==p.owner)return;
+  authOwner=p.owner;await c.realtime.setAuth(session.access_token);
+  if(local()?.owner!==p.owner){authOwner=null;return;}
+  await start(p);
+ }catch(e){authError=String(e?.message||e);status('Autenticar multiplayer');console.warn('HackerCity login:',authError);}
+ finally{authBusy=false;renderList();}
+}
+async function start(p){
+ if(starting||authOwner!==p.owner||ready)return;
+ starting=true;const g=++generation;owner=p.owner;status('Conectando multiplayer');
+ try{
+  const c=client.channel('hackercity-devnet-global-v2',{config:{broadcast:{self:false},presence:{key:id},private:true}});
   channel=c;
   c.on('broadcast',{event:'state'},({payload})=>{if(g===generation)receive(payload);});
   c.on('presence',{event:'sync'},()=>{if(g!==generation)return;const keys=new Set(Object.keys(c.presenceState()));for(const key of remotes.keys())if(!keys.has(key))remove(key);count();});
-  c.subscribe(async state=>{if(g!==generation)return;
-   if(state==='SUBSCRIBED'){ready=true;starting=false;lastSent='';lastAt=0;await c.track({joined:true});if(g===generation){count();await send();}}
-   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(state)){ready=false;starting=false;clear();status('Multiplayer reconectando');}
+  c.subscribe(async (state,err)=>{if(g!==generation)return;
+   if(state==='SUBSCRIBED'){ready=true;starting=false;lastSent='';lastAt=0;authError='';try{await c.track({joined:true});if(g===generation){count();await send();}}catch(e){authError=String(e.message||e);}}
+   else if(['CHANNEL_ERROR','TIMED_OUT','CLOSED'].includes(state)){ready=false;starting=false;clear();authError=err?.message||'Canal privado indisponível. Verifique as políticas Realtime no Supabase.';status('Multiplayer: reconectar');renderList();}
   });
- }catch(e){if(g===generation){starting=false;ready=false;status('Multiplayer indisponível');console.warn('HackerCity Realtime:',e.message);}}
+ }catch(e){if(g===generation){starting=false;ready=false;authError=String(e.message||e);status('Multiplayer indisponível');}}
 }
 async function send(){if(!ready||!channel)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify(p.h),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;lastSent=text;lastAt=now;try{await channel.send({type:'broadcast',event:'state',payload:p});}catch{}}
 let retryAt=0;
 setInterval(async()=>{
  const p=local();
- if(!p){if(owner||channel)await stop();status('Multiplayer: conecte e cadastre');return;}
- if(owner!==p.owner){await stop();retryAt=0;await start(p);return;}
- if(!ready&&!starting&&Date.now()>retryAt){retryAt=Date.now()+15000;await stop();await start(p);return;}
+ if(!p){if(owner||channel)await stop();if(!connected){authOwner=null;authChecked=null;}status('Multiplayer: conecte e cadastre');return;}
+ if(owner&&owner!==p.owner){await stop();authOwner=null;authChecked=null;}
+ if(authOwner!==p.owner){if(!authBusy&&authChecked!==p.owner)void authorize(false);return;}
+ if(!ready&&!starting&&!authBusy&&Date.now()>retryAt){retryAt=Date.now()+15000;await stop();await start(p);return;}
  for(const [key,v] of remotes)if(Date.now()-v.seen>22000)remove(key);
  if(ready){count();await send();}
 },500);
