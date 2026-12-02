@@ -24,6 +24,6 @@ const siws=s.slice(s.indexOf('function hcSiwsMessage('),s.indexOf('async functio
 vm.runInContext(siws,vm.createContext({validOwner:v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v),URL}));
 const siwsCtx=vm.createContext({validOwner:v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v),URL});vm.runInContext(siws,siwsCtx);
 const message=siwsCtx.hcSiwsMessage(address,'https://hackercity.vercel.app/','abcdef123456','2026-12-02T03:00:00.000Z','2026-12-02T03:05:00.000Z');
-assert.deepEqual(message.split('\n'),['hackercity.vercel.app wants you to sign in with your Solana account:',address,'','Sign in to CyberCity Devnet. No transaction or transfer is authorized.','','URI: https://hackercity.vercel.app/','Version: 1','Nonce: abcdef123456','Issued At: 2026-12-02T03:00:00.000Z','Expiration Time: 2026-12-02T03:05:00.000Z']);
+assert.deepEqual(message.split('\n'),['hackercity.vercel.app wants you to sign in with your Solana account:',address,'','Sign in to HackerCity Devnet. No transaction or transfer is authorized.','','URI: https://hackercity.vercel.app/','Version: 1','Nonce: abcdef123456','Issued At: 2026-12-02T03:00:00.000Z','Expiration Time: 2026-12-02T03:05:00.000Z']);
 assert.throws(()=>siwsCtx.hcSiwsMessage(address,'http://hackercity.vercel.app/','abcdef123456','a','b'));
 console.log('Canonical SIWS message tests passed');
