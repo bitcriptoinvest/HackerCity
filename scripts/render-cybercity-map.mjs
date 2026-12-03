@@ -17,5 +17,41 @@ for(let y=0;y<h;y++)for(let x=0;x<w;x++){if(!mask[y*w+x])continue;let sums=[0,0,
 const pos={"left":39.55,"top":33.9,"width":5.7,"height":10.2};
 const cw=Math.round(W*pos.width/100),ch=Math.round(H*pos.height/100),left=Math.round(W*pos.left/100),top=Math.round(H*pos.top/100);
 const art=await sharp('assets/cybercity-monument.webp').resize(cw,ch,{fit:'fill',kernel:'lanczos3'}).ensureAlpha().png().toBuffer();
-await sharp(filled,{raw:{width:W,height:H,channels:3}}).composite([{input:art,left,top}]).webp({quality:93,effort:4}).toFile(output);
+// Bake the new signs into the artwork itself, not into the game's DOM.
+// Design coordinates refer to the 2045 × 1248 view of the original scene.
+const sx=W/2045,sy=H/1248;
+const signSpecs=[
+ {text:'AFILIADOS',x:1325,y:361,width:94,height:35,slope:.158,baseline:27,font:23,textWidth:90,neon:'#ee52ff',core:'#fff0ff',dark:[28,14,43]},
+ {text:'EQUIPE',x:1736,y:507,width:171,height:46,slope:.214,baseline:34,font:31,textWidth:110,neon:'#32e5ff',core:'#d9ffff',dark:[9,28,42]}
+];
+function cleanSign(q){
+ const l=Math.max(0,Math.floor((q.x-1)*sx)),r=Math.min(W-1,Math.ceil((q.x+q.width+1)*sx));
+ const t=Math.max(0,Math.floor((q.y-1)*sy)),b=Math.min(H-1,Math.ceil((q.y+q.height+q.slope*q.width+1)*sy));
+ for(let py=t;py<=b;py++)for(let px=l;px<=r;px++){
+  const u=px/sx-q.x,v=py/sy-q.y-u*q.slope;
+  if(u<0||u>q.width||v<0||v>q.height)continue;
+  const fade=Math.min(1,u/2.5,(q.width-u)/2.5,v/2.5,(q.height-v)/2.5);
+  const j=(py*W+px)*3;
+  // Interpolate neighboring dark facade pixels and retain a faint metal texture.
+  const sample=(du,dv)=>{
+   const ax=Math.max(0,Math.min(W-1,Math.round((q.x+du)*sx)));
+   const ay=Math.max(0,Math.min(H-1,Math.round((q.y+du*q.slope+dv)*sy)));
+   const i=(ay*W+ax)*3;return [data[i],data[i+1],data[i+2]];
+  };
+  const a=sample(-2,v),z=sample(q.width+2,v);
+  const k=u/q.width;
+  for(let c=0;c<3;c++){
+   const facade=Math.min(q.dark[c]+12,(1-k)*a[c]+k*z[c]);
+   const grain=((px*17+py*31)%11-5)*.25;
+   const shade=(facade*.53+q.dark[c]*.47+grain)*(1-.13*Math.cos(u/q.width*Math.PI*2));
+   filled[j+c]=Math.round(filled[j+c]*(1-fade)+shade*fade);
+  }
+ }
+}
+for(const q of signSpecs)cleanSign(q);
+const signSvg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 2045 1248"><defs><filter id="b" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="2.5"/></filter></defs>'+signSpecs.map(q=>{
+ const open='<g transform="translate('+q.x+' '+q.y+') matrix(1 '+q.slope+' 0 1 0 0)"><text x="'+(q.width/2)+'" y="'+q.baseline+'" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="'+q.font+'" textLength="'+q.textWidth+'" lengthAdjust="spacingAndGlyphs"';
+ return open+' fill="'+q.neon+'" stroke="'+q.neon+'" stroke-width="2" opacity=".8" filter="url(#b)">'+q.text+'</text><text x="'+(q.width/2)+'" y="'+q.baseline+'" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="'+q.font+'" textLength="'+q.textWidth+'" lengthAdjust="spacingAndGlyphs" fill="'+q.core+'" stroke="'+q.neon+'" stroke-width=".45">'+q.text+'</text></g>';
+}).join('')+'</svg>');
+await sharp(filled,{raw:{width:W,height:H,channels:3}}).composite([{input:art,left,top},{input:signSvg,left:0,top:0}]).webp({quality:93,effort:4}).toFile(output);
 const m=await sharp(output).metadata();assert.equal(m.width,W);assert.equal(m.height,H);console.log('CyberCity monument scene generated at '+W+'x'+H);
