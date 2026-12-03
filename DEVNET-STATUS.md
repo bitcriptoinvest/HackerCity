@@ -1,23 +1,17 @@
-# HackerCity — Estado verificado da Devnet (29/11/2026)
+# CyberCity — Devnet (03/12/2026)
 
-## Build
-- GitHub Actions run: https://github.com/bitcriptoinvest/HackerCity/actions/runs/46303883425
-- Resultado: **success** (SBF, testes Rust e upload de artefato).
-- Testes locais do Rust: **2 passaram, 0 falharam**.
-- Artefato do workflow: `hc-store-devnet`, ID **15327103022**, contém `hc_store.so`.
-- Commit compilado: `e25dada522bde34ebe7e6937153f229a9b6c6cea`.
-- Advertências do Anchor/Rust continuam presentes; build bem-sucedido **não equivale** a auditoria de segurança.
+## Evidências verificadas
+- Contrato candidato: commit 523539d00ebef9fc03919c2e160f552ee8e93a62. Build SBF aprovado, 30 testes Rust passaram, nenhum falhou: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47198075829
+- ZIP: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47198075829/artifacts/15769179451 — 318500 bytes; SHA-256 61d746163cb5f713194ab694a8c7b66d379e7e3baf47fa45235a275a6a525a45. Hash do ZIP, não do ELF.
+- Frontend integrado: 523ccc021cf3c5bc7a53b2cc15c8dc81b369594b; publicação Vercel aprovada, testes de identidade, carteiras, equipe, tráfego e Gênesis aprovados no build. Ajustes de câmera, multiplayer e validação ZIP: bd7835bef5e2cca17268eefe70adbd52227feda1; publicação a confirmar.
+- Programa Devnet declarado: 7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP. Nenhum upgrade foi executado nesta entrega.
 
-## Implantação e painel
-- **Não implantado** por este workflow. O CI não faz deploy e não tem chaves para fazê-lo.
-- O arquivo `contracts/Anchor.toml` declara o Program ID `HPqHieNyYkBMSW9CW2QYgEfwTLJpkHe1qH3gmUERFNha`. Declaração em arquivo **não comprova** que o programa exista na Devnet nem que tenha sido implantado com esse binário.
-- `chain-config.js` mantém `program` e `config` vazios; por isso operações econômicas continuam bloqueadas no navegador.
-- A implantação pelo painel via Phantom exige implementar gerenciamento correto de ProgramData, buffer, authority, assinatura de transações e confirmação; **não está pronta**.
-- Pump.fun Devnet: token e integração SDK **não foram implementados/validados**.
+## Escopo
+Gênesis: aporte conjunto 50/50 em valor USD, cotas resgatáveis, bônus 8–48%, recompensa comunitária +10 pontos percentuais por 30 dias. Interface calcula cotação Pyth e solicita confirmação explícita. PvP fora do escopo atual. Chat global informado funcional pelo responsável.
 
-## Regras de segurança
-1. Não usar Mainnet nem solicitar frase secreta/seed/chave privada.
-2. Verificar proveniência e autoridade do Program ID e tamanho/hash do binário antes da implantação.
-3. Executar testes locais de transações, autoridades, reserva, compras e saques. Os 2 testes Rust atuais cobrem somente a lógica testada, não fluxos ponta a ponta.
-4. Fazer revisão de segurança do contrato antes de habilitar transferências financeiras.
-5. Confirmar configuração, owner, PDA, mint e contas na Devnet **antes** de alterar `chain-config.js`.
+## Validação restante
+1. Confirmar publicação da versão que aceita o ZIP acima, conferir autoridade, rede, hash, pausar economia e assinar upgrade.
+2. Inicializar Gênesis desativada; executar aportes e resgates controlados, inclusive durante pausa e com oráculo indisponível. Testar acesso administrativo indevido, cotas concorrentes e progresso decrescente.
+3. Testar equipamentos antigos, 24 slots, ferramentas/servidor, VIP, energia, consumíveis, manutenção, mineração, seis rotas DEX, saques, afiliados e recuperação em Brave, Phantom e Solflare.
+4. Testar FPS e sincronização entre dois navegadores; testes de lógica não medem FPS nem comprovam identidade de broadcasts remotos.
+5. Revisar segurança e solvência; não ativar em Mainnet antes da validação econômica e auditoria. IdleHub depende de aprovação externa.
