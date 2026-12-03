@@ -1968,10 +1968,10 @@ async function genesisRefresh(force=false){
     genesisPaintActive(mission.active);show('genesisDonors',mission.contributors.toString());
     show('genesisSol',mission.community>0n?dexFmt(reserves[0]*mission.community/mission.total,2)+' SOL':'0 SOL');
     show('genesisMyLiquidity','US$ '+genesisUsdText(position?.active||0n));
-    show('genesisMyBonus','+'+genesisTierBps(position?.active||0n)/100+'%');
+    show('genesisMyBonus','+'+genesisTierBps(position?.active||0n)/100+'% de mineração');
     const start=Number(mission.rewardStart),end=start+2592000,now=Math.floor(Date.now()/1000);
     show('genesisRewardStatus',start===0?'BLOQUEADO':now<end?'ATIVO ATÉ '+new Date(end*1000).toLocaleDateString('pt-BR'):'ENCERRADO');
-    show('genesisRewardInfo',start===0?'A recompensa começa na primeira conquista da meta.':now<end?'Bônus comunitário ativo para todos os jogadores.':'O período único de 30 dias terminou.');
+    show('genesisRewardInfo',start===0?'A recompensa começa na primeira conquista da meta.':now<end?'Bônus comunitário de mineração de HC ativo para todos os jogadores.':'O período único de 30 dias terminou.');
   }
   let price=null;try{price=await dexSolUsd(c);}catch{}if(!valid())return;
   genesisReserves={address,price,reserves,mission,position,canDeposit:!!(mission?.enabled&&!c.paused&&price)};
