@@ -27,3 +27,12 @@ const message=siwsCtx.hcSiwsMessage(address,'https://hackercity.vercel.app/','ab
 assert.deepEqual(message.split('\n'),['hackercity.vercel.app wants you to sign in with your Solana account:',address,'','Sign in to HackerCity Devnet. No transaction or transfer is authorized.','','URI: https://hackercity.vercel.app/','Version: 1','Nonce: abcdef123456','Issued At: 2026-12-02T03:00:00.000Z','Expiration Time: 2026-12-02T03:05:00.000Z']);
 assert.throws(()=>siwsCtx.hcSiwsMessage(address,'http://hackercity.vercel.app/','abcdef123456','a','b'));
 console.log('Canonical SIWS message tests passed');
+
+const sendPart=s.slice(s.indexOf('let stateSending=false;'),s.indexOf('let retryAt=0;'));
+let calls=0,result='error';const mp=vm.createContext({ready:true,owner:address,generation:1,lastSent:'',lastAt:0,snapshot:()=>({owner:address,h:[[10,10]],speech:null}),channel:{send:async()=>{calls++;return result;}}});
+vm.runInContext(sendPart,mp);
+await mp.send();assert.equal(mp.lastSent,'');assert.equal(calls,1);
+result='ok';await mp.send();assert.notEqual(mp.lastSent,'');assert.equal(calls,2);
+await mp.send();assert.equal(calls,2);
+assert.match(s,/payload\.h\.length>1/);
+console.log('Multiplayer send failure/retry, dedup and one-actor limit passed.');

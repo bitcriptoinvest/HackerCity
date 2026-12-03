@@ -74,7 +74,7 @@ function snapshot(){
  return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
 }
 function receive(payload){
- if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>24)return;
+ if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>1)return;
  if(!payload.h.every(h=>Array.isArray(h)&&h.length===6&&Number.isFinite(h[0])&&h[0]>=0&&h[0]<=100&&Number.isFinite(h[1])&&h[1]>=0&&h[1]<=100&&[-1,1].includes(h[2])&&[0,1].includes(h[3])&&[0,1,2].includes(h[4])&&Number.isInteger(h[5])&&h[5]>=0&&h[5]<5))return;
  // Only show actors near the same legal sidewalk network; never add them to the local owned actor array.
  if(payload.h.some(h=>!edges.some(([u,v])=>{const a=nodes[u],b=nodes[v],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((h[0]-a[0])*dx+(h[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(h[0]-a[0]-t*dx,h[1]-a[1]-t*dy)<1.2;})))return;
@@ -211,7 +211,12 @@ async function start(p){
   });
  }catch(e){if(g===generation){starting=false;ready=false;authError=String(e.message||e);status('Multiplayer indisponível');}}
 }
-async function send(){if(!ready||!channel)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;lastSent=text;lastAt=now;try{await channel.send({type:'broadcast',event:'state',payload:p});}catch{}}
+let stateSending=false;
+async function send(){if(!ready||!channel||stateSending)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;
+ const c=channel,g=generation;stateSending=true;
+ try{const result=await c.send({type:'broadcast',event:'state',payload:p});if(result==='ok'&&g===generation&&c===channel){lastSent=text;lastAt=now;}}
+ catch{}finally{stateSending=false;}
+}
 let retryAt=0;
 setInterval(async()=>{
  if(speechInput&&(!ready||selected!==speechActor||!speechActor?.el.isConnected||!modal.hidden))closeSpeech();

@@ -13,3 +13,11 @@ for(let i=0;i<=2000;i++){const d=lap*i/2000;assert.ok(distance(laneAt(null,d),ol
 let seed=142;const rand=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 for(let i=0;i<250;i++){const a={progress:rand()*lap,speed:rand()*7,index:i%2?2:0};actors.length=0;for(let j=0;j<i%9;j++){const p=oldLane(rand()*lap);actors.push({vehicle:false,pos:[p[0]+rand()*20-10,p[1]+rand()*20-10],queue:j%2?[[rand()*100,rand()*100]]:[]});}assert.equal(crossingDistance(a),oldCross(a));}
 console.log('Traffic optimization: 2001 lane positions and 250 crossing scenarios match original.');
+
+const cameraStart=source.indexOf('function cameraBounds('),cameraEnd=source.indexOf('function camera(',cameraStart);
+vm.runInContext(source.slice(cameraStart,cameraEnd),context);
+for(const vw of [320,768,1280,1920])for(const vh of [240,600,1080])for(const z of [1,1.25,1.65])for(const x of [-5000,-100,0,500])for(const y of [-5000,-100,0,500]){
+ const b=context.cameraBounds(vw,vh,z,x,y),w=Math.max(vw,1600)*z,h=w*864/1416;
+ assert.equal(b.w,w);assert.equal(b.h,h);assert.equal(b.x,Math.min(0,Math.max(vw-w,x)));assert.equal(b.y,Math.min(0,Math.max(vh-h,y)));
+}
+console.log('Camera bounds: 576 geometry scenarios passed.');
