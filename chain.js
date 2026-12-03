@@ -1849,6 +1849,13 @@ function ccTeamRender(force=false){
 const ccTeamDock=document.getElementById('ccTeamDock');
 const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
 const ccTeamOpenOriginal=openPanel;
+// A vacant, unlocked team position offers the existing kind-0 CyberPunk box.
+// No purchase or equipment change happens until the player explicitly authorizes it.
+data.mercenaryBox=['Caixa de mercenário · Devnet',()=>{
+ const slot=ccTeamFocus;
+ setTimeout(refreshBoxShelf,0);
+ return '<section class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa de mercenário" width="900" height="900" decoding="async"></div><h3>Recrute um mercenário</h3><p>Adquira um CyberPunk para sua equipe'+(Number.isInteger(slot)&&slot>=0?' · posição '+(slot+1):'')+'. A raridade é sorteada pelo ORAO. Depois da abertura, equipe o personagem com um notebook disponível.</p><small>Escolha como pagar</small><div class="actions"><button type="button" class="action" data-test-box="0">25.000 HC</button><button type="button" class="action" data-test-box="0" data-currency="1">2,5 USDI</button></div><p class="muted">Preço inclui 2%. Custos de rede e oráculo em SOL são adicionais. Nenhuma compra sem sua autorização.</p></section><section class="hc-menu-card"><h3>Minhas caixas pendentes</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><div class="actions"><button type="button" class="action" data-open="market">Ver todas as caixas</button><button type="button" class="action" data-open="inventory">Voltar à equipe</button></div>';
+}];
 openPanel=function(key,note=''){
  if(key==='inventory'&&ccTeamDock){modal.hidden=true;ccTeamDock.open=true;ccTeamRender(true);if(note)toast(note);if(connected&&!busy&&!cityChainPlayer)void syncWalletCity();return;}
  return ccTeamOpenOriginal(key,note);
@@ -1856,7 +1863,7 @@ openPanel=function(key,note=''){
 ccTeamDock.addEventListener('click',e=>{
  const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-page],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
  const p=cityChainPlayer,cap=p.capacity??16;
- if(b.hasAttribute('data-cc-team-slot')){const i=Number(b.dataset.ccTeamSlot);if(!Number.isInteger(i)||i<0||i>=cap||!p.equipment[i])return;ccTeamFocus=i;}
+ if(b.hasAttribute('data-cc-team-slot')){const i=Number(b.dataset.ccTeamSlot);if(!Number.isInteger(i)||i<0||i>=cap||!p.equipment[i])return;ccTeamFocus=i;ccTeamRender(true);if(!p.equipment[i].active){ccTeamOpenOriginal('mercenaryBox');return;}}
  else if(b.hasAttribute('data-cc-team-page')){ccTeamPage=Math.max(0,Math.min(Math.ceil(cap/16)-1,ccTeamPage+Number(b.dataset.ccTeamPage)));ccTeamFocus=ccTeamPage*16;}
  else if(b.hasAttribute('data-cc-team-manage')){ccTeamOpenOriginal('inventory');const refresh=body.querySelector('[data-inventory-load]');if(refresh&&!busy)refresh.click();return;}
  else if(b.hasAttribute('data-cc-team-leader')&&p.equipment[ccTeamFocus]?.active){
