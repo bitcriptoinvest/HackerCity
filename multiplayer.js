@@ -70,8 +70,8 @@ badge.onclick=()=>{openPanel('ranking');renderList();};
 function count(){if(!ready)return;const unique=new Set([...remotes.values()].map(v=>v.owner));if(owner)unique.add(owner);status(unique.size+' online',true);renderList();}
 function snapshot(){
  const p=local();if(!p)return null;
- const own=actors.filter(a=>!a.vehicle).slice(0,24);
- return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
+ const own=actors.filter(a=>!a.vehicle).slice(0,1);
+ return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
 }
 function receive(payload){
  if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>24)return;
