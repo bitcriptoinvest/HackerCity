@@ -1441,6 +1441,25 @@ pub struct BuyBoxInternal<'info> {
 
 const GENESIS_GOAL:u64=10_000_000_000;
 const GENESIS_REDEMPTION_READY:bool=false;
+// Specification only: never included in settlement until a safe position is available.
+#[cfg(test)]
+fn genesis_tier_bps(active_usd:u64)->u64{
+    match active_usd {
+        5_000_000_000..=u64::MAX=>4800,
+        2_500_000_000..=4_999_999_999=>4000,
+        1_000_000_000..=2_499_999_999=>3200,
+        500_000_000..=999_999_999=>2400,
+        250_000_000..=499_999_999=>1600,
+        100_000_001..=249_999_999=>800,
+        _=>0,
+    }
+}
+// Reference math for a proportional position model, not an enabled instruction.
+#[cfg(test)]
+fn genesis_share_amount(reserve:u64,shares:u64,total_shares:u64)->Option<u64>{
+    if total_shares==0||shares>total_shares{return None;}
+    u64::try_from(u128::from(reserve)*u128::from(shares)/u128::from(total_shares)).ok()
+}
 fn genesis_usd(lamports:u64,price:u64)->Result<u64>{
     let value=u64::try_from((lamports as u128)*(price as u128)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
     require!(lamports>0&&value>0,StoreError::InvalidItem);Ok(value)
@@ -1487,6 +1506,22 @@ pub struct ContributeGenesis<'info>{
 #[cfg(test)]
 mod genesis_tests{
     use super::*;
+    #[test]fn tier_boundaries_and_withdrawal(){
+        let limits=[(100_000_001,800),(250_000_000,1600),(500_000_000,2400),(1_000_000_000,3200),(2_500_000_000,4000),(5_000_000_000,4800)];
+        let mut previous=0;
+        for (threshold,bonus) in limits{assert_eq!(genesis_tier_bps(threshold-1),previous);assert_eq!(genesis_tier_bps(threshold),bonus);previous=bonus;}
+        assert_eq!(genesis_tier_bps(0),0);assert_eq!(genesis_tier_bps(u64::MAX),4800);assert_eq!(genesis_tier_bps(99_000_000),0);
+    }
+    #[test]fn proportional_redemption_reference(){
+        assert_eq!(genesis_share_amount(1000,25,100),Some(250));
+        assert_eq!(genesis_share_amount(700,25,100),Some(175));
+        assert_eq!(genesis_share_amount(300,25,100),Some(75));
+        let first=genesis_share_amount(1001,33,100).unwrap();
+        let last=genesis_share_amount(1001-first,67,67).unwrap();
+        assert_eq!(first+last,1001);
+        assert_eq!(genesis_share_amount(u64::MAX,u64::MAX,u64::MAX),Some(u64::MAX));
+        assert_eq!(genesis_share_amount(100,101,100),None);assert_eq!(genesis_share_amount(100,0,0),None);
+    }
     #[test]fn contribution_valuation(){
         assert_eq!(genesis_usd(1_000_000_000,150_000_000).unwrap(),150_000_000);
         assert_eq!(genesis_usd(500_000_000,150_000_000).unwrap(),75_000_000);
