@@ -534,7 +534,7 @@ pub mod hc_store {
         let out_sol=genesis_share_amount(sol,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
         let out_usdi=genesis_share_amount(ctx.accounts.token_pool.amount,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
         require!((out_sol>0||out_usdi>0)&&out_sol>=min_sol&&out_usdi>=min_usdi,StoreError::InsufficientReserve);
-        let cost=genesis_share_amount(pos.active_usd,shares,pos.shares).ok_or(StoreError::InvalidItem)?;
+        let cost=genesis_redeemed_cost(pos.active_usd,shares,pos.shares).ok_or(StoreError::InvalidItem)?;
         settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp)?;
         pos.shares=pos.shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
         pos.active_usd=pos.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
@@ -1565,6 +1565,13 @@ fn genesis_mint_shares(value:u64,nav:u64,total:u64)->Result<u64>{
     let shares=u64::try_from(u128::from(value)*u128::from(total)/u128::from(nav)).map_err(|_|error!(StoreError::Overflow))?;
     require!(shares>0,StoreError::InvalidItem);Ok(shares)
 }
+fn genesis_redeemed_cost(cost:u64,shares:u64,total:u64)->Option<u64>{
+    if total==0||shares>total{return None;}
+    // Round up the cost removed so repeated small exits cannot retain artificial bonus basis.
+    let numerator=u128::from(cost)*u128::from(shares);
+    let denominator=u128::from(total);
+    u64::try_from(numerator/denominator+u128::from(numerator%denominator!=0)).ok()
+}
 fn genesis_set_tier(b:&mut MiningBonuses,value:u64){
     b.vip_bps=(b.vip_bps & 0x0fff)|(((genesis_tier_bps(value)/800) as u16)<<12);
 }
@@ -1684,6 +1691,9 @@ mod genesis_tests{
         assert_eq!(first+last,1001);
         assert_eq!(genesis_share_amount(u64::MAX,u64::MAX,u64::MAX),Some(u64::MAX));
         assert_eq!(genesis_share_amount(100,101,100),None);assert_eq!(genesis_share_amount(100,0,0),None);
+        assert_eq!(genesis_redeemed_cost(1,1,100),Some(1));
+        assert_eq!(genesis_redeemed_cost(1001,33,100),Some(331));
+        assert_eq!(genesis_redeemed_cost(u64::MAX,u64::MAX,u64::MAX),Some(u64::MAX));
     }
     #[test]fn contribution_valuation(){
         assert_eq!(genesis_usd(1_000_000_000,150_000_000).unwrap(),150_000_000);
