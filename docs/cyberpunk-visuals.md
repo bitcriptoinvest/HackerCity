@@ -1,0 +1,3 @@
+# Primeira leva de visuais CyberCity
+
+Quatro modelos realistas aprovados pelo responsável, recortados da folha original e compactados para o mapa. Cada modelo usa quatro poses diferentes, em oito arquivos de fase para compatibilidade com o movimento anterior. O build valida dimensões, transparência e diferença entre poses. A equipe, catálogo, avatar e multiplayer utilizam os novos sprites. O catálogo de 1.200 identidades continua um projeto de design: quatro modelos com variação cromática **não** são 1.200 artes exclusivas. Nenhuma distribuição exclusiva é ativada neste commit. A unicidade global requer identificação on-chain, reserva de unidades e política de esgotamento; os personagens atuais e mineração não foram alterados.

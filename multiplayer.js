@@ -71,11 +71,11 @@ function count(){if(!ready)return;const unique=new Set([...remotes.values()].map
 function snapshot(){
  const p=local();if(!p)return null;
  const own=actors.filter(a=>!a.vehicle).slice(0,1);
- return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
+ return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=3?a.teamSkin:i%4,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
 }
 function receive(payload){
  if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>1)return;
- if(!payload.h.every(h=>Array.isArray(h)&&h.length===6&&Number.isFinite(h[0])&&h[0]>=0&&h[0]<=100&&Number.isFinite(h[1])&&h[1]>=0&&h[1]<=100&&[-1,1].includes(h[2])&&[0,1].includes(h[3])&&[0,1,2].includes(h[4])&&Number.isInteger(h[5])&&h[5]>=0&&h[5]<5))return;
+ if(!payload.h.every(h=>Array.isArray(h)&&h.length===6&&Number.isFinite(h[0])&&h[0]>=0&&h[0]<=100&&Number.isFinite(h[1])&&h[1]>=0&&h[1]<=100&&[-1,1].includes(h[2])&&[0,1].includes(h[3])&&[0,1,2,3].includes(h[4])&&Number.isInteger(h[5])&&h[5]>=0&&h[5]<5))return;
  // Only show actors near the same legal sidewalk network; never add them to the local owned actor array.
  if(payload.h.some(h=>!edges.some(([u,v])=>{const a=nodes[u],b=nodes[v],dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,((h[0]-a[0])*dx+(h[1]-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(h[0]-a[0]-t*dx,h[1]-a[1]-t*dy)<1.2;})))return;
  if(!remotes.has(payload.id)&&remotes.size>=40)return;
@@ -107,7 +107,7 @@ function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
   const moving=travelled>.0001||(q.moving===1&&playback<=q.t+150);
   if(moving)a.phase+=Math.max(travelled*3,dt*6);
   a.x=x;a.y=y;
-  const state=f<1?p:q,src='assets/sprites/walk'+state.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
+  const state=f<1?p:q,src='assets/sprites/cc-walk'+state.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
   if(a.lastSprite!==src){a.img.src=src;a.lastSprite=src;}
   if(a.lastDir!==state.dir){a.img.style.transform='scaleX('+state.dir+')';a.lastDir=state.dir;}
   if(a.lastRarity!==state.rarity){a.img.style.filter='drop-shadow(0 0 4px '+rarities[state.rarity]+')';a.lastRarity=state.rarity;}
@@ -229,6 +229,6 @@ setInterval(async()=>{
  if(ready){count();await send();}
 },SEND_MS);
 window.addEventListener('pagehide',()=>{if(channel)void channel.untrack();});
-// Preload the same 24 walk frames used by the city, avoiding stalls when motion starts.
-for(let i=0;i<3;i++)for(let j=0;j<8;j++){const img=new Image();img.src='assets/sprites/walk'+i+'-'+j+'.png';}
+// Preload the same 32 walk frame files used by the city, avoiding stalls when motion starts.
+for(let i=0;i<4;i++)for(let j=0;j<8;j++){const img=new Image();img.src='assets/sprites/cc-walk'+i+'-'+j+'.png';}
 status('Multiplayer: aguardando carteira');

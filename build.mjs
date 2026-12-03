@@ -19,6 +19,7 @@ await build({
 });
 for (const file of ['index.html','landing.html','vehicles-3d.js','cyberpunks.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
 
+execFileSync(process.execPath,['scripts/render-cyberpunk-sprites.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['scripts/render-premium-traffic.mjs'],{stdio:'inherit'});
 
 execFileSync(process.execPath,['scripts/render-cybercity-map.mjs'],{stdio:'inherit'});
