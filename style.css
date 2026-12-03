@@ -382,3 +382,11 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .cc-team-dock .cc-team-grid{gap:5px}.cc-team-dock .cc-team-slot{min-height:66px}.cc-team-dock .cc-team-slot img{width:32px;height:34px}.cc-team-dock .cc-team-head strong{font-size:16px}.cc-team-loading{margin:2px 0;color:#a9c6d8}
 @media(max-width:700px){.cc-team-dock{top:130px;left:7px;width:min(284px,calc(100% - 14px));max-height:calc(100% - 200px)}.cc-team-dock #ccTeamRoot{max-height:calc(100vh - 260px)}}
 @media(max-height:550px){.cc-team-dock{max-height:calc(100% - 175px)}.cc-team-dock #ccTeamRoot{max-height:calc(100vh - 220px)}}
+
+/* Squad reference: rarity frames, crown and X collapse control. */
+.cc-team-dock .cc-team-slot:not(:disabled){border-color:var(--rarity,#2e4b65)}
+.cc-team-dock .cc-team-slot.is-leader{border:2px solid #f7d475;box-shadow:inset 0 0 15px #f7d47528,0 0 8px #f7d47550}
+.cc-team-dock .cc-team-slot.is-leader:after{content:none}
+.cc-leader-crown{position:absolute;right:4px;top:1px;font-size:15px;color:#ffdc84;text-shadow:0 0 6px #ffd36c99}
+.cc-team-dock[open] .cc-team-chevron:after{content:'×'}
+.cc-team-dock .cc-team-chevron{display:grid;place-items:center;width:25px;height:25px;border:1px solid #52718b;border-radius:5px;background:#0d1c30;font-weight:800}
