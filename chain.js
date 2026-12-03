@@ -1899,11 +1899,10 @@ function genesisTierBps(activeUsd){
  if(activeUsd>=250000000n)return 1600;
  return activeUsd>100000000n?800:0;
 }
-function genesisRequiredUsdi(lamports,sol,tokens){
- if([lamports,sol,tokens].some(x=>typeof x!=='bigint'||x<=0n))throw Error('Par sem liquidez ou valor inválido');
- const n=lamports*tokens;
- const value=(n+sol-1n)/sol;
- if(value>18446744073709551615n)throw Error('Valor acima do limite');
+function genesisRequiredUsdi(lamports,price){
+ if([lamports,price].some(x=>typeof x!=='bigint'||x<=0n))throw Error('Valor ou cotação inválida');
+ const value=lamports*price/1000000000n;
+ if(value<=0n||value>18446744073709551615n)throw Error('Valor fora do limite');
  return value;
 }
 function genesisUsdText(n){return (n/1000000n).toLocaleString('pt-BR')+','+((n%1000000n)/10000n).toString().padStart(2,'0');}
@@ -1914,7 +1913,7 @@ function genesisPaintActive(activeUsd){
  const mapBar=document.getElementById('questbar');if(mapBar)mapBar.style.width=pct+'%';
 }
 let genesisReading=false,genesisLast=0,genesisNode=null,genesisReserves=null;
-function genesisPaintPair(){const input=document.getElementById('genesisAmount'),out=document.getElementById('genesisUsdiAmount');if(!input||!out)return;out.value='';if(!genesisReserves||genesisReserves.address!==connected||!input.value.trim())return;try{const n=dexUnits(input.value.trim().replace(',','.'),9);out.value=amount(genesisRequiredUsdi(n,...genesisReserves.values));}catch{out.value='';}}
+function genesisPaintPair(){const input=document.getElementById('genesisAmount'),out=document.getElementById('genesisUsdiAmount');if(!input||!out)return;out.value='';if(!genesisReserves||genesisReserves.address!==connected||!input.value.trim())return;try{const n=dexUnits(input.value.trim().replace(',','.'),9);out.value=amount(genesisRequiredUsdi(n,genesisReserves.price));}catch{out.value='';}}
 body.addEventListener('input',e=>{if(e.target.id==='genesisAmount')genesisPaintPair();});
 async function genesisRefresh(force=false){
  const out=document.getElementById('genesisStatus');if(!out||modal.hidden||!connected||busy||genesisReading)return;
@@ -1926,7 +1925,8 @@ async function genesisRefresh(force=false){
   const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
   const pool=await dexPool(c,1),reserves=await dexRes(c,pool);if(!valid())return;
   const el=document.getElementById('genesisPool');if(el)el.textContent='Saldo atual do pool: '+dexFmt(reserves[0],2)+' SOL / '+amount(reserves[1])+' USDI (não representa posições resgatáveis da missão).';
-  genesisReserves={address,values:reserves};genesisPaintPair();
+  const price=await dexSolUsd(c);if(!valid())return;
+  genesisReserves={address,price};genesisPaintPair();
   out.textContent='Aporte conjunto SOL + USDI e resgates aguardando upgrade e validação na Devnet.';
  }catch(e){if(valid())out.textContent='Missão suspensa · '+String(e.message||e);}finally{genesisReading=false;}
 }

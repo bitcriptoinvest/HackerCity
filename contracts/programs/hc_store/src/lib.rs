@@ -516,16 +516,16 @@ pub mod hc_store {
         let pool=ctx.accounts.pool.to_account_info();
         let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
         let tokens=ctx.accounts.token_pool.amount;
-        require!(genesis_required_usdi(lamports,sol,tokens)==Some(usdi_units),StoreError::InvalidItem);
+        require!(genesis_required_usdi(lamports,price)==Some(usdi_units),StoreError::InvalidItem);
         let nav=genesis_nav(sol,tokens,price)?;
         let m=&mut ctx.accounts.mission;
         let pos=&mut ctx.accounts.position;
         // Seed administrator's shares with the pre-existing pool NAV, not community progress.
         let total=if m.community_shares==0 {nav} else {m.total_shares};
         require!(m.community_shares<=total&&pos.shares<=m.community_shares,StoreError::InvalidItem);
-        let shares=u64::try_from(u128::from(total)*u128::from(lamports)/u128::from(sol)).map_err(|_|error!(StoreError::Overflow))?;
-        // Both deposits must increase reserves proportionally; round shares down.
-        require!(shares>0,StoreError::InvalidItem);
+        // Equal USD value deposits can change an imbalanced fixed-price pool's composition.
+        // Mint against total oracle-valued NAV, not either reserve alone.
+        let shares=genesis_mint_shares(value,nav,total)?;
         require!(shares>=min_shares,StoreError::InvalidItem);
         settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now,m.reward_start)?;
         if pos.shares==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
@@ -1599,15 +1599,14 @@ fn genesis_reward_start(program:&Pubkey,config:&Pubkey,remaining:&[AccountInfo])
     }
 }
 fn genesis_pair_value(lamports:u64,usdi_units:u64,price:u64)->Result<u64>{
-    require!(usdi_units>0,StoreError::InvalidItem);
-    genesis_usd(lamports,price)?.checked_add(usdi_units).ok_or_else(||error!(StoreError::Overflow))
+    let sol_value=genesis_usd(lamports,price)?;
+    require!(usdi_units==sol_value,StoreError::InvalidItem);
+    sol_value.checked_add(usdi_units).ok_or_else(||error!(StoreError::Overflow))
 }
-// Quote the exact paired amount from the canonical reserves, rounded up one USDI base unit.
-fn genesis_required_usdi(lamports:u64,sol:u64,tokens:u64)->Option<u64>{
-    if lamports==0||sol==0||tokens==0{return None;}
-    let n=u128::from(lamports)*u128::from(tokens);
-    let d=u128::from(sol);
-    u64::try_from(n/d+u128::from(n%d!=0)).ok()
+// Match the SOL oracle value in USDI (6 decimals), rounded down identically to genesis_usd.
+fn genesis_required_usdi(lamports:u64,price:u64)->Option<u64>{
+    let value=u64::try_from(u128::from(lamports)*u128::from(price)/1_000_000_000).ok()?;
+    if value==0 {None}else{Some(value)}
 }
 fn genesis_nav(sol:u64,usdi:u64,price:u64)->Result<u64>{
     let value=u64::try_from(u128::from(sol)*u128::from(price)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
@@ -1720,18 +1719,23 @@ pub struct ContributeGenesis<'info>{
 #[cfg(test)]
 mod genesis_tests{
     use super::*;
-    #[test]fn paired_deposit_requires_both_assets_and_pool_ratio(){
+    #[test]fn paired_deposit_requires_equal_oracle_value(){
         assert_eq!(genesis_pair_value(1_000_000_000,150_000_000,150_000_000).unwrap(),300_000_000);
         assert!(genesis_pair_value(1_000_000_000,0,150_000_000).is_err());
         assert!(genesis_pair_value(0,150_000_000,150_000_000).is_err());
         assert!(genesis_pair_value(1,1,1).is_err());
         assert!(genesis_pair_value(1_000_000_000,u64::MAX,150_000_000).is_err());
-        assert_eq!(genesis_required_usdi(1_000_000_000,4_000_000_000,10_000_000_000),Some(2_500_000_000));
-        assert_eq!(genesis_required_usdi(1,3,10),Some(4));
-        assert_eq!(genesis_required_usdi(0,3,10),None);
-        assert_eq!(genesis_required_usdi(1,0,10),None);
-        assert_eq!(genesis_required_usdi(1,3,0),None);
-        assert_eq!(genesis_required_usdi(u64::MAX,1,u64::MAX),None);
+        assert_eq!(genesis_required_usdi(1_000_000_000,150_000_000),Some(150_000_000));
+        assert_eq!(genesis_required_usdi(500_000_000,150_000_000),Some(75_000_000));
+        assert_eq!(genesis_required_usdi(0,150_000_000),None);
+        assert_eq!(genesis_required_usdi(1_000_000_000,0),None);
+        assert_eq!(genesis_required_usdi(1,1),None);
+        assert_eq!(genesis_required_usdi(u64::MAX,u64::MAX),None);
+        assert!(genesis_pair_value(1_000_000_000,149_999_999,150_000_000).is_err());
+        assert!(genesis_pair_value(1_000_000_000,150_000_001,150_000_000).is_err());
+        let nav=genesis_nav(4_000_000_000,10_000_000_000,150_000_000).unwrap();
+        assert_eq!(nav,10_600_000_000);
+        assert_eq!(genesis_mint_shares(300_000_000,nav,nav).unwrap(),300_000_000);
     }
     #[test]fn community_reward_exact_window(){
         let start=1000;let end=start+GENESIS_REWARD_SECONDS;

@@ -21,11 +21,12 @@ for(const [threshold,bps] of levels){
 assert.equal(ctx.genesisTierBps(0n),0);
 assert.equal(ctx.genesisTierBps(99_000_000n),0);
 assert.throws(()=>ctx.genesisTierBps(-1n));
-assert.equal(ctx.genesisRequiredUsdi(1000000000n,4000000000n,10000000000n),2500000000n);
-assert.equal(ctx.genesisRequiredUsdi(1n,3n,10n),4n);
-assert.throws(()=>ctx.genesisRequiredUsdi(0n,3n,10n));
-assert.throws(()=>ctx.genesisRequiredUsdi(1n,0n,10n));
-assert.throws(()=>ctx.genesisRequiredUsdi(1n,3n,0n));
+assert.equal(ctx.genesisRequiredUsdi(1000000000n,150000000n),150000000n);
+assert.equal(ctx.genesisRequiredUsdi(500000000n,150000000n),75000000n);
+assert.equal(ctx.genesisRequiredUsdi(2000000000n,150000000n),300000000n);
+assert.throws(()=>ctx.genesisRequiredUsdi(0n,150000000n));
+assert.throws(()=>ctx.genesisRequiredUsdi(1000000000n,0n));
+assert.throws(()=>ctx.genesisRequiredUsdi(1n,1n));
 const r=readFileSync(new URL('../contracts/programs/hc_store/src/lib.rs',import.meta.url),'utf8');
 assert.match(r,/const GENESIS_REDEMPTION_READY:bool=false;/);
 assert.match(r,/pub fn set_genesis_enabled[\s\S]*?require!\(!enabled,/);
