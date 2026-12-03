@@ -1941,18 +1941,14 @@ function genesisAta(c,p){const program=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNs
 function genesisAtaIx(c,p,a){return new solanaWeb3.TransactionInstruction({programId:a.program,keys:[meta(c.owner,true,true),meta(a.key,false,true),meta(c.owner),meta(p.mint),meta(sys()),meta(dexToken())],data:Uint8Array.of(1)});}
 function genesisChangeKeys(c,p,a,lab){return [meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(lab),meta(bonusKey(c),false,true),meta(cycleKey(c),false,true),meta(genesisMissionKey(c),false,true),meta(genesisPositionKey(c),false,true),meta(p.sol,false,true),meta(p.usdi),meta(p.mint),meta(p.token,false,true),meta(a.key,false,true),meta(dexSolUsdFeed()),meta(dexToken()),meta(sys())];}
 function genesisInternalKeys(c,p,lab){return [meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(lab),meta(bonusKey(c),false,true),meta(cycleKey(c),false,true),meta(genesisMissionKey(c),false,true),meta(genesisPositionKey(c),false,true),meta(p.sol,false,true),meta(p.usdi),meta(p.mint),meta(p.token,false,true),meta(dexP(c,enc('personal-sol'),c.player.toBytes()),false,true),meta(p.personal,false,true),meta(dexSolUsdFeed()),meta(dexToken()),meta(sys())];}
-async function genesisFundingBalances(c,p,a){
- const [sol,usdi,wsol,info]=await Promise.all([dexInternal(c,2,null),dexInternal(c,1,p),c.r.getBalance(c.owner,'confirmed'),c.r.getParsedAccountInfo(a.key,'confirmed')]);
- const t=info.value?.data?.parsed?.info;
- let walletUsdi=0n;
- if(info.value){if(!info.value.owner.equals(dexToken())||t?.mint!==p.mint.toString()||t?.owner!==c.owner.toString())throw Error('Conta USDI inválida.');walletUsdi=BigInt(t.tokenAmount.amount);}
- return {internal:[sol,usdi],wallet:[BigInt(wsol),walletUsdi]};
+async function genesisFundingBalances(c,p){
+ return Promise.all([dexInternal(c,2,null),dexInternal(c,1,p)]);
 }
 let genesisReading=false,genesisLast=0,genesisNode=null,genesisReserves=null;
 function genesisPaintPair(){
  const input=document.getElementById('genesisAmount'),out=document.getElementById('genesisUsdiAmount'),total=document.getElementById('genesisDepositTotal'),btn=body.querySelector('[data-genesis-contribute]');
  if(!input||!out)return;out.value='';if(total)total.textContent='—';if(btn)btn.disabled=true;
- const source=document.getElementById('genesisFunding')?.value==='wallet'?'wallet':'internal',balance=document.getElementById('genesisFundingBalance'),funds=genesisReserves?.address===connected?genesisReserves.balances?.[source]:null;
+ const balance=document.getElementById('genesisFundingBalance'),funds=genesisReserves?.address===connected?genesisReserves.balances:null;
  if(balance)balance.textContent=funds?'Disponível: '+dexFmt(funds[0],2)+' SOL + '+amount(funds[1])+' USDI':'Consultando saldos…';
  if(busy||!genesisReserves||genesisReserves.address!==connected||!genesisReserves.price||!input.value.trim())return;
  try{const n=dexUnits(input.value.trim().replace(',','.'),9),units=genesisRequiredUsdi(n,genesisReserves.price);out.value=amount(units);if(total)total.textContent='US$ '+genesisUsdText(units*2n);if(btn)btn.disabled=!genesisReserves.canDeposit||!funds||funds[0]<n||funds[1]<units;}catch{}
@@ -1963,7 +1959,7 @@ function genesisPaintWithdrawal(){
  const s=genesisReserves;if(busy||!s||s.address!==connected||!s.position?.shares||!s.mission)return;
  try{const shares=genesisPercentShares(input.value,s.position.shares),[sol,usdi]=genesisWithdrawQuote(shares,s.mission.total,...s.reserves);out.textContent=dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI';btn.disabled=false;}catch{}
 }
-body.addEventListener('input',e=>{if(e.target.id==='genesisAmount'||e.target.id==='genesisFunding')genesisPaintPair();if(e.target.id==='genesisWithdrawAmount')genesisPaintWithdrawal();});
+body.addEventListener('input',e=>{if(e.target.id==='genesisAmount')genesisPaintPair();if(e.target.id==='genesisWithdrawAmount')genesisPaintWithdrawal();});
 async function genesisRefresh(force=false){
  const out=document.getElementById('genesisStatus');if(!out||modal.hidden||!connected||busy||genesisReading)return;
  if(!force&&genesisNode===out&&Date.now()-genesisLast<15000)return;
@@ -1984,7 +1980,7 @@ async function genesisRefresh(force=false){
     show('genesisRewardStatus',start===0?'BLOQUEADO':now<end?'ATIVO ATÉ '+new Date(end*1000).toLocaleDateString('pt-BR'):'ENCERRADO');
     show('genesisRewardInfo',start===0?'A recompensa começa na primeira conquista da meta.':now<end?'Bônus comunitário de mineração de HC ativo para todos os jogadores.':'O período único de 30 dias terminou.');
   }
-  let price=null,balances=null;try{price=await dexSolUsd(c);}catch{}try{balances=await genesisFundingBalances(c,pool,genesisAta(c,pool));}catch{}if(!valid())return;
+  let price=null,balances=null;try{price=await dexSolUsd(c);}catch{}try{balances=await genesisFundingBalances(c,pool);}catch{}if(!valid())return;
   genesisReserves={address,price,reserves,mission,position,balances,canDeposit:!!(mission?.enabled&&!c.paused&&price)};
   const withdrawal=document.getElementById('genesisWithdrawAmount');if(withdrawal)withdrawal.disabled=!position?.shares;
   genesisPaintPair();genesisPaintWithdrawal();
@@ -1996,7 +1992,6 @@ body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-genesis-refresh],[data-genesis-contribute],[data-genesis-withdraw],[data-genesis-admin]');if(!btn)return;
  if(btn.hasAttribute('data-genesis-refresh')){void genesisRefresh(true);return;}if(busy||btn.disabled)return;
  const out=document.getElementById(btn.hasAttribute('data-genesis-admin')?'genesisAdminStatus':'genesisStatus');if(!out)return;
- const funding=document.getElementById('genesisFunding')?.value==='wallet'?'wallet':'internal';
  const requestedSol=document.getElementById('genesisAmount')?.value,requestedUsdi=document.getElementById('genesisUsdiAmount')?.value,requestedPct=document.getElementById('genesisWithdrawAmount')?.value;
  beginBusy('Operação Gênesis');btn.disabled=true;
  try{
@@ -2027,11 +2022,11 @@ body.addEventListener('click',async e=>{
     const sol=dexUnits(requestedSol.trim().replace(',','.'),9),price=await dexSolUsd(c),usdi=genesisRequiredUsdi(sol,price);
     if(requestedUsdi!==amount(usdi))throw Error('Cotação mudou. Confira o novo valor e tente novamente.');
     const shares=genesisDepositShares(sol,usdi,price,reserves,fresh.mission);
-    const balances=await genesisFundingBalances(c,p,a),funds=balances[funding];
-    if(funds[0]<sol||funds[1]<usdi)throw Error('Saldo SOL ou USDI insuficiente na origem selecionada.');
-    if(!confirm('DEVNET: aplicar '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI (US$ '+genesisUsdText(usdi*2n)+') do '+(funding==='internal'?'saldo do jogo':'saldo da carteira')+'? A retirada é proporcional aos ativos do pool, sem garantia de valor original. Taxas de rede e eventual aluguel adicionais.'))throw Error('Cancelado.');
+    const funds=await genesisFundingBalances(c,p);
+    if(funds[0]<sol||funds[1]<usdi)throw Error('Saldo SOL ou USDI insuficiente no jogo.');
+    if(!confirm('DEVNET: aplicar '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI (US$ '+genesisUsdText(usdi*2n)+') do saldo do jogo? A retirada é proporcional aos ativos do pool, sem garantia de valor original. Taxas de rede e eventual aluguel adicionais.'))throw Error('Cancelado.');
     if(!fresh.position)ixs.push(await dexIx(c,'initialize_genesis_position',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(key),meta(genesisPositionKey(c),false,true),meta(sys())]));
-    ixs.push(await dexIx(c,funding==='internal'?'deposit_genesis_internal':'deposit_genesis_liquidity',funding==='internal'?genesisInternalKeys(c,p,lab):genesisChangeKeys(c,p,a,lab),[...dexU64(sol),...dexU64(usdi),...dexU64(shares)]));
+    ixs.push(await dexIx(c,'deposit_genesis_internal',genesisInternalKeys(c,p,lab),[...dexU64(sol),...dexU64(usdi),...dexU64(shares)]));
    }else{
     if(!fresh.position?.shares)throw Error('Nenhuma posição ativa.');
     const shares=genesisPercentShares(requestedPct,fresh.position.shares),[sol,usdi]=genesisWithdrawQuote(shares,fresh.mission.total,...reserves);

@@ -35,3 +35,7 @@ Interface consulta a missão e posição canônicas, cotação Pyth, reservas e 
 ## Saldo interno (decisão mais recente)
 
 Aporte 50/50 pode utilizar saldo SOL e USDI depositado ou adquirido por swaps dentro do jogo, ou os dois ativos da carteira conectada, escolhendo a origem. Não há saque prévio nem taxa de saque na movimentação interna para a posição. O contrato verifica os PDAs individuais, autoridade, saldo e aluguel mínimo, transferindo ambos os ativos atomicamente ao pool canônico. O resgate continua para a carteira conectada. Taxa de rede e eventual aluguel exigem SOL na carteira. Não mistura origens na mesma operação. Build e validação transacional pendentes; ZIP anterior bloqueado na interface até nova validação.
+
+## Origem definitiva do aporte
+
+Exclusivamente saldo interno do jogador: SOL e USDI depositados ou adquiridos por troca na DEX do jogo. A entrada externa anterior foi desabilitada on-chain; não há seletor de origem. USDI permanece com valor contábil fixo de US$ 1 e SOL usa o mesmo Pyth SOL/USD da DEX. O resgate continua para a carteira conectada, conforme implementação anterior. Não há alteração no algoritmo de preços ou taxas de swap. O novo build ainda precisa ser aprovado; não usar o ZIP anterior.

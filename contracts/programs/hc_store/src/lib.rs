@@ -505,40 +505,9 @@ pub mod hc_store {
         require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
         ctx.accounts.position.owner=ctx.accounts.owner.key();Ok(())
     }
-    pub fn deposit_genesis_liquidity(ctx:Context<ChangeGenesisLiquidity>,lamports:u64,usdi_units:u64,min_shares:u64)->Result<()> {
-        require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
-        require!(min_shares>0,StoreError::InvalidItem);
-        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
-        let now=Clock::get()?.unix_timestamp;
-        let price=read_sol_usd(&ctx.accounts.oracle.to_account_info(),now)?;
-        let value=genesis_pair_value(lamports,usdi_units,price)?;
-        require!(ctx.accounts.destination.amount>=usdi_units,StoreError::InsufficientReserve);
-        let pool=ctx.accounts.pool.to_account_info();
-        let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
-        let tokens=ctx.accounts.token_pool.amount;
-        require!(genesis_required_usdi(lamports,price)==Some(usdi_units),StoreError::InvalidItem);
-        let nav=genesis_nav(sol,tokens,price)?;
-        let m=&mut ctx.accounts.mission;
-        let pos=&mut ctx.accounts.position;
-        // Seed administrator's shares with the pre-existing pool NAV, not community progress.
-        let total=if m.community_shares==0 {nav} else {m.total_shares};
-        require!(m.community_shares<=total&&pos.shares<=m.community_shares,StoreError::InvalidItem);
-        // Equal USD value deposits can change an imbalanced fixed-price pool's composition.
-        // Mint against total oracle-valued NAV, not either reserve alone.
-        let shares=genesis_mint_shares(value,nav,total)?;
-        require!(shares>=min_shares,StoreError::InvalidItem);
-        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now,m.reward_start)?;
-        if pos.shares==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
-        m.total_shares=total.checked_add(shares).ok_or(StoreError::Overflow)?;
-        m.community_shares=m.community_shares.checked_add(shares).ok_or(StoreError::Overflow)?;
-        m.active_usd=m.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
-        if m.reward_start==0 && m.active_usd>=GENESIS_GOAL {m.reward_start=now.max(1);}
-        pos.shares=pos.shares.checked_add(shares).ok_or(StoreError::Overflow)?;
-        pos.active_usd=pos.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
-        genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
-        system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(),Transfer{from:ctx.accounts.owner.to_account_info(),to:pool}),lamports)?;
-        token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.destination.to_account_info(),to:ctx.accounts.token_pool.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.owner.to_account_info()}),usdi_units,6)?;
-        Ok(())
+    // External deposits deliberately disabled. Use the player's internal SOL and USDI vaults.
+    pub fn deposit_genesis_liquidity(_ctx:Context<ChangeGenesisLiquidity>,_lamports:u64,_usdi_units:u64,_min_shares:u64)->Result<()> {
+        Err(error!(StoreError::InvalidItem))
     }
     pub fn deposit_genesis_internal(ctx:Context<DepositGenesisInternal>,lamports:u64,usdi_units:u64,min_shares:u64)->Result<()> {
         require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
