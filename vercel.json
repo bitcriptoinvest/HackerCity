@@ -23,6 +23,14 @@
         }
       ],
       "destination": "/landing.html"
+    },
+    {
+      "source": "/",
+      "destination": "/game.html"
+    },
+    {
+      "source": "/index.html",
+      "destination": "/game.html"
     }
   ]
 }
