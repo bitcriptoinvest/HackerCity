@@ -1829,7 +1829,7 @@ function ccTeamChoose(equipment, preferred){
  const active=equipment.map((e,i)=>e.active?i:-1).filter(i=>i>=0);
  return active.includes(preferred)?preferred:(active[0]??-1);
 }
-function ccTeamSkin(value){return Number.isInteger(value)&&value>=0&&value<=3?value:0;}
+function ccTeamSkin(value){return Number.isInteger(value)&&value>=0&&value<=2?value:0;}
 let ccTeamOwner=null,ccTeamPrefs={leader:-1,skins:{}},ccTeamFocus=-1,ccTeamPage=0,ccTeamSignature='';
 function ccTeamRead(owner){
  if(owner===ccTeamOwner)return;
@@ -1842,7 +1842,7 @@ function ccTeamSave(){
  try{localStorage.setItem('cc.team.v1:'+ccTeamOwner,JSON.stringify(ccTeamPrefs));}catch{}
 }
 function ccTeamLeader(p){return ccTeamChoose(p?.equipment||[],ccTeamPrefs.leader);}
-function ccTeamAppearance(slot){return ccTeamSkin(ccTeamPrefs.skins[slot]??(slot%4));}
+function ccTeamAppearance(slot){return ccTeamSkin(ccTeamPrefs.skins[slot]??(slot%3));}
 function ccTeamApply(p,owner){
  ccTeamRead(owner);
  const i=ccTeamLeader(p),people=actors.filter(a=>!a.vehicle),same=cityChainOwner===owner;
@@ -1878,7 +1878,7 @@ function ccTeamRender(force=false){
  const grid=Array.from({length:16},(_,j)=>{
   const i=ccTeamPage*16+j,item=p.equipment[i],locked=i>=cap||!item,occupied=!locked&&item.active;
   const rarity=occupied?rarityNames[item.hacker]:'',color=occupied?ccTeamColors[item.hacker]:'#a9c5d7';
-  return '<button type="button" class="cc-team-slot '+(i===lead?'is-leader':'')+'" data-cc-team-slot="'+i+'" aria-pressed="'+(i===slot)+'" aria-label="Slot '+(i+1)+' '+(locked?'bloqueado':occupied?rarity:'livre')+'" '+(locked?'disabled':'')+' style="--rarity:'+color+'"><span class="cc-slot-num">'+String(i+1).padStart(2,'0')+'</span>'+(i===lead?'<span class="cc-leader-crown" aria-hidden="true">♛</span>':'')+(occupied?'<img src="assets/sprites/cc-walk'+ccTeamAppearance(i)+'-0.png" alt="" width="38" height="42"><span class="cc-slot-label">'+rarity+'</span>':'<span class="cc-slot-mark">'+(locked?'▣':'+')+'</span><span class="cc-slot-label">'+(locked?'Bloqueado':'Livre')+'</span>')+'</button>';
+  return '<button type="button" class="cc-team-slot '+(i===lead?'is-leader':'')+'" data-cc-team-slot="'+i+'" aria-pressed="'+(i===slot)+'" aria-label="Slot '+(i+1)+' '+(locked?'bloqueado':occupied?rarity:'livre')+'" '+(locked?'disabled':'')+' style="--rarity:'+color+'"><span class="cc-slot-num">'+String(i+1).padStart(2,'0')+'</span>'+(i===lead?'<span class="cc-leader-crown" aria-hidden="true">♛</span>':'')+(occupied?'<img src="assets/sprites/walk'+ccTeamAppearance(i)+'-0.png" alt="" width="38" height="42"><span class="cc-slot-label">'+rarity+'</span>':'<span class="cc-slot-mark">'+(locked?'▣':'+')+'</span><span class="cc-slot-label">'+(locked?'Bloqueado':'Livre')+'</span>')+'</button>';
  }).join('');
  const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p><p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
  root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+(cap>16?'<div class="cc-team-page"><button type="button" data-cc-team-page="-1" '+(ccTeamPage===0?'disabled':'')+'>‹ Anterior</button><span>Página '+(ccTeamPage+1)+' de 2</span><button type="button" data-cc-team-page="1" '+(ccTeamPage===1?'disabled':'')+'>Próxima ›</button></div>':'')+'<div class="cc-team-detail">'+detail+'</div><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
