@@ -1,0 +1,3 @@
+# CyberCity — arquivo de 1.200 operadores
+
+Catálogo de design v1: 500 comuns, 350 raros, 200 épicos, 100 lendários e 50 míticos. Probabilidades das caixas permanecem 55/28/12/4/1%. Cada ficha tem ID, nome, classe, seis atributos PvP propostos e combinação de aparência única. O catálogo não representa sorteio de identidade, item possuído, NFT ou recompensa. As miniaturas são prévias com os três sprites atuais e variação cromática; modelos realistas, retratos e animações individuais ainda precisam ser produzidos. Para PvP real, vincular a identidade ao item on-chain ou a uma autoridade verificável, equilibrar classes e validar ações no servidor/contrato; não aceitar status enviados pelo cliente. Não altera contrato, mineração, preço, raridade, chat ou lógica de batalha.

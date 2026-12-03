@@ -3,7 +3,7 @@ import { polyfillNode } from 'esbuild-plugin-polyfill-node';
 import { createHash } from 'node:crypto';
 import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-for (const file of ['vehicles-3d.js','app.js','chain.js','chain-config.js','multiplayer.js']) execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
+for (const file of ['vehicles-3d.js','cyberpunks.js','app.js','chain.js','chain-config.js','multiplayer.js']) execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/multiplayer-identity.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/traffic-performance.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/login-wallets.mjs'],{stdio:'inherit'});
@@ -11,12 +11,13 @@ execFileSync(process.execPath,['tests/idlehub.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/team-panel.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/genesis-progress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/economy-stress.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['tests/cyberpunk-catalog.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
 await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
   outfile:'dist/vendor/switchboard.js',bundle:true,format:'esm',platform:'browser',target:'es2022',plugins:[polyfillNode()],logLevel:'info'
 });
-for (const file of ['index.html','landing.html','vehicles-3d.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
+for (const file of ['index.html','landing.html','vehicles-3d.js','cyberpunks.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
 
 execFileSync(process.execPath,['scripts/render-premium-traffic.mjs'],{stdio:'inherit'});
 

@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import '../cyberpunks.js';
+const c=globalThis.CCCharacterCatalog;
+assert.equal(c.characters.length,1200);
+for(let i=0;i<5;i++)assert.equal(c.filter(i).length,[500,350,200,100,50][i]);
+for(const fn of [x=>x.id,x=>x.name,x=>JSON.stringify(x.stats),x=>JSON.stringify([x.appearance.face,x.appearance.hair,x.appearance.outfit])])assert.equal(new Set(c.characters.map(fn)).size,1200);
+assert.equal(c.tiers.reduce((n,t)=>n+t.chance,0),100);
+assert.equal(c.filter(null,'CP-1200').length,1);
+assert.equal(c.get('CP-1200').rarity,4);
+assert.ok(c.characters.every(x=>x.stats.vida>0&&x.stats.critico>0&&x.stats.critico<=100&&x.stats.esquiva<=100));
+console.log('CyberPunk catalogue: 1200 unique IDs, names, stat sets and appearance concepts; distribution verified.');
