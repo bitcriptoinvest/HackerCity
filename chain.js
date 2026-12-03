@@ -769,7 +769,7 @@ body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-referral-link]'))return;
  const out=document.getElementById('hcReferralLink');if(!out)return;
  const address=connected;try{const c=await context();if(!await load(c))throw Error('Cadastre sua carteira primeiro.');if(!out.isConnected||connected!==c.owner.toBase58())return;
- const url=new URL('https://hackercity.vercel.app/');url.searchParams.set('ref',c.owner.toBase58());const a=document.createElement('a');a.href=url.href;a.textContent=url.href;a.style.overflowWrap='anywhere';const copy=document.createElement('button');copy.className='action';copy.textContent='Copiar link';copy.onclick=async()=>{try{await navigator.clipboard.writeText(url.href);copy.textContent='Link copiado';}catch{copy.textContent='Selecione e copie o link acima';}};out.replaceChildren(a,copy);
+ const url=new URL('https://play.cyber-city.fun/');url.searchParams.set('ref',c.owner.toBase58());const a=document.createElement('a');a.href=url.href;a.textContent=url.href;a.style.overflowWrap='anywhere';const copy=document.createElement('button');copy.className='action';copy.textContent='Copiar link';copy.onclick=async()=>{try{await navigator.clipboard.writeText(url.href);copy.textContent='Link copiado';}catch{copy.textContent='Selecione e copie o link acima';}};out.replaceChildren(a,copy);
  }catch(err){if(out.isConnected&&connected===address)out.textContent=err.message;}
 });
 // Read the registered referrer automatically; no signing or transaction is needed.
