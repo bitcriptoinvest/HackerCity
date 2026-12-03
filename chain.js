@@ -1851,15 +1851,24 @@ const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
 const ccTeamOpenOriginal=openPanel;
 // A vacant, unlocked team position offers the existing kind-0 CyberPunk box.
 // No purchase or equipment change happens until the player explicitly authorizes it.
-data.mercenaryBox=['Caixa de mercenário · Devnet',()=>{
+data.mercenaryBox=['Adicionar mercenário · Devnet',()=>{
  const slot=ccTeamFocus;
  setTimeout(refreshBoxShelf,0);
- return '<section class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa de mercenário" width="900" height="900" decoding="async"></div><h3>Recrute um mercenário</h3><p>Adquira um CyberPunk para sua equipe'+(Number.isInteger(slot)&&slot>=0?' · posição '+(slot+1):'')+'. A raridade é sorteada pelo ORAO. Depois da abertura, equipe o personagem com um notebook disponível.</p><small>Escolha como pagar</small><div class="actions"><button type="button" class="action" data-test-box="0">25.000 HC</button><button type="button" class="action" data-test-box="0" data-currency="1">2,5 USDI</button></div><p class="muted">Preço inclui 2%. Custos de rede e oráculo em SOL são adicionais. Nenhuma compra sem sua autorização.</p></section><section class="hc-menu-card"><h3>Minhas caixas pendentes</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><div class="actions"><button type="button" class="action" data-open="market">Ver todas as caixas</button><button type="button" class="action" data-open="inventory">Voltar à equipe</button></div>';
+ return '<section class="hc-menu-card"><h3>Adicionar mercenário ao slot '+(slot+1)+'</h3><p>Já tem um CyberPunk? Selecione um mercenário e um notebook disponíveis no inventário para equipar nesta posição, sem comprar outra caixa.</p><button type="button" class="action" data-cc-team-add>ADICIONAR MERCENÁRIO</button></section><section class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa de mercenário" width="900" height="900" decoding="async"></div><h3>Recrute um mercenário</h3><p>Adquira um CyberPunk para sua equipe'+(Number.isInteger(slot)&&slot>=0?' · posição '+(slot+1):'')+'. A raridade é sorteada pelo ORAO. Depois da abertura, equipe o personagem com um notebook disponível.</p><small>Escolha como pagar</small><div class="actions"><button type="button" class="action" data-test-box="0">25.000 HC</button><button type="button" class="action" data-test-box="0" data-currency="1">2,5 USDI</button></div><p class="muted">Preço inclui 2%. Custos de rede e oráculo em SOL são adicionais. Nenhuma compra sem sua autorização.</p></section><section class="hc-menu-card"><h3>Minhas caixas pendentes</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><div class="actions"><button type="button" class="action" data-open="market">Ver todas as caixas</button><button type="button" class="action" data-open="inventory">Voltar à equipe</button></div>';
 }];
 openPanel=function(key,note=''){
  if(key==='inventory'&&ccTeamDock){modal.hidden=true;ccTeamDock.open=true;ccTeamRender(true);if(note)toast(note);if(connected&&!busy&&!cityChainPlayer)void syncWalletCity();return;}
  return ccTeamOpenOriginal(key,note);
 };
+body.addEventListener('click',e=>{
+ const button=e.target.closest('[data-cc-team-add]');
+ if(!button||body.dataset.panel!=='mercenaryBox')return;
+ if(busy){toast('Conclua a operação atual primeiro.');return;}
+ const p=cityChainOwner===connected?cityChainPlayer:null;
+ if(!p||!Number.isInteger(ccTeamFocus)||ccTeamFocus<0||ccTeamFocus>=(p.capacity??16)||!p.equipment[ccTeamFocus]||p.equipment[ccTeamFocus].active){toast('Esta posição não está mais disponível. Consulte sua equipe.');return;}
+ ccTeamOpenOriginal('inventory');
+ const refresh=body.querySelector('[data-inventory-load]');if(refresh)refresh.click();
+});
 ccTeamDock.addEventListener('click',e=>{
  const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-page],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
  const p=cityChainPlayer,cap=p.capacity??16;
