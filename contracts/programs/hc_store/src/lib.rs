@@ -32,6 +32,7 @@ pub mod hc_store {
     // Preserve Player's deployed layout. Migration is owner-signed and credits the
     // existing shop purchase exactly once without charging HC again.
     pub fn initialize_laboratories(ctx: Context<InitializeLaboratories>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         let info = ctx.accounts.shop.to_account_info();
         let labs = if info.owner == ctx.program_id {
             let data = info.try_borrow_data()?;
@@ -44,7 +45,7 @@ pub mod hc_store {
             require!(info.owner == &system_program::ID && info.data_is_empty(), StoreError::InvalidItem);
             0
         };
-        settle(&mut ctx.accounts.player, Clock::get()?.unix_timestamp)?;
+        settle(&mut ctx.accounts.player, Clock::get()?.unix_timestamp,reward_start)?;
         ctx.accounts.laboratories.labs = labs;
         Ok(())
     }
@@ -52,9 +53,10 @@ pub mod hc_store {
     pub fn check_mining_bonuses_v1(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
     pub fn check_mining_cycle_v1(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
     pub fn initialize_mining_cycle(ctx: Context<InitializeMiningCycle>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         let p=&mut ctx.accounts.player;
         let labs=&ctx.accounts.laboratories;
-        settle_with_bonuses(p,labs,&ctx.accounts.bonuses,Clock::get()?.unix_timestamp)?;
+        settle_with_bonuses(p,labs,&ctx.accounts.bonuses,Clock::get()?.unix_timestamp,reward_start)?;
         for (i,e) in p.equipment.iter().chain(labs.extra.iter()).enumerate() {
             if e.active { ctx.accounts.cycle.slots[i]=fresh_condition(e.laptop)?; }
         }
@@ -68,10 +70,11 @@ pub mod hc_store {
     }
     // Rest is exclusively in the BASE; 255 applies to all equipped hackers.
     pub fn set_base_rest(ctx: Context<SetBaseRest>, slot:u8, resting:bool) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         if !resting { require!(!ctx.accounts.config.paused,StoreError::Paused); }
         let p=&mut ctx.accounts.player; let labs=&ctx.accounts.laboratories; let cycle=&mut ctx.accounts.cycle;
         require!(slot<24 || slot==255,StoreError::InvalidEquipment);
-        settle_cycle(p,labs,&ctx.accounts.bonuses,cycle,Clock::get()?.unix_timestamp)?;
+        settle_cycle(p,labs,&ctx.accounts.bonuses,cycle,Clock::get()?.unix_timestamp,reward_start)?;
         let mut found=false;
         for (i,e) in p.equipment.iter().chain(labs.extra.iter()).enumerate() {
             if e.active && (slot==255 || i==slot as usize) {
@@ -83,12 +86,13 @@ pub mod hc_store {
     }
     // Direct use of one consumable or full maintenance. Price is enforced on-chain.
     pub fn service_equipment(ctx:Context<ServiceEquipment>,slot:u8,service:u8) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused,StoreError::Paused);
         require!(slot<24 && service<4,StoreError::InvalidItem);
         let p=&mut ctx.accounts.player;let labs=&ctx.accounts.laboratories;let b=&ctx.accounts.bonuses;let cycle=&mut ctx.accounts.cycle;
         let e=if slot<16 {p.equipment[slot as usize]} else {labs.extra[slot as usize-16]};
         require!(e.active,StoreError::InvalidEquipment);
-        settle_cycle(p,labs,b,cycle,Clock::get()?.unix_timestamp)?;
+        settle_cycle(p,labs,b,cycle,Clock::get()?.unix_timestamp,reward_start)?;
         let state=&mut cycle.slots[slot as usize];
         let price=if service<3 {
             require!(state.energy<ENERGY_MAX,StoreError::InvalidEquipment);
@@ -111,6 +115,7 @@ pub mod hc_store {
         Ok(())
     }
     pub fn initialize_mining_bonuses(ctx: Context<InitializeMiningBonuses>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         let info = ctx.accounts.shop.to_account_info();
         let flags = if info.owner == ctx.program_id {
             let data = info.try_borrow_data()?;
@@ -124,19 +129,20 @@ pub mod hc_store {
             [false, false]
         };
         // Accrue the old rate before enabling bonuses; never backdate purchases.
-        settle_labs(&mut ctx.accounts.player, &ctx.accounts.laboratories, Clock::get()?.unix_timestamp)?;
+        settle_labs(&mut ctx.accounts.player, &ctx.accounts.laboratories, Clock::get()?.unix_timestamp,reward_start)?;
         ctx.accounts.bonuses.tools = flags[0];
         ctx.accounts.bonuses.server = flags[1];
         Ok(())
     }
     pub fn recover_vip_bonus(ctx: Context<RecoverVipBonus>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         let now = Clock::get()?.unix_timestamp;
         let r = &ctx.accounts.receipt;
         require!(r.item == 6 && r.timestamp <= now && ctx.accounts.player.premium[6] > 0, StoreError::InvalidItem);
         let bps = match r.price { 51_000_000 => 500, 306_000_000 => 3000, _ => return err!(StoreError::InvalidItem) };
         let until = r.timestamp.checked_add(2_592_000).ok_or(StoreError::Overflow)?;
         require!(until > now && until > ctx.accounts.bonuses.vip_until, StoreError::InvalidItem);
-        settle_cycle(&mut ctx.accounts.player, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, now)?;
+        settle_cycle(&mut ctx.accounts.player, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, now,reward_start)?;
         ctx.accounts.bonuses.vip_until = until;
         ctx.accounts.bonuses.vip_bps = (ctx.accounts.bonuses.vip_bps & 0x7000) | bps;
         Ok(())
@@ -148,22 +154,24 @@ pub mod hc_store {
     }
     // Test-only provisioning by the configured administrator, never from local saves.
     pub fn grant_equipment(ctx: Context<GrantEquipment>, slot: u8, hacker: u8, laptop: u8) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         require!(hacker < 5 && laptop < 5, StoreError::InvalidEquipment);
         let p = &mut ctx.accounts.player;
         let labs = &mut ctx.accounts.laboratories;
         require_free_slot(p, labs, slot)?;
-        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         *mining_slot_mut(p, labs, slot)? = Equipment { active: true, hacker, laptop }; ctx.accounts.cycle.slots[slot as usize]=fresh_condition(laptop)?; Ok(())
     }
     // Devnet onboarding: one deterministic starter pair per newly registered player.
     // Separate PDA prevents repeat grants, even if equipment is subsequently replaced.
     pub fn claim_starter(ctx: Context<ClaimStarter>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
         let labs = &mut ctx.accounts.laboratories;
         require!(active_slots(p, labs) == 0, StoreError::InvalidEquipment);
-        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         p.equipment[0] = Equipment { active: true, hacker: 0, laptop: 0 };
         ctx.accounts.cycle.slots[0]=fresh_condition(0)?;
         ctx.accounts.starter.owner = ctx.accounts.owner.key();
@@ -225,6 +233,7 @@ pub mod hc_store {
     pub fn fulfill_test_box(_ctx:Context<FulfillTestBox>,_rarity:u8)->Result<()> {Err(error!(StoreError::InvalidItem))}
     // Equip two owned inventory items in an unused mining slot.
     pub fn equip_pair(ctx: Context<EquipPair>, slot: u8) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
         let labs = &mut ctx.accounts.laboratories;
@@ -233,7 +242,7 @@ pub mod hc_store {
         let l = &mut ctx.accounts.laptop;
         require!(h.kind == 0 && l.kind == 1 && h.rarity < 5 && l.rarity < 5 && !h.equipped && !l.equipped, StoreError::InvalidEquipment);
         require_keys_neq!(h.key(), l.key(), StoreError::InvalidEquipment);
-        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         *mining_slot_mut(p, labs, slot)? = Equipment { active: true, hacker: h.rarity, laptop: l.rarity };
         ctx.accounts.cycle.slots[slot as usize]=SlotCondition { energy:ctx.accounts.hacker_condition.remaining.min(ENERGY_MAX),wear:ctx.accounts.laptop_condition.remaining.min(notebook_lifetime(l.rarity)?),resting:false };
         h.equipped = true;
@@ -247,12 +256,13 @@ pub mod hc_store {
     // No extra rewards, fresh durability, or token transfers are created.
     pub fn check_legacy_equipment_v1(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
     pub fn unequip_legacy_pair(ctx: Context<UnequipLegacyPair>, slot: u8, _nonce: [u8;8]) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         let assignment=ctx.accounts.assignment.to_account_info();
         require!(assignment.owner==&system_program::ID && assignment.data_is_empty(), StoreError::InvalidEquipment);
         let p=&mut ctx.accounts.player;
         let labs=&mut ctx.accounts.laboratories;
         let cycle=&mut ctx.accounts.cycle;
-        let (equipment,state)=release_legacy_slot(p,labs,&ctx.accounts.bonuses,cycle,slot,Clock::get()?.unix_timestamp)?;
+        let (equipment,state)=release_legacy_slot(p,labs,&ctx.accounts.bonuses,cycle,slot,Clock::get()?.unix_timestamp,reward_start)?;
         let owner=ctx.accounts.owner.key();
         let h=&mut ctx.accounts.hacker;
         h.owner=owner; h.kind=0; h.rarity=equipment.hacker; h.equipped=false;
@@ -263,10 +273,11 @@ pub mod hc_store {
         Ok(())
     }
     pub fn unequip_pair(ctx: Context<UnequipPair>, slot: u8) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         let p = &mut ctx.accounts.player;
         let labs = &mut ctx.accounts.laboratories;
         require!(mining_slot_mut(p, labs, slot)?.active && ctx.accounts.hacker.equipped && ctx.accounts.laptop.equipped, StoreError::InvalidEquipment);
-        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(p, labs, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         let state=ctx.accounts.cycle.slots[slot as usize];
         ctx.accounts.hacker_condition.remaining=state.energy;
         ctx.accounts.laptop_condition.remaining=state.wear;
@@ -511,11 +522,12 @@ pub mod hc_store {
         require!(m.community_shares<=total&&pos.shares<=m.community_shares,StoreError::InvalidItem);
         let shares=genesis_mint_shares(value,nav,total)?;
         require!(shares>=min_shares,StoreError::InvalidItem);
-        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now)?;
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now,m.reward_start)?;
         if pos.shares==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
         m.total_shares=total.checked_add(shares).ok_or(StoreError::Overflow)?;
         m.community_shares=m.community_shares.checked_add(shares).ok_or(StoreError::Overflow)?;
         m.active_usd=m.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
+        if m.reward_start==0 && m.active_usd>=GENESIS_GOAL {m.reward_start=now.max(1);}
         pos.shares=pos.shares.checked_add(shares).ok_or(StoreError::Overflow)?;
         pos.active_usd=pos.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
         genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
@@ -535,7 +547,7 @@ pub mod hc_store {
         let out_usdi=genesis_share_amount(ctx.accounts.token_pool.amount,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
         require!((out_sol>0||out_usdi>0)&&out_sol>=min_sol&&out_usdi>=min_usdi,StoreError::InsufficientReserve);
         let cost=genesis_redeemed_cost(pos.active_usd,shares,pos.shares).ok_or(StoreError::InvalidItem)?;
-        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp)?;
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp,m.reward_start)?;
         pos.shares=pos.shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
         pos.active_usd=pos.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
         m.community_shares=m.community_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
@@ -679,9 +691,10 @@ pub mod hc_store {
         Ok(())
     }
     pub fn harvest(ctx: Context<Harvest>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
-        settle_cycle(p, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(p, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         p.internal_hc = p.internal_hc.checked_add(p.pending_hc - game_fee(p.pending_hc)).ok_or(StoreError::Overflow)?;
         p.pending_hc = 0; Ok(())
     }
@@ -694,9 +707,10 @@ pub mod hc_store {
     }
     // Settle and pay atomically: insufficient funds roll back all state changes.
     pub fn claim_tokens(ctx: Context<ClaimTokens>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let p = &mut ctx.accounts.player;
-        settle_cycle(p, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(p, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         let gross = p.internal_hc.checked_add(p.pending_hc - game_fee(p.pending_hc)).ok_or(StoreError::Overflow)?;
         let amount = gross - game_fee(gross);
         require!(amount > 0 && ctx.accounts.vault.amount >= amount, StoreError::InsufficientReserve);
@@ -716,6 +730,7 @@ pub mod hc_store {
         Ok(())
     }
     pub fn purchase_shop(ctx: Context<PurchaseShop>, item: u8, order: u64, expected_count: u32) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         require!(item < 3, StoreError::InvalidItem);
         let shop = &mut ctx.accounts.shop;
@@ -725,7 +740,7 @@ pub mod hc_store {
         require!(item == 2 || expected_count == 0, StoreError::InvalidItem);
         let bonuses = &mut ctx.accounts.bonuses;
         require!(bonuses.tools == (shop.counts[0] > 0) && bonuses.server == (shop.counts[1] > 0), StoreError::InvalidItem);
-        settle_cycle(&mut ctx.accounts.player, labs, bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp)?;
+        settle_cycle(&mut ctx.accounts.player, labs, bonuses, &mut ctx.accounts.cycle, Clock::get()?.unix_timestamp,reward_start)?;
         let next = shop.counts[item as usize].checked_add(1).ok_or(StoreError::Overflow)?;
         require!(ctx.accounts.source.amount >= total, StoreError::InsufficientReserve);
         let bump = [ctx.bumps.config];
@@ -744,6 +759,7 @@ pub mod hc_store {
         Ok(())
     }
     pub fn purchase(ctx: Context<Purchase>, item: u8, order: u64) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         let price = price_for(item)?;
         // Permanent premium items may only be purchased once. VIP receipts are renewable.
@@ -751,7 +767,7 @@ pub mod hc_store {
         require_keys_neq!(ctx.accounts.buyer.key(), ctx.accounts.buyback.key(), StoreError::InvalidDestinations);
         require_keys_neq!(ctx.accounts.buyer.key(), ctx.accounts.treasury.key(), StoreError::InvalidDestinations);
         let now = Clock::get()?.unix_timestamp;
-        settle_cycle(&mut ctx.accounts.player, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, now)?;
+        settle_cycle(&mut ctx.accounts.player, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, now,reward_start)?;
         let buyback = price * 80 / 100; let treasury = price - buyback + game_fee(price);
         for (to, amount) in [(ctx.accounts.buyback.to_account_info(), buyback), (ctx.accounts.treasury.to_account_info(), treasury)] {
             system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(), Transfer { from: ctx.accounts.buyer.to_account_info(), to }), amount)?;
@@ -929,7 +945,7 @@ fn notebook_lifetime(rarity:u8)->Result<u32>{
 fn fresh_condition(rarity:u8)->Result<SlotCondition>{
     Ok(SlotCondition {energy:ENERGY_MAX,wear:notebook_lifetime(rarity)?,resting:false})
 }
-fn settle_cycle(p:&mut Player,labs:&MiningLaboratories,b:&MiningBonuses,cycle:&mut MiningCycle,now:i64)->Result<()>{
+fn settle_cycle(p:&mut Player,labs:&MiningLaboratories,b:&MiningBonuses,cycle:&mut MiningCycle,now:i64,reward_start:i64)->Result<()>{
     let elapsed=now.saturating_sub(p.last_update).max(0) as u64;
     let window=elapsed.min(28_800);
     let vip_window=b.vip_until.saturating_sub(p.last_update).clamp(0,window as i64) as u64;
@@ -950,6 +966,8 @@ fn settle_cycle(p:&mut Player,labs:&MiningLaboratories,b:&MiningBonuses,cycle:&m
         let regular=rate.checked_mul(10000+bonus).ok_or(StoreError::Overflow)?/10000;
         let vip=rate.checked_mul(10000+bonus+u64::from((b.vip_bps & 0x0fff).min(3000))).ok_or(StoreError::Overflow)?/10000;
         let vip_seconds=seconds.min(vip_window);
+        let reward_seconds=genesis_reward_seconds(reward_start,p.last_update,seconds);
+        numerator=numerator.checked_add((rate/10).checked_mul(reward_seconds).ok_or(StoreError::Overflow)?).ok_or(StoreError::Overflow)?;
         numerator=numerator.checked_add(regular.checked_mul(seconds-vip_seconds).ok_or(StoreError::Overflow)?).and_then(|n|vip.checked_mul(vip_seconds).and_then(|v|n.checked_add(v))).ok_or(StoreError::Overflow)?;
     }
     p.pending_hc=p.pending_hc.checked_add(numerator/3600).ok_or(StoreError::Overflow)?;
@@ -959,7 +977,7 @@ fn permanent_bonus_bps(p: &Player, labs: &MiningLaboratories, b: &MiningBonuses)
     let premium: u64 = [500u64,1500,250,750,300,100].iter().zip(p.premium.iter()).filter_map(|(bps,n)| if *n>0 {Some(*bps)} else {None}).sum();
     premium + 800*u64::from((b.vip_bps>>12).min(6)) + 200*u64::from(labs.labs.min(5)) + if b.tools {50} else {0} + if b.server {100} else {0}
 }
-fn settle_with_bonuses(p: &mut Player, labs: &MiningLaboratories, b: &MiningBonuses, now: i64) -> Result<()> {
+fn settle_with_bonuses(p: &mut Player, labs: &MiningLaboratories, b: &MiningBonuses, now: i64,reward_start:i64) -> Result<()> {
     let elapsed = now.saturating_sub(p.last_update).clamp(0, 28800) as u64;
     let vip_seconds = b.vip_until.saturating_sub(p.last_update).clamp(0, elapsed as i64) as u64;
     let rate = base_mining_rate(p,labs)?;
@@ -967,7 +985,7 @@ fn settle_with_bonuses(p: &mut Player, labs: &MiningLaboratories, b: &MiningBonu
     let vip_rate = rate.checked_mul(10000+permanent_bonus_bps(p,labs,b)+u64::from((b.vip_bps & 0x0fff).min(3000))).ok_or(StoreError::Overflow)? / 10000;
     let numerator = permanent_rate.checked_mul(elapsed-vip_seconds)
         .and_then(|n| vip_rate.checked_mul(vip_seconds).and_then(|v| n.checked_add(v)))
-        .and_then(|n| n.checked_add(p.remainder)).ok_or(StoreError::Overflow)?;
+        .and_then(|n| n.checked_add(p.remainder)).and_then(|n| (rate/10).checked_mul(genesis_reward_seconds(reward_start,p.last_update,elapsed)).and_then(|v|n.checked_add(v))).ok_or(StoreError::Overflow)?;
     p.pending_hc = p.pending_hc.checked_add(numerator/3600).ok_or(StoreError::Overflow)?;
     p.remainder = numerator%3600;
     p.last_update = p.last_update.max(now);
@@ -981,10 +999,10 @@ fn mining_slot_mut<'a>(p: &'a mut Player, labs: &'a mut MiningLaboratories, slot
     if slot < 16 { Ok(&mut p.equipment[slot as usize]) }
     else { labs.extra.get_mut(slot as usize - 16).ok_or_else(|| error!(StoreError::InvalidEquipment)) }
 }
-fn release_legacy_slot(p:&mut Player,labs:&mut MiningLaboratories,b:&MiningBonuses,cycle:&mut MiningCycle,slot:u8,now:i64)->Result<(Equipment,SlotCondition)>{
+fn release_legacy_slot(p:&mut Player,labs:&mut MiningLaboratories,b:&MiningBonuses,cycle:&mut MiningCycle,slot:u8,now:i64,reward_start:i64)->Result<(Equipment,SlotCondition)>{
     let e=*mining_slot_mut(p,labs,slot)?;
     require!(e.active && e.hacker<5 && e.laptop<5,StoreError::InvalidEquipment);
-    settle_cycle(p,labs,b,cycle,now)?;
+    settle_cycle(p,labs,b,cycle,now,reward_start)?;
     let state=cycle.slots[slot as usize];
     cycle.slots[slot as usize]=SlotCondition::default();
     *mining_slot_mut(p,labs,slot)?=Equipment::default();
@@ -1004,22 +1022,23 @@ fn base_mining_rate(p: &Player, labs: &MiningLaboratories) -> Result<u64> {
     })?;
     Ok(rate)
 }
-fn settle_labs(p: &mut Player, labs: &MiningLaboratories, now: i64) -> Result<()> {
-    let rate = base_mining_rate(p,labs)?.checked_mul(100 + 2 * u64::from(labs.labs.min(5))).ok_or(StoreError::Overflow)? / 100;
-    settle_rate(p, now, rate)
+fn settle_labs(p: &mut Player, labs: &MiningLaboratories, now: i64,reward_start:i64) -> Result<()> {
+    let base = base_mining_rate(p,labs)?;
+    let rate = base.checked_mul(100 + 2 * u64::from(labs.labs.min(5))).ok_or(StoreError::Overflow)? / 100;
+    settle_rate(p, now, rate,base,reward_start)
 }
-fn settle(p: &mut Player, now: i64) -> Result<()> {
+fn settle(p: &mut Player, now: i64,reward_start:i64) -> Result<()> {
     let mut rate = 0u64;
     for e in p.equipment.iter().filter(|e| e.active) {
         let base = [5u64,8,12,20,30][e.laptop as usize];
         let multiplier = [100u64,105,110,120,130][e.hacker as usize];
         rate += base * multiplier * 10_000;
     }
-    settle_rate(p, now, rate)
+    settle_rate(p, now, rate,rate,reward_start)
 }
-fn settle_rate(p: &mut Player, now: i64, rate: u64) -> Result<()> {
+fn settle_rate(p: &mut Player, now: i64, rate: u64,base:u64,reward_start:i64) -> Result<()> {
     let elapsed = now.saturating_sub(p.last_update).clamp(0, 28800) as u64;
-    let numerator = rate.checked_mul(elapsed).and_then(|n| n.checked_add(p.remainder)).ok_or(StoreError::Overflow)?;
+    let numerator = rate.checked_mul(elapsed).and_then(|n| n.checked_add(p.remainder)).and_then(|n|(base/10).checked_mul(genesis_reward_seconds(reward_start,p.last_update,elapsed)).and_then(|v|n.checked_add(v))).ok_or(StoreError::Overflow)?;
     p.pending_hc = p.pending_hc.checked_add(numerator / 3600).ok_or(StoreError::Overflow)?;
     p.remainder = numerator % 3600;
     p.last_update = p.last_update.max(now); Ok(())
@@ -1554,6 +1573,25 @@ fn genesis_usd(lamports:u64,price:u64)->Result<u64>{
     let value=u64::try_from((lamports as u128)*(price as u128)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
     require!(lamports>0&&value>0,StoreError::InvalidItem);Ok(value)
 }
+const GENESIS_REWARD_SECONDS:i64=2_592_000;
+fn genesis_reward_seconds(start:i64,last:i64,seconds:u64)->u64 {
+    if start<=0{return 0;}
+    let end=last.saturating_add(seconds.min(28_800) as i64);
+    end.min(start.saturating_add(GENESIS_REWARD_SECONDS)).saturating_sub(last.max(start)).max(0) as u64
+}
+fn genesis_reward_start(program:&Pubkey,config:&Pubkey,remaining:&[AccountInfo])->Result<i64>{
+    let mission=remaining.last().ok_or(StoreError::InvalidItem)?;
+    let (key,_)=Pubkey::find_program_address(&[b"genesis-liquidity-v2",config.as_ref()],program);
+    require_keys_eq!(key,mission.key(),StoreError::InvalidDestinations);
+    if mission.owner==program{
+        let d=mission.try_borrow_data()?;
+        let m=GenesisLiquidity::try_deserialize(&mut &d[..])?;
+        Ok(m.reward_start)
+    }else{
+        require!(mission.owner==&system_program::ID&&mission.data_is_empty(),StoreError::InvalidItem);
+        Ok(0)
+    }
+}
 fn genesis_nav(sol:u64,usdi:u64,price:u64)->Result<u64>{
     let value=u64::try_from(u128::from(sol)*u128::from(price)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
     value.checked_add(usdi).ok_or_else(||error!(StoreError::Overflow))
@@ -1576,7 +1614,7 @@ fn genesis_set_tier(b:&mut MiningBonuses,value:u64){
     b.vip_bps=(b.vip_bps & 0x0fff)|(((genesis_tier_bps(value)/800) as u16)<<12);
 }
 #[account]
-pub struct GenesisLiquidity{pub enabled:bool,pub total_shares:u64,pub community_shares:u64,pub active_usd:u64,pub contributors:u64}
+pub struct GenesisLiquidity{pub enabled:bool,pub total_shares:u64,pub community_shares:u64,pub active_usd:u64,pub contributors:u64,pub reward_start:i64}
 #[account]
 pub struct GenesisPosition{pub owner:Pubkey,pub shares:u64,pub active_usd:u64}
 #[derive(Accounts)]
@@ -1585,7 +1623,7 @@ pub struct InitializeGenesisLiquidity<'info>{
     #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
     /// CHECK: legacy account identity and state verified by handler.
     #[account(seeds=[b"genesis-mission",config.key().as_ref()],bump)] pub legacy:UncheckedAccount<'info>,
-    #[account(init,payer=admin,space=41,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisLiquidity>,
+    #[account(init,payer=admin,space=49,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisLiquidity>,
     pub system_program:Program<'info,System>,
 }
 #[derive(Accounts)]
@@ -1665,6 +1703,25 @@ pub struct ContributeGenesis<'info>{
 #[cfg(test)]
 mod genesis_tests{
     use super::*;
+    #[test]fn community_reward_exact_window(){
+        let start=1000;let end=start+GENESIS_REWARD_SECONDS;
+        assert_eq!(genesis_reward_seconds(0,0,3600),0);
+        assert_eq!(genesis_reward_seconds(start,0,900),0);
+        assert_eq!(genesis_reward_seconds(start,900,200),100);
+        assert_eq!(genesis_reward_seconds(start,1000,3600),3600);
+        assert_eq!(genesis_reward_seconds(start,end-50,100),50);
+        assert_eq!(genesis_reward_seconds(start,end,3600),0);
+        assert_eq!(genesis_reward_seconds(start,start,100000),28800);
+        let mut p=Player{owner:Pubkey::default(),config:Pubkey::default(),last_update:900,pending_hc:0,internal_hc:0,remainder:0,equipment:[Equipment::default();16],premium:[0;7]};
+        p.equipment[0]=Equipment{active:true,hacker:0,laptop:0};
+        let labs=MiningLaboratories{labs:0,extra:[Equipment::default();8]};
+        let b=MiningBonuses{tools:false,server:false,vip_until:0,vip_bps:0};
+        let mut cycle=MiningCycle{slots:[SlotCondition::default();24]};
+        cycle.slots[0]=fresh_condition(0).unwrap();
+        settle_cycle(&mut p,&labs,&b,&mut cycle,4500,start).unwrap();
+        assert_eq!(p.pending_hc,5_486_111);
+        assert_eq!(cycle.slots[0].energy,25200);
+    }
     #[test]fn tier_boundaries_and_withdrawal(){
         let limits=[(100_000_001,800),(250_000_000,1600),(500_000_000,2400),(1_000_000_000,3200),(2_500_000_000,4000),(5_000_000_000,4800)];
         let mut previous=0;
@@ -1975,7 +2032,7 @@ mod devnet_mining_balance_tests {
         for (laptop, rate) in [5u64, 8, 12, 20, 30].iter().enumerate() {
             for (hacker, multiplier) in [100u64, 105, 110, 120, 130].iter().enumerate() {
                 let mut p = player(hacker as u8, laptop as u8);
-                settle(&mut p, 3600).unwrap();
+                settle(&mut p, 3600,0).unwrap();
                 assert_eq!(p.pending_hc, rate * multiplier * 10_000);
             }
         }
@@ -1990,12 +2047,12 @@ mod devnet_mining_balance_tests {
         assert!(require_free_slot(&p,&labs,4).is_err());
         p.equipment[15]=Equipment {active:true,hacker:0,laptop:0};
         labs.labs=1;
-        settle_labs(&mut p,&labs,3600).unwrap();
+        settle_labs(&mut p,&labs,3600,0).unwrap();
         assert_eq!(p.pending_hc,10_200_000);
         labs.labs=5;
         *mining_slot_mut(&mut p,&mut labs,23).unwrap()=Equipment {active:true,hacker:4,laptop:4};
         assert!(require_free_slot(&p,&labs,24).is_err());
-        settle_labs(&mut p,&labs,7200).unwrap();
+        settle_labs(&mut p,&labs,7200,0).unwrap();
         assert_eq!(p.pending_hc,64_100_000);
     }
     #[test]
@@ -2006,14 +2063,14 @@ mod devnet_mining_balance_tests {
         let mut cycle=MiningCycle {slots:[SlotCondition::default();24]};
         cycle.slots[0]=SlotCondition {energy:7200,wear:10000,resting:false};
         p.pending_hc=123;
-        let (e,state)=release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,0,3600).unwrap();
+        let (e,state)=release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,0,3600,0).unwrap();
         assert_eq!((e.hacker,e.laptop),(2,1));
         assert_eq!((state.energy,state.wear),(3600,6400));
         assert_eq!(p.pending_hc,8_800_123);
         assert!(!p.equipment[0].active);
         assert_eq!(cycle.slots[0].energy,0);
-        assert!(release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,0,3600).is_err());
-        assert!(release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,24,3600).is_err());
+        assert!(release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,0,3600,0).is_err());
+        assert!(release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,24,3600,0).is_err());
         assert!(require_free_slot(&p,&labs,0).is_ok());
     }
     #[test]
@@ -2023,19 +2080,19 @@ mod devnet_mining_balance_tests {
         let b=MiningBonuses {tools:false,server:false,vip_until:0,vip_bps:0};
         let mut cycle=MiningCycle {slots:[SlotCondition::default();24]};
         cycle.slots[0]=fresh_condition(0).unwrap();
-        settle_cycle(&mut p,&labs,&b,&mut cycle,36000).unwrap();
+        settle_cycle(&mut p,&labs,&b,&mut cycle,36000,0).unwrap();
         assert_eq!(p.pending_hc,40_000_000);
         assert_eq!(cycle.slots[0].energy,0);
         assert_eq!(cycle.slots[0].wear,160*3600);
-        settle_cycle(&mut p,&labs,&b,&mut cycle,39600).unwrap();
+        settle_cycle(&mut p,&labs,&b,&mut cycle,39600,0).unwrap();
         assert_eq!(p.pending_hc,40_000_000);
         cycle.slots[0].resting=true;
-        settle_cycle(&mut p,&labs,&b,&mut cycle,54000).unwrap();
+        settle_cycle(&mut p,&labs,&b,&mut cycle,54000,0).unwrap();
         assert_eq!(cycle.slots[0].energy,28800);
         assert_eq!(cycle.slots[0].wear,160*3600);
         assert_eq!(p.pending_hc,40_000_000);
         cycle.slots[0].resting=false;cycle.slots[0].wear=1800;
-        settle_cycle(&mut p,&labs,&b,&mut cycle,57600).unwrap();
+        settle_cycle(&mut p,&labs,&b,&mut cycle,57600,0).unwrap();
         assert_eq!(p.pending_hc,42_500_000);
         assert_eq!(cycle.slots[0].wear,0);
         assert_eq!(cycle.slots[0].energy,27000);
@@ -2048,9 +2105,9 @@ mod devnet_mining_balance_tests {
         let b=MiningBonuses {tools:true,server:true,vip_until:1800,vip_bps:3000};
         assert_eq!(price_for(6).unwrap()+game_fee(price_for(6).unwrap()),306_000_000);
         assert_eq!(permanent_bonus_bps(&p,&labs,&b),4550);
-        settle_with_bonuses(&mut p,&labs,&b,3600).unwrap();
+        settle_with_bonuses(&mut p,&labs,&b,3600,0).unwrap();
         assert_eq!(p.pending_hc,8_025_000);
-        settle_with_bonuses(&mut p,&labs,&b,7200).unwrap();
+        settle_with_bonuses(&mut p,&labs,&b,7200,0).unwrap();
         assert_eq!(p.pending_hc,15_300_000);
     }
     #[test]
@@ -2060,21 +2117,21 @@ mod devnet_mining_balance_tests {
         let labs=MiningLaboratories {labs:0,extra:[Equipment::default();8]};
         let mut b=MiningBonuses {tools:true,server:true,vip_until:0,vip_bps:0};
         assert_eq!(permanent_bonus_bps(&p,&labs,&b),650);
-        settle_with_bonuses(&mut p,&labs,&b,3600).unwrap();
+        settle_with_bonuses(&mut p,&labs,&b,3600,0).unwrap();
         assert_eq!(p.pending_hc,5_325_000);
         b.vip_until=7200;b.vip_bps=500;
-        settle_with_bonuses(&mut p,&labs,&b,7200).unwrap();
+        settle_with_bonuses(&mut p,&labs,&b,7200,0).unwrap();
         assert_eq!(p.pending_hc,10_900_000);
-        settle_with_bonuses(&mut p,&labs,&b,10800).unwrap();
+        settle_with_bonuses(&mut p,&labs,&b,10800,0).unwrap();
         assert_eq!(p.pending_hc,16_225_000);
     }
     #[test]
     fn mythical_daily_and_offline_cap() {
         let mut p = player(4, 4);
-        settle(&mut p, 86400).unwrap();
+        settle(&mut p, 86400,0).unwrap();
         assert_eq!(p.pending_hc, 312_000_000);
         let mut p = player(4, 4);
-        for now in [28800, 57600, 86400] { settle(&mut p, now).unwrap(); }
+        for now in [28800, 57600, 86400] { settle(&mut p, now,0).unwrap(); }
         assert_eq!(p.pending_hc, 936_000_000);
         assert_eq!(p.pending_hc - game_fee(p.pending_hc), 917_280_000);
     }

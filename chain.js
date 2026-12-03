@@ -58,10 +58,11 @@ const cycleKey=c=>dexP(c,enc('mining-cycle'),c.player.toBytes());
 const conditionKey=(c,item)=>dexP(c,enc('item-condition'),item.toBytes());
 const cycleMode=c=>laboratoryMode(c,'check_mining_cycle_v1','CheckMiningCycleV1');
 async function readMiningState(c){
- const [b,k]=await c.r.getMultipleAccountsInfo([bonusKey(c),cycleKey(c)],'confirmed');
+ const [b,k,g]=await c.r.getMultipleAccountsInfo([bonusKey(c),cycleKey(c),genesisMissionKey(c)],'confirmed');
  let bonuses=null,cycle=null;
  if(b){const d=b.data;if(!b.owner.equals(c.program)||d.length!==20||!equal(d.slice(0,8),await disc('account:MiningBonuses'))||d[8]>1||d[9]>1)throw Error('Bônus inválido.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);bonuses={tools:!!d[8],server:!!d[9],vipUntil:v.getBigInt64(10,true),vipBps:v.getUint16(18,true)&0x0fff,genesisBps:Math.min(6,v.getUint16(18,true)>>12)*800};}
  if(k){const d=k.data;if(!k.owner.equals(c.program)||d.length!==224||!equal(d.slice(0,8),await disc('account:MiningCycle')))throw Error('Ciclo inválido.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);cycle=Array.from({length:24},(_,i)=>({energy:v.getUint32(8+9*i,true),wear:v.getUint32(12+9*i,true),resting:!!d[16+9*i]}));}
+ if(bonuses&&g){const d=g.data;if(!g.owner.equals(c.program)||d.length!==49||!equal(d.slice(0,8),await disc('account:GenesisLiquidity')))throw Error('Missão Gênesis inválida.');bonuses.rewardStart=new DataView(d.buffer,d.byteOffset,d.byteLength).getBigInt64(41,true);}
  return {bonuses,cycle};
 }
 async function ensureCycle(c,lab){
@@ -144,7 +145,7 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  if(options.confirmedRef!==ref.toBase58()&&!confirm('Registrar conta com afiliado '+ref.toBase58()+'? O vínculo é permanente.'))throw Error('Cadastro cancelado.');
  name='register_referred';keys=[meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(refPlayer),meta(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),false,true),meta(sys())];args=[];
  }}
- tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])}));
+ tx.add(await dexIx(c,name,keys,args));
  hcPrepareLegacy(tx,provider,registration||name==='purchase'?200000:400000);
  options.progress?.('Simulando '+name+' na Devnet…');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
  options.progress?.('Aguardando assinatura na '+hcWalletLabel(provider)+'…');const signed=await hcSignWallet(tx,c.owner,provider);
@@ -974,7 +975,9 @@ async function dexLeg(c,k,sell,s,t,n){
  return output;
 }
 async function dexTx(c,ixs){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});tx.add(...ixs);hcPrepareLegacy(tx,provider);const sim=await c.r.simulateTransaction(tx);if(sim.value.err){const error=Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-5).join(' '));error.dexQuoteMoved=dexQuoteMoved(sim);error.dexReserve=Array.isArray(sim.value.err?.InstructionError)&&sim.value.err.InstructionError[1]?.Custom===6008&&(sim.value.logs||[]).some(l=>/Instruction: Swap(?:Usdi|Sol)Internal\b/.test(l));throw error;}const signed=await hcSignWallet(tx,c.owner,provider);const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada');return signature}
-async function dexIx(c,name,keys,args=[]){return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
+const genesisSettlingInstructions=new Set(["initialize_laboratories","initialize_mining_cycle","set_base_rest","service_equipment","initialize_mining_bonuses","recover_vip_bonus","grant_equipment","claim_starter","equip_pair","unequip_legacy_pair","unequip_pair","harvest","claim_tokens","purchase_shop","purchase"]);
+const genesisMissionKey=c=>dexP(c,enc('genesis-liquidity-v2'),c.config.toBytes());
+async function dexIx(c,name,keys,args=[]){if(genesisSettlingInstructions.has(name))keys=[...keys,meta(genesisMissionKey(c))];return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
 body.addEventListener('click',async e=>{const btn=e.target.closest('[data-dex-refresh],[data-dex-swap],[data-pool-init],[data-pool-fund],[data-pool-withdraw]');if(!btn||busy)return;if(btn.hasAttribute('data-dex-swap')){clearTimeout(dexQuoteTimer);++dexQuoteVersion;}const out=document.getElementById('hcDexStatus');if(!out)return;let priceMoved=false;++dexSnapshotVersion;beginBusy("Operação DEX");btn.disabled=true;out.classList.remove('dex-warning');try{const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');const m=meta,w=k=>m(k,false,true),owner=m(c.owner,true,true),config=m(c.config),player=m(c.player),token=m(dexToken()),system=m(sys()),rent=m(dexRent());
 if(btn.hasAttribute('data-pool-init')||btn.hasAttribute('data-pool-fund')||btn.hasAttribute('data-pool-withdraw')){if(!isCreator())throw Error('Acesso restrito');const k=Number(document.getElementById('hcPoolCurrency').value),p=await dexPool(c,k);if(btn.hasAttribute('data-pool-init')){if(!c.paused)throw Error('Pause a economia primeiro');const ixs=[];if(!await c.r.getAccountInfo(p.token))ixs.push(await dexIx(c,'initialize_exchange',[owner,config,m(p.mint),m(p.usdi),w(p.token),token,system,rent],[k]));if(!await c.r.getAccountInfo(p.sol))ixs.push(await dexIx(c,'initialize_sol_pool',[owner,config,w(p.sol),system],[k]));if(ixs.length)await dexTx(c,ixs);}else if(btn.hasAttribute('data-pool-withdraw')){if(!c.paused)throw Error('Pause a economia primeiro');const optional=(raw,dec)=>{const v=raw.trim().replace(',','.');return !v||/^0+(?:\.0+)?$/.test(v)?0n:dexUnits(v,dec)};const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo para retirar.');const [rs,rt]=await dexRes(c,p);if(n>rt||s>rs)throw Error('Reservas insuficientes');const ap=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ap)[0];if(!confirm('Retirar '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL para a carteira administrativa?'))return;await dexTx(c,[new solanaWeb3.TransactionInstruction({programId:ap,keys:[owner,w(ata),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}),await dexIx(c,'withdraw_pool_liquidity',[owner,config,w(p.sol),m(p.mint),w(p.token),w(ata),token,...(k===1?[m(dexP(c,enc('genesis-liquidity-v2'),c.config.toBytes()))]:[])],[k,...dexU64(s),...dexU64(n)])]);}else{await dexRes(c,p);const optional=(raw,dec)=>!raw.trim()||/^0+(?:\.0+)?$/.test(raw.trim())?0n:dexUnits(raw.trim(),dec);const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo.');const ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0];if(!confirm('Doar liquidez de '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL? Retirada administrativa somente com economia pausada.'))return;await dexTx(c,[...(n>0n?[new solanaWeb3.TransactionInstruction({programId:dexToken(),keys:[w(ata),m(p.mint),w(p.token),owner],data:Uint8Array.from([12,...dexU64(n),6])})]:[]),...(s>0n?[solanaWeb3.SystemProgram.transfer({fromPubkey:c.owner,toPubkey:p.sol,lamports:s})]:[])]);}const [s,t]=await dexRes(c,p);out.textContent='Reservas: '+dexDisplay(t,k)+' '+dexNames[k]+' / '+dexDisplay(s,2)+' SOL';refreshDexSnapshot();return;}
 const from=Number(document.getElementById('hcDexFrom').value),to=Number(document.getElementById('hcDexTo').value);if(from===to)throw Error('Escolha moedas diferentes');const raw=document.getElementById('hcDexAmount').value,n=dexUnits(raw,from===2?9:6),bps=dexSlippage(),wallet=dexP(c,enc('personal-sol'),c.player.toBytes()),ixs=[];await dexCheckFunds(c,from,n);const plan=await dexPlan(c,from,to,n,bps);
@@ -1001,16 +1004,18 @@ function miningProjection(p,now=Math.floor(Date.now()/1000)){
  const elapsed=Math.max(0,now-Number(p.last)),window=Math.min(28800,elapsed);
  const b=p.bonuses,permanent=200*(p.labs??0)+(b?[500,1500,250,750,300,100].reduce((n,x,i)=>n+(p.premium[i]?x:0),0)+(b.tools?50:0)+(b.server?100:0)+(b.genesisBps||0):0);
  const vip=b?Math.min(3000,b.vipBps):0,vipWindow=b?Math.max(0,Math.min(window,Number(b.vipUntil-p.last))):0;
+ const rewardStart=Number(b?.rewardStart||0),rewardEnd=rewardStart+2592000,rewardActive=rewardStart>0&&now>=rewardStart&&now<rewardEnd;
  let numerator=p.remainder,rate=0n;const slots=[];
  p.equipment.forEach((e,i)=>{if(!e.active)return;const state=p.cycle?.[i],base=BigInt([5,8,12,20,30][e.laptop])*BigInt([100,105,110,120,130][e.hacker])*10000n;
  let seconds=window,energy=state?.energy,wear=state?.wear;
  if(state){if(state.resting){seconds=0;energy=Math.min(28800,energy+elapsed*2);}else{seconds=Math.min(window,energy,wear);energy-=seconds;wear-=seconds;}}
  const v=Math.min(seconds,vipWindow),normal=base*BigInt(10000+permanent)/10000n,boost=base*BigInt(10000+permanent+vip)/10000n;
- numerator+=normal*BigInt(seconds-v)+boost*BigInt(v);
- const running=!state||(!state.resting&&energy>0&&wear>0);if(running)rate+=b&&Number(b.vipUntil)>now?boost:normal;
+ const rewardSeconds=rewardStart>0?Math.max(0,Math.min(Number(p.last)+seconds,rewardEnd)-Math.max(Number(p.last),rewardStart)):0;
+ numerator+=normal*BigInt(seconds-v)+boost*BigInt(v)+base/10n*BigInt(rewardSeconds);
+ const running=!state||(!state.resting&&energy>0&&wear>0);if(running)rate+=(b&&Number(b.vipUntil)>now?boost:normal)+(rewardActive?base/10n:0n);
  slots.push({...e,i,energy,wear,resting:state?.resting,running});
  });
- return {slots,rate,pending:p.pending+numerator/3600n,bonus:permanent+(b&&Number(b.vipUntil)>now?vip:0)};
+ return {slots,rate,pending:p.pending+numerator/3600n,bonus:permanent+(b&&Number(b.vipUntil)>now?vip:0)+(rewardActive?1000:0)};
 }
 function showChainDetails(p,c){
  const el=document.getElementById('hcChainDetails');if(!el||!p)return;const v=miningProjection(p);
@@ -1086,7 +1091,7 @@ async function claimHC(c){
  const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
  const latest=await c.r.getLatestBlockhash('finalized'),tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
  tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(c.owner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
- tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(c.mint),meta(vault,false,true),meta(dest,false,true),meta(token),...labKeys],data:await disc('global:claim_tokens')}));
+ tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(c.mint),meta(vault,false,true),meta(dest,false,true),meta(token),...labKeys,meta(genesisMissionKey(c))],data:await disc('global:claim_tokens')}));
  hcPrepareLegacy(tx,provider);const signed=await hcSignWallet(tx,c.owner,provider);
  const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Saque rejeitado: '+signature);toast('Saque confirmado: '+signature);
 }
