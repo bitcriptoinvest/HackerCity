@@ -366,3 +366,6 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 #modalBody .hc-shop-card .hc-shop-benefit{font-size:11px}
 #modalBody .hc-shop-card .action{margin-top:auto}
 @media(max-width:400px){#modalBody .hc-illustrated-shop,#modalBody .premium-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}#modalBody .hc-shop-card{padding:9px 6px}#modalBody .hc-shop-card h3{font-size:12px}#modalBody .hc-shop-art-frame{height:104px;padding:4px}}
+
+/* Permanent map signage for the renamed CyberPunk team and referrals buildings. */
+.building.b-arena::after,.building.b-inventory::after{display:block;content:attr(data-place);position:absolute;left:50%;bottom:10%;transform:translateX(-50%);padding:4px 10px;border:1px solid #38cfff;border-radius:4px;background:#08152af5;color:#fff;font-weight:700;font-size:clamp(11px,.9vw,15px);letter-spacing:.04em;text-transform:uppercase;text-shadow:0 0 6px #38cfff;white-space:nowrap;pointer-events:none;z-index:2}
