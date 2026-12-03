@@ -31,3 +31,7 @@ O requisito anterior de proporção das reservas foi substituído por 50/50 em v
 ## Integração do menu (candidata Devnet)
 
 Interface consulta a missão e posição canônicas, cotação Pyth, reservas e prazo do bônus comunitário. Aporte com SOL da carteira e USDI da ATA da carteira; quem possui USDI interno deve retirar para a carteira antes. A posição é inicializada atomicamente no primeiro aporte. Retirada por percentual, com quantidades mínimas de SOL e USDI exibidas antes da assinatura; não depende de cotação Pyth. Operações simuladas antes da assinatura, sem reenvio automático. Inicialização administrativa com economia pausada e ativação separada, somente para testes Devnet. Nenhuma operação foi enviada. Validação real de transações, segurança e novo ZIP ainda são requisitos.
+
+## Saldo interno (decisão mais recente)
+
+Aporte 50/50 pode utilizar saldo SOL e USDI depositado ou adquirido por swaps dentro do jogo, ou os dois ativos da carteira conectada, escolhendo a origem. Não há saque prévio nem taxa de saque na movimentação interna para a posição. O contrato verifica os PDAs individuais, autoridade, saldo e aluguel mínimo, transferindo ambos os ativos atomicamente ao pool canônico. O resgate continua para a carteira conectada. Taxa de rede e eventual aluguel exigem SOL na carteira. Não mistura origens na mesma operação. Build e validação transacional pendentes; ZIP anterior bloqueado na interface até nova validação.
