@@ -1899,6 +1899,13 @@ function genesisTierBps(activeUsd){
  if(activeUsd>=250000000n)return 1600;
  return activeUsd>100000000n?800:0;
 }
+function genesisRequiredUsdi(lamports,sol,tokens){
+ if([lamports,sol,tokens].some(x=>typeof x!=='bigint'||x<=0n))throw Error('Par sem liquidez ou valor inválido');
+ const n=lamports*tokens;
+ const value=(n+sol-1n)/sol;
+ if(value>18446744073709551615n)throw Error('Valor acima do limite');
+ return value;
+}
 function genesisUsdText(n){return (n/1000000n).toLocaleString('pt-BR')+','+((n%1000000n)/10000n).toString().padStart(2,'0');}
 function genesisPaintActive(activeUsd){
  const pct=genesisProgress(activeUsd),bar=document.getElementById('genesisProgress'),label=document.getElementById('genesisRaised');
@@ -1906,18 +1913,21 @@ function genesisPaintActive(activeUsd){
  if(label)label.textContent='Liquidez ativa: US$ '+genesisUsdText(activeUsd)+' · '+pct.toFixed(2)+'%';
  const mapBar=document.getElementById('questbar');if(mapBar)mapBar.style.width=pct+'%';
 }
-let genesisReading=false,genesisLast=0,genesisNode=null;
+let genesisReading=false,genesisLast=0,genesisNode=null,genesisReserves=null;
+function genesisPaintPair(){const input=document.getElementById('genesisAmount'),out=document.getElementById('genesisUsdiAmount');if(!input||!out)return;out.value='';if(!genesisReserves||genesisReserves.address!==connected||!input.value.trim())return;try{const n=dexUnits(input.value.trim().replace(',','.'),9);out.value=amount(genesisRequiredUsdi(n,...genesisReserves.values));}catch{out.value='';}}
+body.addEventListener('input',e=>{if(e.target.id==='genesisAmount')genesisPaintPair();});
 async function genesisRefresh(force=false){
  const out=document.getElementById('genesisStatus');if(!out||modal.hidden||!connected||busy||genesisReading)return;
  if(!force&&genesisNode===out&&Date.now()-genesisLast<15000)return;
- genesisNode=out;genesisLast=Date.now();genesisReading=true;
+ genesisNode=out;genesisLast=Date.now();genesisReading=true;genesisReserves=null;genesisPaintPair();
  const address=connected,valid=()=>out.isConnected&&connected===address&&!modal.hidden;
  const b=body.querySelector('[data-genesis-contribute]');if(b)b.disabled=true;
  try{
   const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
   const pool=await dexPool(c,1),reserves=await dexRes(c,pool);if(!valid())return;
   const el=document.getElementById('genesisPool');if(el)el.textContent='Saldo atual do pool: '+dexFmt(reserves[0],2)+' SOL / '+amount(reserves[1])+' USDI (não representa posições resgatáveis da missão).';
-  out.textContent='Depósitos e retiradas indisponíveis. Aguardando contrato de liquidez resgatável.';
+  genesisReserves={address,values:reserves};genesisPaintPair();
+  out.textContent='Aporte conjunto SOL + USDI e resgates aguardando upgrade e validação na Devnet.';
  }catch(e){if(valid())out.textContent='Missão suspensa · '+String(e.message||e);}finally{genesisReading=false;}
 }
 const genesisAdmin=data.admin[1];data.admin[1]=()=>genesisAdmin()+(isCreator()?'<section class="hc-menu-card"><h2>Operação Gênesis · Devnet</h2><p>Ativação bloqueada até o contrato permitir resgates seguros. A meta de US$ 10.000 representa posições ativas, não depósitos históricos. Nenhum aporte será solicitado.</p><button class="action" disabled>ATIVAR CONTRIBUIÇÕES · BLOQUEADO</button></section>':'');

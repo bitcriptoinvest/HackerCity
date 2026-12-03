@@ -505,22 +505,27 @@ pub mod hc_store {
         require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
         ctx.accounts.position.owner=ctx.accounts.owner.key();Ok(())
     }
-    pub fn deposit_genesis_liquidity(ctx:Context<ChangeGenesisLiquidity>,lamports:u64,min_shares:u64)->Result<()> {
+    pub fn deposit_genesis_liquidity(ctx:Context<ChangeGenesisLiquidity>,lamports:u64,usdi_units:u64,min_shares:u64)->Result<()> {
         require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
         require!(min_shares>0,StoreError::InvalidItem);
         require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
         let now=Clock::get()?.unix_timestamp;
         let price=read_sol_usd(&ctx.accounts.oracle.to_account_info(),now)?;
-        let value=genesis_usd(lamports,price)?;
+        let value=genesis_pair_value(lamports,usdi_units,price)?;
+        require!(ctx.accounts.destination.amount>=usdi_units,StoreError::InsufficientReserve);
         let pool=ctx.accounts.pool.to_account_info();
         let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
-        let nav=genesis_nav(sol,ctx.accounts.token_pool.amount,price)?;
+        let tokens=ctx.accounts.token_pool.amount;
+        require!(genesis_required_usdi(lamports,sol,tokens)==Some(usdi_units),StoreError::InvalidItem);
+        let nav=genesis_nav(sol,tokens,price)?;
         let m=&mut ctx.accounts.mission;
         let pos=&mut ctx.accounts.position;
         // Seed administrator's shares with the pre-existing pool NAV, not community progress.
         let total=if m.community_shares==0 {nav} else {m.total_shares};
         require!(m.community_shares<=total&&pos.shares<=m.community_shares,StoreError::InvalidItem);
-        let shares=genesis_mint_shares(value,nav,total)?;
+        let shares=u64::try_from(u128::from(total)*u128::from(lamports)/u128::from(sol)).map_err(|_|error!(StoreError::Overflow))?;
+        // Both deposits must increase reserves proportionally; round shares down.
+        require!(shares>0,StoreError::InvalidItem);
         require!(shares>=min_shares,StoreError::InvalidItem);
         settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now,m.reward_start)?;
         if pos.shares==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
@@ -532,6 +537,7 @@ pub mod hc_store {
         pos.active_usd=pos.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
         genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
         system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(),Transfer{from:ctx.accounts.owner.to_account_info(),to:pool}),lamports)?;
+        token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.destination.to_account_info(),to:ctx.accounts.token_pool.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.owner.to_account_info()}),usdi_units,6)?;
         Ok(())
     }
     // Withdrawals do not require a live oracle, mission enabled, or unpaused economy.
@@ -1592,6 +1598,17 @@ fn genesis_reward_start(program:&Pubkey,config:&Pubkey,remaining:&[AccountInfo])
         Ok(0)
     }
 }
+fn genesis_pair_value(lamports:u64,usdi_units:u64,price:u64)->Result<u64>{
+    require!(usdi_units>0,StoreError::InvalidItem);
+    genesis_usd(lamports,price)?.checked_add(usdi_units).ok_or_else(||error!(StoreError::Overflow))
+}
+// Quote the exact paired amount from the canonical reserves, rounded up one USDI base unit.
+fn genesis_required_usdi(lamports:u64,sol:u64,tokens:u64)->Option<u64>{
+    if lamports==0||sol==0||tokens==0{return None;}
+    let n=u128::from(lamports)*u128::from(tokens);
+    let d=u128::from(sol);
+    u64::try_from(n/d+u128::from(n%d!=0)).ok()
+}
 fn genesis_nav(sol:u64,usdi:u64,price:u64)->Result<u64>{
     let value=u64::try_from(u128::from(sol)*u128::from(price)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
     value.checked_add(usdi).ok_or_else(||error!(StoreError::Overflow))
@@ -1703,6 +1720,19 @@ pub struct ContributeGenesis<'info>{
 #[cfg(test)]
 mod genesis_tests{
     use super::*;
+    #[test]fn paired_deposit_requires_both_assets_and_pool_ratio(){
+        assert_eq!(genesis_pair_value(1_000_000_000,150_000_000,150_000_000).unwrap(),300_000_000);
+        assert!(genesis_pair_value(1_000_000_000,0,150_000_000).is_err());
+        assert!(genesis_pair_value(0,150_000_000,150_000_000).is_err());
+        assert!(genesis_pair_value(1,1,1).is_err());
+        assert!(genesis_pair_value(1_000_000_000,u64::MAX,150_000_000).is_err());
+        assert_eq!(genesis_required_usdi(1_000_000_000,4_000_000_000,10_000_000_000),Some(2_500_000_000));
+        assert_eq!(genesis_required_usdi(1,3,10),Some(4));
+        assert_eq!(genesis_required_usdi(0,3,10),None);
+        assert_eq!(genesis_required_usdi(1,0,10),None);
+        assert_eq!(genesis_required_usdi(1,3,0),None);
+        assert_eq!(genesis_required_usdi(u64::MAX,1,u64::MAX),None);
+    }
     #[test]fn community_reward_exact_window(){
         let start=1000;let end=start+GENESIS_REWARD_SECONDS;
         assert_eq!(genesis_reward_seconds(0,0,3600),0);
