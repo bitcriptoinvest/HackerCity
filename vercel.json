@@ -9,27 +9,9 @@
       "has": [
         {
           "type": "host",
-          "value": "cyber-city.fun"
+          "value": "play.cyber-city.fun"
         }
       ],
-      "destination": "/landing.html"
-    },
-    {
-      "source": "/",
-      "has": [
-        {
-          "type": "host",
-          "value": "www.cyber-city.fun"
-        }
-      ],
-      "destination": "/landing.html"
-    },
-    {
-      "source": "/",
-      "destination": "/game.html"
-    },
-    {
-      "source": "/index.html",
       "destination": "/game.html"
     }
   ]
