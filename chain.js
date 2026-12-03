@@ -1622,7 +1622,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  let loginOwner=null,loginEpoch=0,loginDialog=null,loginComplete=null;
  const originalGate=setWalletGate;
  function loginCurrent(owner,epoch){return epoch===loginEpoch&&connected===owner&&walletPublicKey(walletProvider()?.publicKey)===owner;}
- function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;originalGate();void syncWalletCity();}
+ function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;originalGate();window.CCLoading?.finish();void syncWalletCity();}
  async function loginPlan(c){
   const p=await boxDeadline(load(c),15000,'Não foi possível verificar seu cadastro.');
   const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player,false,true),system=meta(sys()),lab=laboratoryKey(c),bonus=bonusKey(c),cycle=cycleKey(c),shop=dexP(c,enc('shop'),c.player.toBytes()),starter=dexP(c,enc('starter'),c.config.toBytes(),c.owner.toBytes());
@@ -1687,8 +1687,9 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  setWalletGate=function(){
   originalGate();const owner=connected;
   if(owner!==loginOwner){loginOwner=owner;loginComplete=null;++loginEpoch;if(loginDialog?.open)loginDialog.close();}
-  if(!owner){void syncWalletCity();return;}
+  if(!owner){window.CCLoading?.release();void syncWalletCity();return;}
   if(loginComplete!==owner){
+   window.CCLoading?.start();window.CCLoading?.set(65);
    const game=document.querySelector('main.game');if(game){game.inert=true;game.setAttribute('aria-hidden','true');}
    modal.inert=true;modal.hidden=true;queueMicrotask(showLogin);
   }else void syncWalletCity();
@@ -1705,20 +1706,25 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   dialog.append(title,gift,status,receipt,register,retry,faucet,close);document.body.append(dialog);
   dialog.oncancel=e=>e.preventDefault();
   dialog.onclose=()=>{dialog.remove();if(loginDialog===dialog)loginDialog=null;};
-  close.onclick=async()=>{if(!current()||busy)return;try{await walletProvider()?.disconnect();}catch{}if(current()){++walletAttempt;activeWallet=null;activeWalletChoice=null;connected=null;setWalletGate();showWalletStatus('Escolha sua carteira para entrar.');}};
-  dialog.showModal();
+  close.onclick=async()=>{if(!current()||busy)return;ccWalletRemember(null);try{await walletProvider()?.disconnect();}catch{}if(current()){++walletAttempt;activeWallet=null;activeWalletChoice=null;connected=null;setWalletGate();showWalletStatus('Escolha sua carteira para entrar.');}};
+  const splash=window.CCLoading;
+  if(splash?.active()){
+   dialog.show();
+   splash.onRelease(()=>{if(dialog.open&&current()&&!dialog.matches(':modal')){dialog.removeAttribute('open');dialog.showModal();}});
+  }else dialog.showModal();
   const provider=walletProvider();const walletName=hcWalletLabel(provider);
   let c,plan,checking=false,submitting=false,pending=readLoginPending(owner);
   const say=message=>{if(current()&&dialog.open)status.textContent=message;};
-  const retryVisible=(label='Tentar novamente')=>{retry.textContent=label;retry.style.display='inline-block';};
+  const retryVisible=(label='Tentar novamente')=>{retry.textContent=label;retry.style.display='inline-block';splash?.release();};
   const finish=()=>{if(!current())return;writeLoginPending(owner,null);if(hasInvite())clearPendingInvite();finishLogin(owner,epoch);dialog.close();};
   async function verify(){
    if(checking||submitting||!current()||!dialog.open)return;checking=true;register.disabled=true;register.style.display='none';retry.style.display='none';faucet.style.display='none';
    try{
-    say('Verificando seu cadastro…');c=await context();
+    say('Verificando seu cadastro…');c=await context();splash?.set(76);
     if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conecte-se à Solana Devnet.');
-    plan=await loginPlan(c);if(!current())return;
+    plan=await loginPlan(c);if(!current())return;splash?.set(91);
     if(!plan.ixs.length){if(pending?.ref)await verifyReferral(c,pk(pending.ref));if(current()){syncCityActors(plan.p,owner);finish();}return;}
+    splash?.release();
     if(pending){const result=await boxDeadline(c.r.getSignatureStatuses([pending.signature],{searchTransactionHistory:true}),15000,'Não foi possível verificar a confirmação.');const value=result.value[0];if(value&&!value.err){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}if(!value&&await boxDeadline(c.r.getBlockHeight('confirmed'),15000,'Não foi possível verificar a rede.')<=pending.lastValidBlockHeight){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}pending=null;writeLoginPending(owner,null);}
     title.textContent=plan.kit?'Bem-vindo à cidade':'Concluir preparação da conta';gift.style.display=plan.kit?'block':'none';
     const [{message},balance,rents]=await Promise.all([loginTransaction(c,plan,provider),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]);
