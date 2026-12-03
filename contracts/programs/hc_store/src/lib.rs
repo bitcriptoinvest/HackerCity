@@ -449,15 +449,16 @@ pub mod hc_store {
         m.enabled=false;m.total_sol=0;m.total_usd=0;m.contributors=0;Ok(())
     }
     pub fn set_genesis_enabled(ctx:Context<SetGenesisEnabled>,enabled:bool)->Result<()>{
-        require!(!enabled||ctx.accounts.mission.total_usd<GENESIS_GOAL,StoreError::InvalidItem);
+        // The former donation-only flow must not accept funds under the redeemable-liquidity rules.
+        require!(!enabled,StoreError::InvalidItem);
         ctx.accounts.mission.enabled=enabled;Ok(())
     }
     pub fn initialize_genesis_contributor(ctx:Context<InitializeGenesisContributor>)->Result<()>{
-        require!(!ctx.accounts.config.paused&&ctx.accounts.mission.enabled,StoreError::Paused);
+        require!(GENESIS_REDEMPTION_READY&&!ctx.accounts.config.paused&&ctx.accounts.mission.enabled,StoreError::Paused);
         ctx.accounts.contributor.owner=ctx.accounts.owner.key();Ok(())
     }
     pub fn contribute_genesis(ctx:Context<ContributeGenesis>,lamports:u64,expected_sol:u64)->Result<()>{
-        require!(!ctx.accounts.config.paused&&ctx.accounts.mission.enabled,StoreError::Paused);
+        require!(GENESIS_REDEMPTION_READY&&!ctx.accounts.config.paused&&ctx.accounts.mission.enabled,StoreError::Paused);
         require_keys_eq!(ctx.accounts.config.mint,anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"),StoreError::InvalidMint);
         require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
         let m=&mut ctx.accounts.mission;let donor=&mut ctx.accounts.contributor;
@@ -1439,6 +1440,7 @@ pub struct BuyBoxInternal<'info> {
 }
 
 const GENESIS_GOAL:u64=10_000_000_000;
+const GENESIS_REDEMPTION_READY:bool=false;
 fn genesis_usd(lamports:u64,price:u64)->Result<u64>{
     let value=u64::try_from((lamports as u128)*(price as u128)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
     require!(lamports>0&&value>0,StoreError::InvalidItem);Ok(value)

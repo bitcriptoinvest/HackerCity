@@ -9,6 +9,7 @@ execFileSync(process.execPath,['tests/traffic-performance.mjs'],{stdio:'inherit'
 execFileSync(process.execPath,['tests/login-wallets.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/idlehub.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/team-panel.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['tests/genesis-progress.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
 await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
