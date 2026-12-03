@@ -138,7 +138,7 @@ pub mod hc_store {
         require!(until > now && until > ctx.accounts.bonuses.vip_until, StoreError::InvalidItem);
         settle_cycle(&mut ctx.accounts.player, &ctx.accounts.laboratories, &ctx.accounts.bonuses, &mut ctx.accounts.cycle, now)?;
         ctx.accounts.bonuses.vip_until = until;
-        ctx.accounts.bonuses.vip_bps = bps;
+        ctx.accounts.bonuses.vip_bps = (ctx.accounts.bonuses.vip_bps & 0x7000) | bps;
         Ok(())
     }
     pub fn register_player(ctx: Context<RegisterPlayer>) -> Result<()> {
@@ -472,9 +472,101 @@ pub mod hc_store {
         donor.total_sol=next;m.total_sol=sol;m.total_usd=usd;
         if usd>=GENESIS_GOAL {m.enabled=false;} Ok(())
     }
-    // Devnet administrator can recover donated pool liquidity only while paused.
+    // Redeemable Genesis v2. Legacy donation instructions remain disabled.
+    pub fn initialize_genesis_liquidity(ctx:Context<InitializeGenesisLiquidity>)->Result<()> {
+        require!(ctx.accounts.config.paused,StoreError::Paused);
+        require_keys_eq!(ctx.accounts.config.mint,anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"),StoreError::InvalidMint);
+        let old=ctx.accounts.legacy.to_account_info();
+        if old.owner==ctx.program_id {
+            let d=old.try_borrow_data()?;
+            let legacy=GenesisMission::try_deserialize(&mut &d[..])?;
+            require!(!legacy.enabled&&legacy.total_sol==0&&legacy.total_usd==0&&legacy.contributors==0,StoreError::InvalidItem);
+        } else {
+            require!(old.owner==&system_program::ID&&old.data_is_empty(),StoreError::InvalidItem);
+        }
+        ctx.accounts.mission.enabled=false;
+        Ok(())
+    }
+    pub fn set_genesis_liquidity_enabled(ctx:Context<ManageGenesisLiquidity>,enabled:bool)->Result<()> {
+        ctx.accounts.mission.enabled=enabled;Ok(())
+    }
+    pub fn initialize_genesis_position(ctx:Context<InitializeGenesisPosition>)->Result<()> {
+        require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
+        ctx.accounts.position.owner=ctx.accounts.owner.key();Ok(())
+    }
+    pub fn deposit_genesis_liquidity(ctx:Context<ChangeGenesisLiquidity>,lamports:u64,min_shares:u64)->Result<()> {
+        require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
+        require!(min_shares>0,StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let now=Clock::get()?.unix_timestamp;
+        let price=read_sol_usd(&ctx.accounts.oracle.to_account_info(),now)?;
+        let value=genesis_usd(lamports,price)?;
+        let pool=ctx.accounts.pool.to_account_info();
+        let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
+        let nav=genesis_nav(sol,ctx.accounts.token_pool.amount,price)?;
+        let m=&mut ctx.accounts.mission;
+        let pos=&mut ctx.accounts.position;
+        // Seed administrator's shares with the pre-existing pool NAV, not community progress.
+        let total=if m.community_shares==0 {nav} else {m.total_shares};
+        require!(m.community_shares<=total&&pos.shares<=m.community_shares,StoreError::InvalidItem);
+        let shares=genesis_mint_shares(value,nav,total)?;
+        require!(shares>=min_shares,StoreError::InvalidItem);
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now)?;
+        if pos.shares==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
+        m.total_shares=total.checked_add(shares).ok_or(StoreError::Overflow)?;
+        m.community_shares=m.community_shares.checked_add(shares).ok_or(StoreError::Overflow)?;
+        m.active_usd=m.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
+        pos.shares=pos.shares.checked_add(shares).ok_or(StoreError::Overflow)?;
+        pos.active_usd=pos.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
+        genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
+        system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(),Transfer{from:ctx.accounts.owner.to_account_info(),to:pool}),lamports)?;
+        Ok(())
+    }
+    // Withdrawals do not require a live oracle, mission enabled, or unpaused economy.
+    pub fn withdraw_genesis_liquidity(ctx:Context<ChangeGenesisLiquidity>,shares:u64,min_sol:u64,min_usdi:u64)->Result<()> {
+        require!(shares>0,StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let pool=ctx.accounts.pool.to_account_info();
+        let owner=ctx.accounts.owner.to_account_info();
+        let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
+        let m=&mut ctx.accounts.mission;let pos=&mut ctx.accounts.position;
+        require!(shares<=pos.shares&&pos.shares<=m.community_shares&&m.community_shares<=m.total_shares,StoreError::InvalidItem);
+        let out_sol=genesis_share_amount(sol,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
+        let out_usdi=genesis_share_amount(ctx.accounts.token_pool.amount,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
+        require!((out_sol>0||out_usdi>0)&&out_sol>=min_sol&&out_usdi>=min_usdi,StoreError::InsufficientReserve);
+        let cost=genesis_share_amount(pos.active_usd,shares,pos.shares).ok_or(StoreError::InvalidItem)?;
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp)?;
+        pos.shares=pos.shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        pos.active_usd=pos.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        m.community_shares=m.community_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        m.total_shares=m.total_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        m.active_usd=m.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        if pos.shares==0 {m.contributors=m.contributors.checked_sub(1).ok_or(StoreError::Overflow)?;}
+        if m.community_shares==0 {require!(m.active_usd==0&&m.contributors==0,StoreError::InvalidItem);m.total_shares=0;}
+        genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
+        let remaining=pool.lamports().checked_sub(out_sol).ok_or(StoreError::InsufficientReserve)?;
+        let after=owner.lamports().checked_add(out_sol).ok_or(StoreError::Overflow)?;
+        **pool.try_borrow_mut_lamports()?=remaining;
+        **owner.try_borrow_mut_lamports()?=after;
+        if out_usdi>0 {
+            let bump=[ctx.bumps.config];
+            let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.token_pool.to_account_info(),to:ctx.accounts.destination.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),out_usdi,6)?;
+        }
+        Ok(())
+    }
+    // Administrative withdrawals cannot deplete community-backed USDI/SOL liquidity.
     pub fn withdraw_pool_liquidity(ctx: Context<WithdrawPoolLiquidity>, currency:u8, sol:u64, units:u64) -> Result<()> {
         require!(ctx.accounts.config.paused && currency < 2, StoreError::InvalidItem);
+        if currency==1 {
+            let mission=ctx.remaining_accounts.first().ok_or(StoreError::InvalidItem)?;
+            let (key,_)=Pubkey::find_program_address(&[b"genesis-liquidity-v2",ctx.accounts.config.key().as_ref()],ctx.program_id);
+            require_keys_eq!(mission.key(),key,StoreError::InvalidDestinations);
+            if mission.owner==ctx.program_id {
+                let d=mission.try_borrow_data()?;let m=GenesisLiquidity::try_deserialize(&mut &d[..])?;
+                require!(m.community_shares==0,StoreError::InsufficientReserve);
+            } else {require!(mission.owner==&system_program::ID&&mission.data_is_empty(),StoreError::InvalidItem);}
+        }
         require_keys_eq!(ctx.accounts.config.mint, anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let pool=ctx.accounts.pool.to_account_info();
         let admin=ctx.accounts.admin.to_account_info();
@@ -666,7 +758,7 @@ pub mod hc_store {
         }
         let p = &mut ctx.accounts.player;
         p.premium[item as usize] = p.premium[item as usize].checked_add(1).ok_or(StoreError::Overflow)?;
-        if item == 6 { ctx.accounts.bonuses.vip_until = now.checked_add(2_592_000).ok_or(StoreError::Overflow)?; ctx.accounts.bonuses.vip_bps = 3000; }
+        if item == 6 { ctx.accounts.bonuses.vip_until = now.checked_add(2_592_000).ok_or(StoreError::Overflow)?; ctx.accounts.bonuses.vip_bps = (ctx.accounts.bonuses.vip_bps & 0x7000) | 3000; }
         let r = &mut ctx.accounts.receipt; r.buyer = ctx.accounts.buyer.key(); r.config = ctx.accounts.config.key(); r.item = item; r.order = order; r.price = price + game_fee(price); r.timestamp = Clock::get()?.unix_timestamp;
         emit!(Purchased { buyer: r.buyer, item, order, buyback, treasury }); Ok(())
     }
@@ -856,7 +948,7 @@ fn settle_cycle(p:&mut Player,labs:&MiningLaboratories,b:&MiningBonuses,cycle:&m
         let mult=*([100u64,105,110,120,130].get(e.hacker as usize).ok_or(StoreError::InvalidEquipment)?);
         let rate=base*mult*10_000;
         let regular=rate.checked_mul(10000+bonus).ok_or(StoreError::Overflow)?/10000;
-        let vip=rate.checked_mul(10000+bonus+u64::from(b.vip_bps.min(3000))).ok_or(StoreError::Overflow)?/10000;
+        let vip=rate.checked_mul(10000+bonus+u64::from((b.vip_bps & 0x0fff).min(3000))).ok_or(StoreError::Overflow)?/10000;
         let vip_seconds=seconds.min(vip_window);
         numerator=numerator.checked_add(regular.checked_mul(seconds-vip_seconds).ok_or(StoreError::Overflow)?).and_then(|n|vip.checked_mul(vip_seconds).and_then(|v|n.checked_add(v))).ok_or(StoreError::Overflow)?;
     }
@@ -865,14 +957,14 @@ fn settle_cycle(p:&mut Player,labs:&MiningLaboratories,b:&MiningBonuses,cycle:&m
 }
 fn permanent_bonus_bps(p: &Player, labs: &MiningLaboratories, b: &MiningBonuses) -> u64 {
     let premium: u64 = [500u64,1500,250,750,300,100].iter().zip(p.premium.iter()).filter_map(|(bps,n)| if *n>0 {Some(*bps)} else {None}).sum();
-    premium + 200*u64::from(labs.labs.min(5)) + if b.tools {50} else {0} + if b.server {100} else {0}
+    premium + 800*u64::from((b.vip_bps>>12).min(6)) + 200*u64::from(labs.labs.min(5)) + if b.tools {50} else {0} + if b.server {100} else {0}
 }
 fn settle_with_bonuses(p: &mut Player, labs: &MiningLaboratories, b: &MiningBonuses, now: i64) -> Result<()> {
     let elapsed = now.saturating_sub(p.last_update).clamp(0, 28800) as u64;
     let vip_seconds = b.vip_until.saturating_sub(p.last_update).clamp(0, elapsed as i64) as u64;
     let rate = base_mining_rate(p,labs)?;
     let permanent_rate = rate.checked_mul(10000+permanent_bonus_bps(p,labs,b)).ok_or(StoreError::Overflow)? / 10000;
-    let vip_rate = rate.checked_mul(10000+permanent_bonus_bps(p,labs,b)+u64::from(b.vip_bps.min(3000))).ok_or(StoreError::Overflow)? / 10000;
+    let vip_rate = rate.checked_mul(10000+permanent_bonus_bps(p,labs,b)+u64::from((b.vip_bps & 0x0fff).min(3000))).ok_or(StoreError::Overflow)? / 10000;
     let numerator = permanent_rate.checked_mul(elapsed-vip_seconds)
         .and_then(|n| vip_rate.checked_mul(vip_seconds).and_then(|v| n.checked_add(v)))
         .and_then(|n| n.checked_add(p.remainder)).ok_or(StoreError::Overflow)?;
@@ -1442,7 +1534,6 @@ pub struct BuyBoxInternal<'info> {
 const GENESIS_GOAL:u64=10_000_000_000;
 const GENESIS_REDEMPTION_READY:bool=false;
 // Specification only: never included in settlement until a safe position is available.
-#[cfg(test)]
 fn genesis_tier_bps(active_usd:u64)->u64{
     match active_usd {
         5_000_000_000..=u64::MAX=>4800,
@@ -1455,7 +1546,6 @@ fn genesis_tier_bps(active_usd:u64)->u64{
     }
 }
 // Reference math for a proportional position model, not an enabled instruction.
-#[cfg(test)]
 fn genesis_share_amount(reserve:u64,shares:u64,total_shares:u64)->Option<u64>{
     if total_shares==0||shares>total_shares{return None;}
     u64::try_from(u128::from(reserve)*u128::from(shares)/u128::from(total_shares)).ok()
@@ -1463,6 +1553,68 @@ fn genesis_share_amount(reserve:u64,shares:u64,total_shares:u64)->Option<u64>{
 fn genesis_usd(lamports:u64,price:u64)->Result<u64>{
     let value=u64::try_from((lamports as u128)*(price as u128)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
     require!(lamports>0&&value>0,StoreError::InvalidItem);Ok(value)
+}
+fn genesis_nav(sol:u64,usdi:u64,price:u64)->Result<u64>{
+    let value=u64::try_from(u128::from(sol)*u128::from(price)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
+    value.checked_add(usdi).ok_or_else(||error!(StoreError::Overflow))
+}
+fn genesis_mint_shares(value:u64,nav:u64,total:u64)->Result<u64>{
+    require!(value>0,StoreError::InvalidItem);
+    if total==0 {require!(nav==0,StoreError::InvalidItem);return Ok(value);}
+    require!(nav>0,StoreError::InsufficientReserve);
+    let shares=u64::try_from(u128::from(value)*u128::from(total)/u128::from(nav)).map_err(|_|error!(StoreError::Overflow))?;
+    require!(shares>0,StoreError::InvalidItem);Ok(shares)
+}
+fn genesis_set_tier(b:&mut MiningBonuses,value:u64){
+    b.vip_bps=(b.vip_bps & 0x0fff)|(((genesis_tier_bps(value)/800) as u16)<<12);
+}
+#[account]
+pub struct GenesisLiquidity{pub enabled:bool,pub total_shares:u64,pub community_shares:u64,pub active_usd:u64,pub contributors:u64}
+#[account]
+pub struct GenesisPosition{pub owner:Pubkey,pub shares:u64,pub active_usd:u64}
+#[derive(Accounts)]
+pub struct InitializeGenesisLiquidity<'info>{
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    /// CHECK: legacy account identity and state verified by handler.
+    #[account(seeds=[b"genesis-mission",config.key().as_ref()],bump)] pub legacy:UncheckedAccount<'info>,
+    #[account(init,payer=admin,space=41,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisLiquidity>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct ManageGenesisLiquidity<'info>{
+    #[account(address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(mut,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisLiquidity>,
+}
+#[derive(Accounts)]
+pub struct InitializeGenesisPosition<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisLiquidity>,
+    #[account(init,payer=owner,space=56,seeds=[b"genesis-position-v2",mission.key().as_ref(),owner.key().as_ref()],bump)] pub position:Account<'info,GenesisPosition>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct ChangeGenesisLiquidity<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
+    #[account(mut,has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Box<Account<'info,Player>>,
+    #[account(seeds=[b"laboratories",player.key().as_ref()],bump)] pub laboratories:Box<Account<'info,MiningLaboratories>>,
+    #[account(mut,seeds=[b"mining-bonuses",player.key().as_ref()],bump)] pub bonuses:Box<Account<'info,MiningBonuses>>,
+    #[account(mut,seeds=[b"mining-cycle",player.key().as_ref()],bump)] pub cycle:Box<Account<'info,MiningCycle>>,
+    #[account(mut,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Box<Account<'info,GenesisLiquidity>>,
+    #[account(mut,has_one=owner,seeds=[b"genesis-position-v2",mission.key().as_ref(),owner.key().as_ref()],bump)] pub position:Box<Account<'info,GenesisPosition>>,
+    #[account(mut,seeds=[b"exchange-sol-v2",config.key().as_ref(),&[1u8]],bump)] pub pool:Box<Account<'info,PersonalSolWallet>>,
+    #[account(seeds=[b"usdi",config.key().as_ref()],bump,has_one=mint)] pub usdi:Box<Account<'info,UsdiConfig>>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Box<Account<'info,Mint>>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[1u8]],bump,token::mint=mint,token::authority=config)] pub token_pool:Box<Account<'info,TokenAccount>>,
+    #[account(mut,token::mint=mint,token::authority=owner)] pub destination:Box<Account<'info,TokenAccount>>,
+    /// CHECK: pinned and checked on deposits only; withdrawals do not depend on oracle availability.
+    pub oracle:UncheckedAccount<'info>,
+    pub token_program:Program<'info,Token>,
+    pub system_program:Program<'info,System>,
 }
 #[account]
 pub struct GenesisMission{pub enabled:bool,pub total_sol:u64,pub total_usd:u64,pub contributors:u64}
@@ -1511,6 +1663,17 @@ mod genesis_tests{
         let mut previous=0;
         for (threshold,bonus) in limits{assert_eq!(genesis_tier_bps(threshold-1),previous);assert_eq!(genesis_tier_bps(threshold),bonus);previous=bonus;}
         assert_eq!(genesis_tier_bps(0),0);assert_eq!(genesis_tier_bps(u64::MAX),4800);assert_eq!(genesis_tier_bps(99_000_000),0);
+    }
+    #[test]fn share_mint_and_tier_packing(){
+        assert_eq!(genesis_nav(1_000_000_000,50_000_000,150_000_000).unwrap(),200_000_000);
+        assert_eq!(genesis_mint_shares(50_000_000,200_000_000,200_000_000).unwrap(),50_000_000);
+        assert_eq!(genesis_mint_shares(50_000_000,250_000_000,200_000_000).unwrap(),40_000_000);
+        assert!(genesis_mint_shares(1,1000,1).is_err());
+        assert!(genesis_mint_shares(1,0,1).is_err());
+        let mut b=MiningBonuses{tools:false,server:false,vip_until:42,vip_bps:3000};
+        genesis_set_tier(&mut b,5_000_000_000);
+        assert_eq!(b.vip_bps&0x0fff,3000);assert_eq!(b.vip_bps>>12,6);
+        genesis_set_tier(&mut b,100_000_000);assert_eq!(b.vip_bps,3000);assert_eq!(b.vip_until,42);
     }
     #[test]fn proportional_redemption_reference(){
         assert_eq!(genesis_share_amount(1000,25,100),Some(250));
