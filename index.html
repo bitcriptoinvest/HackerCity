@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="pt-BR">
+<html lang="pt-BR" class="cc-loading-active">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#080d20">
@@ -7,28 +7,30 @@
 <link rel="stylesheet" href="style.css?v=450">
 <link rel="preload" href="assets/cybercity-loading.webp" as="image" fetchpriority="high">
 <style>
+html.cc-loading-active,html.cc-loading-active body{overflow:hidden!important;overscroll-behavior:none}html.cc-loading-active main.game{visibility:hidden!important}html.cc-loading-active main.game *{animation-play-state:paused!important}
 #ccLoading{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:#05091d;display:grid;place-items:center;isolation:isolate}
 #ccLoading[hidden]{display:none!important}
-#ccLoading .cc-art{position:absolute;left:50%;top:50%;width:max(100vw,177.586vh);height:max(100vh,56.313vw);transform:translate(-50%,-50%);background:url("assets/cybercity-loading.webp") center/100% 100% no-repeat}
-#ccLoading .cc-art::before{content:"";position:absolute;left:43%;top:1%;width:14%;height:19%;background:radial-gradient(ellipse,#54eaff44,transparent 67%);mix-blend-mode:screen;animation:ccLogoPulse 2s ease-in-out infinite alternate}
-#ccLoading .cc-art::after{content:"";position:absolute;left:26%;right:26%;top:19%;height:9%;background:linear-gradient(110deg,transparent 39%,#bafaff88 49%,#ffffffbb 50%,transparent 61%);background-size:250% 100%;mix-blend-mode:screen;mask-image:linear-gradient(0deg,transparent,#000 25%,#000 75%,transparent);animation:ccLogoShine 2.2s linear infinite}
+#ccLoading .cc-art{position:absolute;left:50%;top:50%;width:max(100vw,177.586vh);height:max(100vh,56.313vw);transform:translate(-50%,-50%);background:none;contain:layout paint;}
+#ccLoading .cc-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;display:block;opacity:0;transition:opacity .2s ease-out}#ccLoading .cc-art img.cc-ready{opacity:1}
+#ccLoading .cc-art::before{content:"";position:absolute;left:43%;top:1%;width:14%;height:19%;background:radial-gradient(ellipse,#54eaff44,transparent 67%);opacity:.25;will-change:opacity;animation:ccLogoPulse 2s ease-in-out infinite alternate}
+#ccLoading .cc-art::after{content:"";position:absolute;left:26%;right:26%;top:19%;height:9%;background:linear-gradient(110deg,transparent 39%,#bafaff88 49%,#ffffffbb 50%,transparent 61%);background-size:100% 100%;opacity:.45;clip-path:inset(0);animation:ccLogoShine 2.5s ease-in-out infinite;will-change:transform,opacity}
 #ccLoading .cc-progress{position:absolute;bottom:max(12%,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(76vw,920px);padding:9px 18px;display:flex;gap:17px;align-items:center;border:2px solid #38e7ff;border-radius:16px;background:#041227eb;box-shadow:0 0 17px #13c9ff77,inset 0 0 10px #e53bff44}
 #ccLoading .cc-track{height:clamp(13px,2.6vh,25px);border:1px solid #2293bb;border-radius:30px;overflow:hidden;background:#02091b;flex:1}
-#ccLoading .cc-fill{height:100%;width:0%;border-radius:30px;background:repeating-linear-gradient(130deg,transparent 0 16px,#ffffff38 17px 20px,transparent 21px 33px),linear-gradient(90deg,#00dfff,#586dff,#fa48e7);box-shadow:0 0 14px #c84dff;transition:width .15s ease-out}
+#ccLoading .cc-fill{height:100%;width:100%;transform:scaleX(0);transform-origin:left center;will-change:transform;border-radius:30px;background:repeating-linear-gradient(130deg,transparent 0 16px,#ffffff38 17px 20px,transparent 21px 33px),linear-gradient(90deg,#00dfff,#586dff,#fa48e7);box-shadow:0 0 14px #c84dff;transition:transform .12s linear}
 #ccLoading .cc-percent{min-width:3.1em;text-align:right;font:900 clamp(19px,3vw,33px)/1 system-ui,sans-serif;color:#67efff;text-shadow:0 0 10px #00b7ff;font-variant-numeric:tabular-nums}
-@keyframes ccLogoPulse{from{opacity:.25}to{opacity:.95}}@keyframes ccLogoShine{from{background-position:130% center}to{background-position:-130% center}}
+@keyframes ccLogoPulse{from{opacity:.25}to{opacity:.95}}@keyframes ccLogoShine{0%{transform:translateX(-12%);opacity:0}25%,75%{opacity:.5}100%{transform:translateX(12%);opacity:0}}
 @media(max-aspect-ratio:4/5){#ccLoading .cc-art{width:100vw;height:56.313vw;background-size:contain}#ccLoading{background:radial-gradient(ellipse at center,#101d41,#05091d 72%)}#ccLoading .cc-progress{bottom:23%;width:82vw}}
 @media(prefers-reduced-motion:reduce){#ccLoading .cc-art::before,#ccLoading .cc-art::after{animation:none}#ccLoading .cc-art::after{opacity:0}#ccLoading .cc-fill{transition:none}}
 </style>
 </head>
 <body class="wallet-locked">
-<div id="ccLoading" aria-label="Carregamento CyberCity"><div class="cc-art" aria-hidden="true"></div><div class="cc-progress" role="progressbar" aria-label="Carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="cc-track"><div class="cc-fill"></div></div><span class="cc-percent">0%</span></div></div>
+<div id="ccLoading" aria-label="Carregamento CyberCity"><div class="cc-art" aria-hidden="true"><img src="assets/cybercity-loading.webp" alt="" fetchpriority="high" decoding="async" onload="this.classList.add('cc-ready')"></div><div class="cc-progress" role="progressbar" aria-label="Carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="cc-track"><div class="cc-fill"></div></div><span class="cc-percent">0%</span></div></div>
 <script>
 (()=>{const el=document.getElementById('ccLoading'),bar=el.querySelector('.cc-progress'),fill=el.querySelector('.cc-fill'),label=el.querySelector('.cc-percent');let progress=0,active=false,timer=0,generation=0,callbacks=[],started=0,target=0,frame=0,finished=false;
 const minimum=5000;
-function paint(n){progress=Math.max(progress,Math.min(100,Math.floor(n)));fill.style.width=progress+'%';label.textContent=progress+'%';bar.setAttribute('aria-valuenow',String(progress));}
+function paint(n,force=false){const next=Math.max(progress,Math.min(100,Math.floor(n)));if(next===progress&&!force)return;progress=next;fill.style.transform='scaleX('+(progress/100)+')';label.textContent=progress+'%';bar.setAttribute('aria-valuenow',String(progress));}
 function tick(now){if(!active)return;const elapsed=now-started;const cap=finished?Math.min(100,elapsed/minimum*100):Math.min(94,elapsed/minimum*94);paint(Math.min(target,cap));if(finished&&elapsed>=minimum){paint(100);const g=generation;requestAnimationFrame(()=>{if(g===generation)api.release();});return;}frame=requestAnimationFrame(tick);}
-const api={active:()=>active,set(n){if(!active)return;target=Math.max(target,Math.min(100,Math.round(n)));},start(){if(active)return;active=true;++generation;progress=0;target=0;finished=false;started=performance.now();el.hidden=false;paint(0);clearTimeout(timer);cancelAnimationFrame(frame);frame=requestAnimationFrame(tick);timer=setTimeout(()=>api.release(),10000);},onRelease(fn){if(active)callbacks.push(fn);else fn();},release(){if(!active)return;active=false;clearTimeout(timer);cancelAnimationFrame(frame);el.hidden=true;const fns=callbacks;callbacks=[];for(const fn of fns){try{fn();}catch(e){console.warn('Loading handoff',e);}}},finish(){if(!active)return;finished=true;target=100;}};
+const api={active:()=>active,set(n){if(!active)return;target=Math.max(target,Math.min(100,Math.round(n)));},start(){if(active)return;active=true;++generation;progress=0;target=0;finished=false;started=performance.now();document.documentElement.classList.add("cc-loading-active");el.hidden=false;paint(0,true);clearTimeout(timer);cancelAnimationFrame(frame);frame=requestAnimationFrame(tick);timer=setTimeout(()=>api.release(),10000);},onRelease(fn){if(active)callbacks.push(fn);else fn();},release(){if(!active)return;active=false;clearTimeout(timer);cancelAnimationFrame(frame);el.hidden=true;document.documentElement.classList.remove("cc-loading-active");const fns=callbacks;callbacks=[];for(const fn of fns){try{fn();}catch(e){console.warn('Loading handoff',e);}}},finish(){if(!active)return;finished=true;target=100;}};
 window.CCLoading=api;api.start();api.set(5);
 })();
 </script>
@@ -118,7 +120,7 @@ window.CCLoading=api;api.start();api.set(5);
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.4/lib/index.iife.min.js"></script>
 <script src="vehicles-3d.js?v=3"></script>
-<script src="app.js?v=453"></script>
+<script src="app.js?v=454"></script>
 <script src="chain-config.js"></script>
 <script>window.CCLoading?.set(25);</script>
 <script src="chain.js?v=515"></script>
