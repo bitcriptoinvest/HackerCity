@@ -740,7 +740,29 @@ body.addEventListener('click',async e=>{
  const assignmentKeys=slots.map(i=>dexP(c,enc('assignment'),c.player.toBytes(),Uint8Array.of(i)));
  const assignments=assignmentKeys.length?await c.r.getMultipleAccountsInfo(assignmentKeys,'confirmed'):[];
  const assignmentDisc=await disc('account:EquipmentAssignment');
- for(let i=0;i<assignments.length;i++){const a=assignments[i];if(!a||!a.owner.equals(c.program)||a.data.length!==72||!equal(a.data.slice(0,8),assignmentDisc))continue;
+ for(let i=0;i<assignments.length;i++){const a=assignments[i];
+ if(!a||(a.owner.equals(sys())&&a.data.length===0)){
+  const slotId=slots[i],b=document.createElement('button');b.type='button';b.className='action';b.textContent='DESEQUIPAR CYBERPUNK · SLOT '+(slotId+1);
+  const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
+  b.onclick=async()=>{if(busy)return;beginBusy('Converter equipamento antigo');b.disabled=true;let submitted=null;
+   try{
+    const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config))throw Error('Carteira alterada.');
+    status.textContent='Verificando suporte à migração na Devnet…';
+    if(!await laboratoryMode(f,'check_legacy_equipment_v1','CheckLegacyEquipmentV1'))throw Error('A conversão dos equipamentos antigos depende do próximo upgrade Devnet. Nenhuma transação enviada.');
+    const current=await load(f),assignment=dexP(f,enc('assignment'),f.player.toBytes(),Uint8Array.of(slotId));
+    const assigned=await f.r.getAccountInfo(assignment,'confirmed');
+    if(!current?.equipment[slotId]?.active||(assigned&&(!assigned.owner.equals(sys())||assigned.data.length)))throw Error('Posição alterada. Atualize o inventário.');
+    if(!confirm('Desequipar CyberPunk e notebook antigos do slot '+(slotId+1)+'? Seus itens serão registrados individualmente, preservando raridade, energia, desgaste e produção acumulada. Apenas aluguel das contas e taxas SOL Devnet.'))return;
+    const extra=await laboratoryMetas(f,true);if(extra.length!==3)throw Error('Ciclo de mineração indisponível.');
+    const nonce=crypto.getRandomValues(new Uint8Array(8)),slotSeed=Uint8Array.of(slotId);
+    const item=kind=>dexP(f,enc('legacy-item'),f.player.toBytes(),slotSeed,nonce,Uint8Array.of(kind)),hk=item(0),lk=item(1);
+    await send(f,'unequip_legacy_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(assignment),...extra,meta(hk,false,true),meta(lk,false,true),meta(conditionKey(f,hk),false,true),meta(conditionKey(f,lk),false,true),meta(sys())],[slotId,...nonce],{progress:msg=>{status.textContent=msg;},submitted:sig=>{submitted=sig;}});
+    await syncWalletCity();status.textContent='Equipamentos preservados no inventário. Slot '+(slotId+1)+' liberado.';if(out.isConnected){openPanel('inventory');toast('CyberPunk e notebook devolvidos ao inventário.');}
+   }catch(err){status.textContent=String(err.message||err)+(submitted?'\nTransação enviada: '+submitted+'\nVerifique a confirmação antes de repetir.':'');}
+   finally{busy=false;b.disabled=!!submitted;}
+  };out.append(b,status);continue;
+ }
+ if(!a.owner.equals(c.program)||a.data.length!==72||!equal(a.data.slice(0,8),assignmentDisc)){out.append('Registro de atribuição inválido no slot '+(slots[i]+1)+'.');continue;}
  const slotId=slots[i],hk=pk(a.data.slice(8,40)),lk=pk(a.data.slice(40,72)),b=document.createElement('button');b.className='action';b.textContent='DESEQUIPAR CYBERPUNK · SLOT '+(slotId+1);
  b.onclick=async()=>{if(busy)return;beginBusy("Desequipar equipamentos");b.disabled=true;try{const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config))throw Error('Carteira alterada.');
  if(!confirm('Desequipar CyberPunk e notebook? A produção acumulada será contabilizada.'))return;
@@ -748,7 +770,7 @@ body.addEventListener('click',async e=>{
  await syncWalletCity();out.textContent='Equipamentos liberados. Consulte novamente o inventário.';if(fixedSlot!==null){openPanel('inventory');toast('CyberPunk desequipado do slot '+(slotId+1)+'.');}
  }catch(e){out.textContent=e.message;}finally{busy=false;b.disabled=false;}};out.appendChild(b);}
  if(!out.isConnected||connected!==c.owner.toString())return;
- if(fixedSlot!==null&&p.equipment[fixedSlot]?.active){if(!assignments.some(a=>a&&a.owner.equals(c.program)&&a.data.length===72&&equal(a.data.slice(0,8),assignmentDisc)))out.append('Este equipamento inicial não possui registro individual de atribuição. O contrato atual não permite desequipá-lo por esta operação.');return;}
+ if(fixedSlot!==null&&p.equipment[fixedSlot]?.active)return;
  if(c.paused){out.append('Economia pausada. Não é possível equipar neste momento.');return;}
  if(upgraded&&p.labs===null){const activate=document.createElement('button');activate.className='action';activate.textContent='Ativar laboratório gratuito';activate.onclick=()=>openPanel('chain');out.append(activate);return;}
  const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}

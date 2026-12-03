@@ -242,6 +242,26 @@ pub mod hc_store {
         ctx.accounts.assignment.laptop = l.key();
         Ok(())
     }
+    // Convert an existing legacy pair into individual inventory items atomically.
+    // The canonical assignment must not exist; only the owner can clear an active slot.
+    // No extra rewards, fresh durability, or token transfers are created.
+    pub fn check_legacy_equipment_v1(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
+    pub fn unequip_legacy_pair(ctx: Context<UnequipLegacyPair>, slot: u8, _nonce: [u8;8]) -> Result<()> {
+        let assignment=ctx.accounts.assignment.to_account_info();
+        require!(assignment.owner==&system_program::ID && assignment.data_is_empty(), StoreError::InvalidEquipment);
+        let p=&mut ctx.accounts.player;
+        let labs=&mut ctx.accounts.laboratories;
+        let cycle=&mut ctx.accounts.cycle;
+        let (equipment,state)=release_legacy_slot(p,labs,&ctx.accounts.bonuses,cycle,slot,Clock::get()?.unix_timestamp)?;
+        let owner=ctx.accounts.owner.key();
+        let h=&mut ctx.accounts.hacker;
+        h.owner=owner; h.kind=0; h.rarity=equipment.hacker; h.equipped=false;
+        let l=&mut ctx.accounts.laptop;
+        l.owner=owner; l.kind=1; l.rarity=equipment.laptop; l.equipped=false;
+        ctx.accounts.hacker_condition.remaining=state.energy;
+        ctx.accounts.laptop_condition.remaining=state.wear;
+        Ok(())
+    }
     pub fn unequip_pair(ctx: Context<UnequipPair>, slot: u8) -> Result<()> {
         let p = &mut ctx.accounts.player;
         let labs = &mut ctx.accounts.laboratories;
@@ -838,6 +858,15 @@ fn mining_slot_mut<'a>(p: &'a mut Player, labs: &'a mut MiningLaboratories, slot
     if slot < 16 { Ok(&mut p.equipment[slot as usize]) }
     else { labs.extra.get_mut(slot as usize - 16).ok_or_else(|| error!(StoreError::InvalidEquipment)) }
 }
+fn release_legacy_slot(p:&mut Player,labs:&mut MiningLaboratories,b:&MiningBonuses,cycle:&mut MiningCycle,slot:u8,now:i64)->Result<(Equipment,SlotCondition)>{
+    let e=*mining_slot_mut(p,labs,slot)?;
+    require!(e.active && e.hacker<5 && e.laptop<5,StoreError::InvalidEquipment);
+    settle_cycle(p,labs,b,cycle,now)?;
+    let state=cycle.slots[slot as usize];
+    cycle.slots[slot as usize]=SlotCondition::default();
+    *mining_slot_mut(p,labs,slot)?=Equipment::default();
+    Ok((e,state))
+}
 fn require_free_slot(p: &Player, labs: &MiningLaboratories, slot: u8) -> Result<()> {
     require!((slot as usize) < capacity(labs) && active_slots(p, labs) < capacity(labs), StoreError::InvalidEquipment);
     let e = if slot < 16 { &p.equipment[slot as usize] } else { &labs.extra[slot as usize - 16] };
@@ -1022,6 +1051,23 @@ pub struct EquipPair<'info> {
     #[account(seeds=[b"item-condition", laptop.key().as_ref()], bump)] pub laptop_condition: Account<'info, ItemCondition>,
 }
 
+#[derive(Accounts)]
+#[instruction(slot:u8, nonce:[u8;8])]
+pub struct UnequipLegacyPair<'info> {
+    #[account(mut)] pub owner: Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config: Box<Account<'info,Config>>,
+    #[account(mut,has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player: Box<Account<'info,Player>>,
+    /// CHECK: canonical assignment PDA; handler requires empty system-owned account.
+    #[account(seeds=[b"assignment",player.key().as_ref(),&[slot]],bump)] pub assignment: UncheckedAccount<'info>,
+    #[account(mut,seeds=[b"laboratories",player.key().as_ref()],bump)] pub laboratories: Box<Account<'info,MiningLaboratories>>,
+    #[account(seeds=[b"mining-bonuses",player.key().as_ref()],bump)] pub bonuses: Box<Account<'info,MiningBonuses>>,
+    #[account(mut,seeds=[b"mining-cycle",player.key().as_ref()],bump)] pub cycle: Box<Account<'info,MiningCycle>>,
+    #[account(init,payer=owner,space=43,seeds=[b"legacy-item",player.key().as_ref(),&[slot],nonce.as_ref(),&[0u8]],bump)] pub hacker: Box<Account<'info,InventoryItem>>,
+    #[account(init,payer=owner,space=43,seeds=[b"legacy-item",player.key().as_ref(),&[slot],nonce.as_ref(),&[1u8]],bump)] pub laptop: Box<Account<'info,InventoryItem>>,
+    #[account(init,payer=owner,space=12,seeds=[b"item-condition",hacker.key().as_ref()],bump)] pub hacker_condition: Box<Account<'info,ItemCondition>>,
+    #[account(init,payer=owner,space=12,seeds=[b"item-condition",laptop.key().as_ref()],bump)] pub laptop_condition: Box<Account<'info,ItemCondition>>,
+    pub system_program: Program<'info,System>,
+}
 #[account]
 pub struct EquipmentAssignment { pub hacker: Pubkey, pub laptop: Pubkey }
 #[derive(Accounts)]
@@ -1656,6 +1702,24 @@ mod devnet_mining_balance_tests {
         assert!(require_free_slot(&p,&labs,24).is_err());
         settle_labs(&mut p,&labs,7200).unwrap();
         assert_eq!(p.pending_hc,64_100_000);
+    }
+    #[test]
+    fn legacy_release_preserves_rarity_condition_and_accrued_hc() {
+        let mut p=player(2,1);
+        let mut labs=MiningLaboratories {labs:0,extra:[Equipment::default();8]};
+        let b=MiningBonuses {tools:false,server:false,vip_until:0,vip_bps:0};
+        let mut cycle=MiningCycle {slots:[SlotCondition::default();24]};
+        cycle.slots[0]=SlotCondition {energy:7200,wear:10000,resting:false};
+        p.pending_hc=123;
+        let (e,state)=release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,0,3600).unwrap();
+        assert_eq!((e.hacker,e.laptop),(2,1));
+        assert_eq!((state.energy,state.wear),(3600,6400));
+        assert_eq!(p.pending_hc,8_800_123);
+        assert!(!p.equipment[0].active);
+        assert_eq!(cycle.slots[0].energy,0);
+        assert!(release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,0,3600).is_err());
+        assert!(release_legacy_slot(&mut p,&mut labs,&b,&mut cycle,24,3600).is_err());
+        assert!(require_free_slot(&p,&labs,0).is_ok());
     }
     #[test]
     fn mining_cycle_energy_rest_and_wear() {
