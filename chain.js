@@ -720,8 +720,9 @@ data.chain[1]=chainView;
 data.servers=['Mineração · Solana Devnet',chainView];
 data.inventory=['Equipe · Solana Devnet',()=>'<p>Seus CyberPunks e notebooks.</p><div class="hc-section-head"><h3>Equipamentos individuais</h3><button class="action hc-quiet" data-inventory-load>↻ Atualizar</button></div><div id="hcInventoryItems" role="status">Carregando equipe…</div>'];
 body.addEventListener('click',async e=>{
- if(!e.target.closest('[data-inventory-load]')||busy)return;
+ const trigger=e.target.closest('[data-inventory-load]');if(!trigger||busy)return;
  const out=document.getElementById('hcInventoryItems');if(!out)return;
+ const fixedSlot=out.hasAttribute('data-equip-slot')?Number(out.dataset.equipSlot):null;
  beginBusy("Consulta do inventário");out.textContent='Consultando Solana Devnet...';
  try{
  const c=await context(), discriminator=await disc('account:InventoryItem');
@@ -729,41 +730,49 @@ body.addEventListener('click',async e=>{
  if(connected!==c.owner.toBase58()||!out.isConnected)return;
  const items=accounts.filter(x=>equal(x.account.data.slice(0,8),discriminator)&&x.account.data[40]<2&&x.account.data[41]<5&&x.account.data[42]<2);
  out.replaceChildren();
- if(!items.length){out.textContent='Nenhum equipamento individual adquirido. O equipamento inicial permanece no painel de mineração.';return;}
- for(const [i,x] of items.entries()){const d=x.account.data,row=document.createElement('div');row.className='item';const name=document.createElement('span');name.textContent=(d[40]===0?'CyberPunk':'Notebook')+' #'+(i+1)+' · '+rarityNames[d[41]];name.style.color=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'][d[41]];const state=document.createElement('strong');state.textContent=d[42]?'Equipado':'Disponível';row.append(name,state);row.title=x.pubkey.toBase58();out.appendChild(row);}
+ if(!items.length&&fixedSlot===null){out.textContent='Nenhum equipamento individual adquirido. O equipamento inicial permanece no painel de mineração.';return;}
+ if(fixedSlot===null)for(const [i,x] of items.entries()){const d=x.account.data,row=document.createElement('div');row.className='item';const name=document.createElement('span');name.textContent=(d[40]===0?'CyberPunk':'Notebook')+' #'+(i+1)+' · '+rarityNames[d[41]];name.style.color=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'][d[41]];const state=document.createElement('strong');state.textContent=d[42]?'Equipado':'Disponível';row.append(name,state);row.title=x.pubkey.toBase58();out.appendChild(row);}
  const free=items.filter(x=>!x.account.data[42]);
  const h=free.filter(x=>x.account.data[40]===0),l=free.filter(x=>x.account.data[40]===1);
  const p=await load(c);if(!p||!out.isConnected)return;const upgraded=await laboratoryMode(c);if(!out.isConnected||connected!==c.owner.toString())return;
  const info=document.createElement('p');info.textContent=!upgraded?'16 posições disponíveis. Expansões ainda indisponíveis.':p.labs===null?'Ative o laboratório gratuito no menu Mineração para equipar.':(p.equipment.filter(e=>e.active).length+' ocupados / '+p.capacity+' slots liberados · '+p.labs+' expansões · +'+(2*p.labs)+'% produção');out.prepend(info);
- const slots=p.equipment.map((v,i)=>v.active?i:-1).filter(i=>i>=0);
+ const slots=p.equipment.map((v,i)=>v.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);
  const assignmentKeys=slots.map(i=>dexP(c,enc('assignment'),c.player.toBytes(),Uint8Array.of(i)));
  const assignments=assignmentKeys.length?await c.r.getMultipleAccountsInfo(assignmentKeys,'confirmed'):[];
  const assignmentDisc=await disc('account:EquipmentAssignment');
  for(let i=0;i<assignments.length;i++){const a=assignments[i];if(!a||!a.owner.equals(c.program)||a.data.length!==72||!equal(a.data.slice(0,8),assignmentDisc))continue;
- const slotId=slots[i],hk=pk(a.data.slice(8,40)),lk=pk(a.data.slice(40,72)),b=document.createElement('button');b.className='action';b.textContent='Desequipar posição '+(slotId+1);
+ const slotId=slots[i],hk=pk(a.data.slice(8,40)),lk=pk(a.data.slice(40,72)),b=document.createElement('button');b.className='action';b.textContent='DESEQUIPAR CYBERPUNK · SLOT '+(slotId+1);
  b.onclick=async()=>{if(busy)return;beginBusy("Desequipar equipamentos");b.disabled=true;try{const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config))throw Error('Carteira alterada.');
  if(!confirm('Desequipar CyberPunk e notebook? A produção acumulada será contabilizada.'))return;
  await dexTx(f,[await dexIx(f,'unequip_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(hk,false,true),meta(lk,false,true),meta(assignmentKeys[i],false,true),...await itemConditionMetas(f,await laboratoryMetas(f,true),hk,lk,true)],[slotId])]);
- await syncWalletCity();out.textContent='Equipamentos liberados. Consulte novamente o inventário.';
+ await syncWalletCity();out.textContent='Equipamentos liberados. Consulte novamente o inventário.';if(fixedSlot!==null){openPanel('inventory');toast('CyberPunk desequipado do slot '+(slotId+1)+'.');}
  }catch(e){out.textContent=e.message;}finally{busy=false;b.disabled=false;}};out.appendChild(b);}
- if(!h.length||!l.length||c.paused||!out.isConnected){const msg=document.createElement('p');msg.textContent='Para equipar, tenha um CyberPunk e um notebook disponíveis e a economia ativa.';out.append(msg);return;}
+ if(!out.isConnected||connected!==c.owner.toString())return;
+ if(fixedSlot!==null&&p.equipment[fixedSlot]?.active){if(!assignments.some(a=>a&&a.owner.equals(c.program)&&a.data.length===72&&equal(a.data.slice(0,8),assignmentDisc)))out.append('Este equipamento inicial não possui registro individual de atribuição. O contrato atual não permite desequipá-lo por esta operação.');return;}
+ if(c.paused){out.append('Economia pausada. Não é possível equipar neste momento.');return;}
  if(upgraded&&p.labs===null){const activate=document.createElement('button');activate.className='action';activate.textContent='Ativar laboratório gratuito';activate.onclick=()=>openPanel('chain');out.append(activate);return;}
- const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}
+ const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}
  const hs=document.createElement('select'),ls=document.createElement('select');
  for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();opt.textContent=rarityNames[x.account.data[41]]+' · Item '+(items.indexOf(x)+1);select.appendChild(opt);}
  const position=document.createElement('select');position.setAttribute('aria-label','Posição da equipe');position.id='ccTeamEquipPosition';for(const i of freeSlots){const opt=document.createElement('option');opt.value=String(i);opt.textContent='Slot '+(i+1);position.append(opt);}position.value=String(slot);
- const button=document.createElement('button');button.className='action';button.textContent='Equipar dupla na posição '+(slot+1);position.onchange=()=>{slot=Number(position.value);button.textContent='Equipar dupla na posição '+(slot+1);};
- out.append('Posição: ',position,' CyberPunk: ',hs,' Notebook: ',ls,button);
- button.onclick=async()=>{if(busy)return;beginBusy("Equipar equipamentos");try{
- const chosenSlot=slot;position.disabled=true;button.disabled=true;
+ const button=document.createElement('button');button.type='button';button.className='action';button.textContent='EQUIPAR CYBERPUNK · SLOT '+(slot+1);position.onchange=()=>{slot=Number(position.value);button.textContent='EQUIPAR CYBERPUNK · SLOT '+(slot+1);};
+ if(fixedSlot!==null)position.disabled=true;
+ for(const [select,entries,label] of [[hs,h,'Nenhum CyberPunk disponível'],[ls,l,'Nenhum notebook disponível']]){if(!entries.length){const option=document.createElement('option');option.textContent=label;option.value='';select.append(option);select.disabled=true;}}
+ button.disabled=!h.length||!l.length;
+ const counts=document.createElement('p');counts.textContent='Disponíveis: '+h.length+' CyberPunk(s) · '+l.length+' notebook(s).';out.append(counts);
+ for(const [label,control] of [['Posição',position],['CyberPunk',hs],['Notebook',ls]]){const row=document.createElement('label');row.style.cssText='display:grid;gap:5px;margin:10px 0;';row.append(label,control);out.append(row);}
+ out.append(button);const equipStatus=document.createElement('p');equipStatus.setAttribute('role','status');equipStatus.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';out.append(equipStatus);
+ if(!h.length||!l.length){equipStatus.textContent='Para equipar, é necessário um CyberPunk e um notebook disponíveis. Adquira apenas o item que estiver faltando.';const buy=document.createElement('button');buy.type='button';buy.className='action';buy.textContent='Ver caixas';buy.onclick=()=>openPanel('market');out.append(buy);}
+ button.onclick=async()=>{if(busy||!h.length||!l.length)return;beginBusy("Equipar equipamentos");let submitted=null;try{
+ const chosenSlot=slot;position.disabled=true;button.disabled=true;hs.disabled=true;ls.disabled=true;equipStatus.textContent='Validando equipamentos e posição na Solana…';
  const fresh=await context();if(!fresh.owner.equals(c.owner)||!fresh.config.equals(c.config))throw Error('Carteira alterada.');
  const player=await load(fresh),nowUpgraded=await laboratoryMode(fresh);if(slot!==chosenSlot)throw Error('Posição alterada.');if(nowUpgraded!==upgraded)throw Error('Contrato atualizado. Consulte o inventário novamente.');const cap=nowUpgraded?player?.capacity:16;if(!player||!cap||slot>=cap||player.equipment.filter(e=>e.active).length>=cap||player.equipment[slot]?.active||fresh.paused)throw Error('Posição indisponível. Atualize o inventário.');
  const P=solanaWeb3.PublicKey;
  const [assignment]=P.findProgramAddressSync([enc('assignment'),fresh.player.toBytes(),Uint8Array.of(slot)],fresh.program);
  if(!confirm('Equipar na posição '+(slot+1)+'? Taxas de rede em SOL podem ser cobradas.'))return;
- await send(fresh,'equip_pair',[meta(fresh.owner,true,true),meta(fresh.config),meta(fresh.player,false,true),meta(new P(hs.value),false,true),meta(new P(ls.value),false,true),meta(assignment,false,true),meta(sys()),...await itemConditionMetas(fresh,await laboratoryMetas(fresh,true),new P(hs.value),new P(ls.value),false)],[Uint8Array.of(slot)]);
- await syncWalletCity();out.textContent='Equipamento confirmado. Abra Mineração para consultar a produção.';const go=document.createElement('button');go.className='action';go.textContent='Ver mineração';go.onclick=()=>openPanel('chain');out.append(go);
- }catch(err){out.textContent=err.message;}finally{busy=false;position.disabled=false;button.disabled=false;}};
+ await send(fresh,'equip_pair',[meta(fresh.owner,true,true),meta(fresh.config),meta(fresh.player,false,true),meta(new P(hs.value),false,true),meta(new P(ls.value),false,true),meta(assignment,false,true),meta(sys()),...await itemConditionMetas(fresh,await laboratoryMetas(fresh,true),new P(hs.value),new P(ls.value),false)],[chosenSlot],{progress:message=>{equipStatus.textContent=message;},submitted:sig=>{submitted=sig;}});
+ await syncWalletCity();out.textContent='Equipamento confirmado no slot '+(chosenSlot+1)+'.';if(fixedSlot!==null){openPanel('inventory');toast('CyberPunk equipado no slot '+(chosenSlot+1)+'.');}else{const go=document.createElement('button');go.className='action';go.textContent='Ver mineração';go.onclick=()=>openPanel('chain');out.append(go);}
+ }catch(err){equipStatus.textContent=String(err.message||err)+(submitted?'\nTransação enviada: '+submitted+'\nConsulte a confirmação antes de repetir.':'');}finally{busy=false;position.disabled=fixedSlot!==null;hs.disabled=false;ls.disabled=false;button.disabled=!!submitted;}};
  }catch(err){out.textContent=err.message;}finally{busy=false;}
 });
 data.referrals=['Afiliados · Solana Devnet',()=>'<section class="hc-menu-card"><div class="hc-section-head"><h3>Meu link de indicação</h3><button type="button" hidden aria-hidden="true" tabindex="-1" data-referral-link></button></div><p id="hcReferralLink" role="status">Carregando link…</p><h3>Quem me indicou</h3><div id="hcReferralStatus" role="status" style="color:#fff;overflow-wrap:anywhere">Consultando indicação…</div></section>'];
@@ -1843,18 +1852,20 @@ function ccTeamRender(force=false){
   const rarity=occupied?rarityNames[item.hacker]:'',color=occupied?ccTeamColors[item.hacker]:'#a9c5d7';
   return '<button type="button" class="cc-team-slot '+(i===lead?'is-leader':'')+'" data-cc-team-slot="'+i+'" aria-pressed="'+(i===slot)+'" aria-label="Slot '+(i+1)+' '+(locked?'bloqueado':occupied?rarity:'livre')+'" '+(locked?'disabled':'')+' style="--rarity:'+color+'"><span class="cc-slot-num">'+String(i+1).padStart(2,'0')+'</span>'+(i===lead?'<span class="cc-leader-crown" aria-hidden="true">♛</span>':'')+(occupied?'<img src="assets/sprites/walk'+ccTeamAppearance(i)+'-0.png" alt="" width="38" height="42"><span class="cc-slot-label">'+rarity+'</span>':'<span class="cc-slot-mark">'+(locked?'▣':'+')+'</span><span class="cc-slot-label">'+(locked?'Bloqueado':'Livre')+'</span>')+'</button>';
  }).join('');
- const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p><p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>Gerenciar / desequipar</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>Gerenciar equipamentos</button>';
+ const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p><p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
  root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+(cap>16?'<div class="cc-team-page"><button type="button" data-cc-team-page="-1" '+(ccTeamPage===0?'disabled':'')+'>‹ Anterior</button><span>Página '+(ccTeamPage+1)+' de 2</span><button type="button" data-cc-team-page="1" '+(ccTeamPage===1?'disabled':'')+'>Próxima ›</button></div>':'')+'<div class="cc-team-detail">'+detail+'</div><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
 }
 const ccTeamDock=document.getElementById('ccTeamDock');
 const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
 const ccTeamOpenOriginal=openPanel;
+data.teamSlot=['Equipar / desequipar CyberPunk · Devnet',()=>'<section class="hc-menu-card"><h3>Slot '+(ccTeamFocus+1)+'</h3><button type="button" class="action hc-quiet" data-inventory-load>Atualizar equipamentos</button><div id="hcInventoryItems" data-equip-slot="'+ccTeamFocus+'" role="status">Consultando equipamentos…</div></section><button type="button" class="action" data-open="inventory">Voltar à equipe</button>'];
+function ccTeamOpenSlot(){ccTeamOpenOriginal('teamSlot');const refresh=body.querySelector('[data-inventory-load]');if(refresh&&!busy){hcAutoReads.set(refresh,connected);refresh.click();}}
 // A vacant, unlocked team position offers the existing kind-0 CyberPunk box.
 // No purchase or equipment change happens until the player explicitly authorizes it.
 data.mercenaryBox=['Adicionar mercenário · Devnet',()=>{
  const slot=ccTeamFocus;
  setTimeout(refreshBoxShelf,0);
- return '<section class="hc-menu-card"><h3>Adicionar mercenário ao slot '+(slot+1)+'</h3><p>Já tem um CyberPunk? Selecione um mercenário e um notebook disponíveis no inventário para equipar nesta posição, sem comprar outra caixa.</p><button type="button" class="action" data-cc-team-add>ADICIONAR MERCENÁRIO</button></section><section class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa de mercenário" width="900" height="900" decoding="async"></div><h3>Recrute um mercenário</h3><p>Adquira um CyberPunk para sua equipe'+(Number.isInteger(slot)&&slot>=0?' · posição '+(slot+1):'')+'. A raridade é sorteada pelo ORAO. Depois da abertura, equipe o personagem com um notebook disponível.</p><small>Escolha como pagar</small><div class="actions"><button type="button" class="action" data-test-box="0">25.000 HC</button><button type="button" class="action" data-test-box="0" data-currency="1">2,5 USDI</button></div><p class="muted">Preço inclui 2%. Custos de rede e oráculo em SOL são adicionais. Nenhuma compra sem sua autorização.</p></section><section class="hc-menu-card"><h3>Minhas caixas pendentes</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><div class="actions"><button type="button" class="action" data-open="market">Ver todas as caixas</button><button type="button" class="action" data-open="inventory">Voltar à equipe</button></div>';
+ return '<section class="hc-menu-card"><h3>Adicionar mercenário ao slot '+(slot+1)+'</h3><p>Já tem um CyberPunk? Selecione um mercenário e um notebook disponíveis no inventário para equipar nesta posição, sem comprar outra caixa.</p><button type="button" class="action" data-cc-team-add>EQUIPAR CYBERPUNK</button></section><section class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/caixa-hacker.webp?v=1" alt="Caixa de mercenário" width="900" height="900" decoding="async"></div><h3>Recrute um mercenário</h3><p>Adquira um CyberPunk para sua equipe'+(Number.isInteger(slot)&&slot>=0?' · posição '+(slot+1):'')+'. A raridade é sorteada pelo ORAO. Depois da abertura, equipe o personagem com um notebook disponível.</p><small>Escolha como pagar</small><div class="actions"><button type="button" class="action" data-test-box="0">25.000 HC</button><button type="button" class="action" data-test-box="0" data-currency="1">2,5 USDI</button></div><p class="muted">Preço inclui 2%. Custos de rede e oráculo em SOL são adicionais. Nenhuma compra sem sua autorização.</p></section><section class="hc-menu-card"><h3>Minhas caixas pendentes</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><div class="actions"><button type="button" class="action" data-open="market">Ver todas as caixas</button><button type="button" class="action" data-open="inventory">Voltar à equipe</button></div>';
 }];
 openPanel=function(key,note=''){
  if(key==='inventory'&&ccTeamDock){modal.hidden=true;ccTeamDock.open=true;ccTeamRender(true);if(note)toast(note);if(connected&&!busy&&!cityChainPlayer)void syncWalletCity();return;}
@@ -1866,15 +1877,14 @@ body.addEventListener('click',e=>{
  if(busy){toast('Conclua a operação atual primeiro.');return;}
  const p=cityChainOwner===connected?cityChainPlayer:null;
  if(!p||!Number.isInteger(ccTeamFocus)||ccTeamFocus<0||ccTeamFocus>=(p.capacity??16)||!p.equipment[ccTeamFocus]||p.equipment[ccTeamFocus].active){toast('Esta posição não está mais disponível. Consulte sua equipe.');return;}
- ccTeamOpenOriginal('inventory');
- const refresh=body.querySelector('[data-inventory-load]');if(refresh)refresh.click();
+ ccTeamOpenSlot();
 });
 ccTeamDock.addEventListener('click',e=>{
  const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-page],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
  const p=cityChainPlayer,cap=p.capacity??16;
  if(b.hasAttribute('data-cc-team-slot')){const i=Number(b.dataset.ccTeamSlot);if(!Number.isInteger(i)||i<0||i>=cap||!p.equipment[i])return;ccTeamFocus=i;ccTeamRender(true);if(!p.equipment[i].active){ccTeamOpenOriginal('mercenaryBox');return;}}
  else if(b.hasAttribute('data-cc-team-page')){ccTeamPage=Math.max(0,Math.min(Math.ceil(cap/16)-1,ccTeamPage+Number(b.dataset.ccTeamPage)));ccTeamFocus=ccTeamPage*16;}
- else if(b.hasAttribute('data-cc-team-manage')){ccTeamOpenOriginal('inventory');const refresh=body.querySelector('[data-inventory-load]');if(refresh&&!busy)refresh.click();return;}
+ else if(b.hasAttribute('data-cc-team-manage')){if(busy){toast('Conclua a operação atual primeiro.');return;}ccTeamOpenSlot();return;}
  else if(b.hasAttribute('data-cc-team-leader')&&p.equipment[ccTeamFocus]?.active){
   ccTeamPrefs.leader=ccTeamFocus;
   ccTeamSave();ccTeamApply(p,connected);
