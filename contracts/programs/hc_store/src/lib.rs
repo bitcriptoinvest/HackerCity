@@ -441,6 +441,36 @@ pub mod hc_store {
         ctx.accounts.pool.owner = ctx.accounts.admin.key();
         Ok(())
     }
+    // Genesis contributions go straight to the canonical USDI/SOL pool.
+    pub fn initialize_genesis(ctx:Context<InitializeGenesis>)->Result<()>{
+        require_keys_eq!(ctx.accounts.config.mint,anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"),StoreError::InvalidMint);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let m=&mut ctx.accounts.mission;
+        m.enabled=false;m.total_sol=0;m.total_usd=0;m.contributors=0;Ok(())
+    }
+    pub fn set_genesis_enabled(ctx:Context<SetGenesisEnabled>,enabled:bool)->Result<()>{
+        require!(!enabled||ctx.accounts.mission.total_usd<GENESIS_GOAL,StoreError::InvalidItem);
+        ctx.accounts.mission.enabled=enabled;Ok(())
+    }
+    pub fn initialize_genesis_contributor(ctx:Context<InitializeGenesisContributor>)->Result<()>{
+        require!(!ctx.accounts.config.paused&&ctx.accounts.mission.enabled,StoreError::Paused);
+        ctx.accounts.contributor.owner=ctx.accounts.owner.key();Ok(())
+    }
+    pub fn contribute_genesis(ctx:Context<ContributeGenesis>,lamports:u64,expected_sol:u64)->Result<()>{
+        require!(!ctx.accounts.config.paused&&ctx.accounts.mission.enabled,StoreError::Paused);
+        require_keys_eq!(ctx.accounts.config.mint,anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"),StoreError::InvalidMint);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let m=&mut ctx.accounts.mission;let donor=&mut ctx.accounts.contributor;
+        require!(m.total_usd<GENESIS_GOAL&&donor.total_sol==expected_sol,StoreError::InvalidItem);
+        let value=genesis_usd(lamports,read_sol_usd(&ctx.accounts.oracle.to_account_info(),Clock::get()?.unix_timestamp)?)?;
+        let next=donor.total_sol.checked_add(lamports).ok_or(StoreError::Overflow)?;
+        let sol=m.total_sol.checked_add(lamports).ok_or(StoreError::Overflow)?;
+        let usd=m.total_usd.checked_add(value).ok_or(StoreError::Overflow)?;
+        if donor.total_sol==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
+        system_program::transfer(CpiContext::new(ctx.accounts.system_program.to_account_info(),Transfer{from:ctx.accounts.owner.to_account_info(),to:ctx.accounts.pool.to_account_info()}),lamports)?;
+        donor.total_sol=next;m.total_sol=sol;m.total_usd=usd;
+        if usd>=GENESIS_GOAL {m.enabled=false;} Ok(())
+    }
     // Devnet administrator can recover donated pool liquidity only while paused.
     pub fn withdraw_pool_liquidity(ctx: Context<WithdrawPoolLiquidity>, currency:u8, sol:u64, units:u64) -> Result<()> {
         require!(ctx.accounts.config.paused && currency < 2, StoreError::InvalidItem);
@@ -1408,6 +1438,61 @@ pub struct BuyBoxInternal<'info> {
     pub system_program: Program<'info, System>,
 }
 
+const GENESIS_GOAL:u64=10_000_000_000;
+fn genesis_usd(lamports:u64,price:u64)->Result<u64>{
+    let value=u64::try_from((lamports as u128)*(price as u128)/1_000_000_000).map_err(|_|error!(StoreError::Overflow))?;
+    require!(lamports>0&&value>0,StoreError::InvalidItem);Ok(value)
+}
+#[account]
+pub struct GenesisMission{pub enabled:bool,pub total_sol:u64,pub total_usd:u64,pub contributors:u64}
+#[account]
+pub struct GenesisContributor{pub owner:Pubkey,pub total_sol:u64}
+#[derive(Accounts)]
+pub struct InitializeGenesis<'info>{
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(seeds=[b"exchange-sol-v2",config.key().as_ref(),&[1u8]],bump)] pub pool:Account<'info,PersonalSolWallet>,
+    #[account(init,payer=admin,space=33,seeds=[b"genesis-mission",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisMission>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct SetGenesisEnabled<'info>{
+    #[account(address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(mut,seeds=[b"genesis-mission",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisMission>,
+}
+#[derive(Accounts)]
+pub struct InitializeGenesisContributor<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(seeds=[b"genesis-mission",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisMission>,
+    #[account(init,payer=owner,space=48,seeds=[b"genesis-contributor",mission.key().as_ref(),owner.key().as_ref()],bump)] pub contributor:Account<'info,GenesisContributor>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct ContributeGenesis<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(mut,seeds=[b"genesis-mission",config.key().as_ref()],bump)] pub mission:Account<'info,GenesisMission>,
+    #[account(mut,has_one=owner,seeds=[b"genesis-contributor",mission.key().as_ref(),owner.key().as_ref()],bump)] pub contributor:Account<'info,GenesisContributor>,
+    #[account(mut,seeds=[b"exchange-sol-v2",config.key().as_ref(),&[1u8]],bump)] pub pool:Account<'info,PersonalSolWallet>,
+    /// CHECK: pinned Pyth feed verified in read_sol_usd.
+    pub oracle:UncheckedAccount<'info>,
+    pub system_program:Program<'info,System>,
+}
+#[cfg(test)]
+mod genesis_tests{
+    use super::*;
+    #[test]fn contribution_valuation(){
+        assert_eq!(genesis_usd(1_000_000_000,150_000_000).unwrap(),150_000_000);
+        assert_eq!(genesis_usd(500_000_000,150_000_000).unwrap(),75_000_000);
+        assert!(genesis_usd(0,150_000_000).is_err());
+        assert!(genesis_usd(1,1).is_err());
+        assert!(genesis_usd(u64::MAX,u64::MAX).is_err());
+    }
+}
 #[derive(Accounts)]
 #[instruction(currency:u8)]
 pub struct WithdrawPoolLiquidity<'info>{

@@ -1879,6 +1879,77 @@ function ccTeamRender(force=false){
 }
 const ccTeamDock=document.getElementById('ccTeamDock');
 const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
+const GENESIS_GOAL=10000000000n;
+const genesisKey=c=>dexP(c,enc('genesis-mission'),c.config.toBytes());
+const genesisDonor=c=>dexP(c,enc('genesis-contributor'),genesisKey(c).toBytes(),c.owner.toBytes());
+async function genesisRead(c){
+ const a=await c.r.getAccountInfo(genesisKey(c),'confirmed');if(!a)return null;
+ if(!a.owner.equals(c.program)||a.data.length!==33||!equal(a.data.slice(0,8),await disc('account:GenesisMission'))||a.data[8]>1)throw Error('Registro da missão inválido.');
+ const v=new DataView(a.data.buffer,a.data.byteOffset,a.data.byteLength);return {enabled:!!a.data[8],sol:v.getBigUint64(9,true),usd:v.getBigUint64(17,true),donors:v.getBigUint64(25,true)};
+}
+async function genesisDonorRead(c){
+ const a=await c.r.getAccountInfo(genesisDonor(c),'confirmed');if(!a)return null;
+ if(!a.owner.equals(c.program)||a.data.length!==48||!equal(a.data.slice(0,8),await disc('account:GenesisContributor'))||!pk(a.data.slice(8,40)).equals(c.owner))throw Error('Registro de contribuição inválido.');
+ return new DataView(a.data.buffer,a.data.byteOffset,a.data.byteLength).getBigUint64(40,true);
+}
+function genesisUsdText(n){return (n/1000000n).toLocaleString('pt-BR')+','+((n%1000000n)/10000n).toString().padStart(2,'0');}
+let genesisReading=false,genesisLast=0,genesisNode=null;
+async function genesisRefresh(force=false){
+ const out=document.getElementById('genesisStatus');if(!out||modal.hidden||!connected||busy||genesisReading)return;
+ if(!force&&genesisNode===out&&Date.now()-genesisLast<15000)return;
+ genesisNode=out;genesisLast=Date.now();genesisReading=true;
+ const address=connected,valid=()=>out.isConnected&&connected===address&&!modal.hidden;
+ const write=(id,t)=>{if(valid()){const el=document.getElementById(id);if(el)el.textContent=t;}};
+ const b=body.querySelector('[data-genesis-contribute]');if(b)b.disabled=true;
+ try{
+  const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+  const m=await genesisRead(c),pool=await dexPool(c,1),reserves=await dexRes(c,pool);if(!valid())return;
+  write('genesisPool','Saldo atual do pool: '+dexFmt(reserves[0],2)+' SOL / '+amount(reserves[1])+' USDI (não é a arrecadação da missão).');
+  if(!m){write('genesisState','● AGUARDANDO ATIVAÇÃO · DEVNET');out.textContent='Aguardando upgrade e inicialização. Nenhuma contribuição disponível.';return;}
+  const pct=Number((m.usd>GENESIS_GOAL?GENESIS_GOAL:m.usd)*10000n/GENESIS_GOAL)/100;
+  const bar=document.getElementById('genesisProgress');if(bar){bar.querySelector('i').style.width=pct+'%';bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.setAttribute('aria-valuenow',String(pct));bar.setAttribute('aria-valuetext',pct+'%');}
+  write('genesisRaised','US$ '+genesisUsdText(m.usd)+' · '+pct.toFixed(2)+'%');write('genesisSol',dexFmt(m.sol,2)+' SOL');write('genesisDonors',m.donors.toString());
+  const done=m.usd>=GENESIS_GOAL;write('genesisState',done?'● META ATINGIDA · DEVNET':m.enabled&&!c.paused?'● ATIVA · DEVNET':'● PAUSADA · DEVNET');
+  if(done){out.textContent='Meta atingida. Recompensa depende da definição e validação de elegibilidade.';return;}
+  if(!m.enabled||c.paused){out.textContent='Missão desativada ou economia pausada.';return;}
+  await dexSolUsd(c);if(!valid())return;
+  out.textContent='Missão ativa. Contribua somente com SOL Devnet.';if(b)b.disabled=false;
+ }catch(e){if(valid())out.textContent=String(e.message||e);}finally{genesisReading=false;}
+}
+const genesisAdmin=data.admin[1];data.admin[1]=()=>genesisAdmin()+(isCreator()?'<section class="hc-menu-card"><h2>Operação Gênesis · Devnet</h2><p>Inicialize desativada. Ative somente após upgrade e validação do pool USDI/SOL. Sem recompensa automática.</p><button class="action" data-genesis-admin="init">Inicializar missão</button><button class="action" data-genesis-admin="enable">Ativar contribuições</button><button class="action" data-genesis-admin="disable">Desativar contribuições</button><p id="genesisAdminStatus" role="status"></p></section>':'');
+body.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-genesis-contribute],[data-genesis-refresh],[data-genesis-admin]');if(!b)return;
+ if(b.hasAttribute('data-genesis-refresh')){void genesisRefresh(true);return;}
+ if(busy||b.disabled)return;const admin=b.dataset.genesisAdmin,out=document.getElementById(admin?'genesisAdminStatus':'genesisStatus');if(!out)return;
+ beginBusy('Operação Gênesis');b.disabled=true;let sent=false;
+ try{
+  const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+  const pool=await dexPool(c,1);await dexRes(c,pool);
+  const mission=genesisKey(c),m=await genesisRead(c),owner=meta(c.owner,true,true),config=meta(c.config),w=x=>meta(x,false,true),system=meta(sys());
+  if(admin){
+   if(!isCreator())throw Error('Acesso restrito.');
+   if(admin==='init'){if(m)throw Error('Missão já inicializada.');if(!confirm('Criar missão desativada? Apenas taxas e aluguel Devnet.'))return;await send(c,'initialize_genesis',[owner,config,meta(pool.sol),w(mission),system]);}
+   else{if(!m)throw Error('Inicialize primeiro.');if(admin==='enable'){if(c.paused)throw Error('Economia pausada.');await dexSolUsd(c);}if(!confirm(admin==='enable'?'Ativar contribuições voluntárias Devnet?':'Desativar contribuições?'))return;await send(c,'set_genesis_enabled',[owner,config,w(mission)],[admin==='enable'?1:0]);}
+   out.textContent='Operação administrativa confirmada.';return;
+  }
+  if(!m?.enabled||c.paused||m.usd>=GENESIS_GOAL)throw Error('Missão indisponível.');
+  if(!await load(c))throw Error('Registre sua carteira primeiro.');
+  const n=dexUnits(document.getElementById('genesisAmount').value.trim().replace(',','.'),9);if(n>18446744073709551615n)throw Error('Valor excessivo.');
+  const price=await dexSolUsd(c);if(n*price/1000000000n===0n)throw Error('Valor muito pequeno.');
+  const donor=genesisDonor(c),previous=await genesisDonorRead(c),balance=BigInt(await c.r.getBalance(c.owner,'confirmed'));
+  const rent=previous===null?BigInt(await c.r.getMinimumBalanceForRentExemption(48)):0n;
+  if(balance<n+rent+10000n)throw Error('Saldo SOL insuficiente para contribuição, aluguel e taxa.');
+  if(!confirm('Contribuir '+dexFmt(n,2)+' SOL Devnet diretamente ao pool USDI/SOL? Doação sem reembolso, cotas ou saque. Custos de rede e aluguel são adicionais.'))return;
+  const bytes=v=>{const x=new Uint8Array(8);new DataView(x.buffer).setBigUint64(0,v,true);return x;};
+  const ixs=[];if(previous===null)ixs.push(await dexIx(c,'initialize_genesis_contributor',[owner,config,meta(c.player),meta(mission),w(donor),system]));
+  ixs.push(await dexIx(c,'contribute_genesis',[owner,config,meta(c.player),w(mission),w(donor),w(pool.sol),meta(dexSolUsdFeed()),system],[...bytes(n),...bytes(previous??0n)]));
+  out.textContent='Confirme na carteira. Consulte a blockchain antes de repetir em caso de erro.';
+  const sig=await dexTx(c,ixs);sent=true;out.textContent='Contribuição confirmada: '+sig;
+  const input=document.getElementById('genesisAmount');if(input)input.value='';toast('Contribuição confirmada no pool USDI/SOL.');
+ }catch(err){out.textContent=String(err.message||err)+' · Consulte a carteira e atualize o progresso antes de repetir.';}
+ finally{busy=false;if(admin)b.disabled=false;else if(sent)void genesisRefresh(true);}
+});
+setInterval(()=>void genesisRefresh(),1000);
 const ccTeamOpenOriginal=openPanel;
 data.teamSlot=['Equipar / desequipar CyberPunk · Devnet',()=>'<section class="hc-menu-card"><h3>Slot '+(ccTeamFocus+1)+'</h3><button type="button" class="action hc-quiet" data-inventory-load>Atualizar equipamentos</button><div id="hcInventoryItems" data-equip-slot="'+ccTeamFocus+'" role="status">Consultando equipamentos…</div></section><button type="button" class="action" data-open="inventory">Voltar à equipe</button>'];
 function ccTeamOpenSlot(){ccTeamOpenOriginal('teamSlot');const refresh=body.querySelector('[data-inventory-load]');if(refresh&&!busy){hcAutoReads.set(refresh,connected);refresh.click();}}
