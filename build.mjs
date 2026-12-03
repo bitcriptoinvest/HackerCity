@@ -26,7 +26,12 @@ const template = await readFile('index.html','utf8');
 const html = template.replace(/src="chain\.js(?:\?v=\d+)?"/, 'src="' + chainFile + '"');
 if (html === template) throw new Error('Missing chain.js entry in index.html');
 await writeFile('dist/' + chainFile, chainSource);
-await writeFile('dist/index.html', html);
+await writeFile('dist/game.html', html);
+// The public marketing site is the default entry. The play host rewrites to game.html.
+// Browser fallback preserves the invite URL if the hosting router serves the static index first.
+const landing = await readFile('landing.html','utf8');
+const playFallback = '<script>if(location.hostname==="play.cyber-city.fun"||location.hostname.endsWith(".vercel.app"))location.replace("/game.html"+location.search+location.hash);</script>';
+await writeFile('dist/index.html', landing.replace('<head>', '<head>'+playFallback));
 
 const mpUrl=process.env.NEXT_PUBLIC_SUPABASE_URL||'';
 const mpKey=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY||'';
