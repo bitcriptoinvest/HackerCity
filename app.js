@@ -202,12 +202,42 @@ function setWalletGate(){
 function gateButtons(disabled){document.querySelectorAll('[data-gate-wallet]').forEach(b=>b.disabled=disabled);}
 
 const walletProvider=()=>activeWallet||walletCandidates()[0]||null;
+const ccWalletPreferenceKey='cc.wallet.preference.v1';
+function ccWalletRemember(choice){try{localStorage.setItem(ccWalletPreferenceKey,choice||'off');}catch{}}
+function ccWalletPreference(){try{return localStorage.getItem(ccWalletPreferenceKey);}catch{return null;}}
+async function ccRestoreWallet(){
+ const splash=window.CCLoading;
+ if(connected||walletConnecting){if(!connected)splash?.release();return;}
+ const pref=ccWalletPreference();if(pref==='off'){splash?.finish();return;}
+ walletConnecting=true;gateButtons(true);const attempt=++walletAttempt;
+ try{
+  let wallets=namedWallets();
+  if(pref&&!wallets[pref]){for(let i=0;i<5&&!wallets[pref];i++){await new Promise(r=>setTimeout(r,100));wallets=namedWallets();}}
+  const available=Object.entries(wallets).filter(([,p])=>p);
+  const candidate=pref?available.find(([name])=>name===pref):available.find(([,p])=>p.isConnected===true&&p.publicKey)||(available.length===1?available[0]:null);
+  if(!candidate){splash?.finish();return;}
+  const [choice,provider]=candidate;
+  splash?.set(40);
+  let result;
+  if(provider.isConnected===true&&provider.publicKey){result={publicKey:provider.publicKey};}
+  else if(choice==='phantom'||choice==='brave'||choice==='solflare'){
+   let timer;
+   try{result=await Promise.race([provider.connect({onlyIfTrusted:true}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('silent connection timeout')),1800);})]);}finally{clearTimeout(timer);}
+  }
+  if(attempt!==walletAttempt||!splash?.active())return;
+  const key=walletPublicKey(result?.publicKey||provider.publicKey);
+  if(!key||walletPublicKey(provider.publicKey)!==key){splash?.finish();return;}
+  watchWallet(provider);activeWallet=provider;activeWalletChoice=choice;connected=key;ccWalletRemember(choice);
+  splash?.set(65);setWalletGate();void readBalance();
+ }catch{if(attempt===walletAttempt)splash?.release();}
+ finally{if(attempt===walletAttempt){walletConnecting=false;gateButtons(false);if(!connected&&splash?.active())splash.finish();}}
+}
 const walletPublicKey=v=>{try{const w=window.solanaWeb3;if(!v||!w?.PublicKey)return null;return new w.PublicKey(v.toString()).toBase58();}catch{return null;}};
 function showWalletStatus(message){walletStatus=message;for(const id of ['walletConnectStatus','gateWalletStatus']){const el=$(id);if(el)el.textContent=message;}}
 const watchedWallets=new WeakSet();
 function watchWallet(provider){if(watchedWallets.has(provider)||typeof provider.on!=='function')return;watchedWallets.add(provider);
- provider.on('accountChanged',key=>{if(activeWallet!==provider)return;connected=walletPublicKey(key);$('solBalance').textContent='—';showWalletStatus(connected?'Conta alterada. Consulte o saldo.':'Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent=connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada';if(connected)readBalance();else {activeWallet=null;activeWalletChoice=null;}setWalletGate();});
- provider.on('disconnect',()=>{if(activeWallet!==provider)return;connected=null;activeWallet=null;activeWalletChoice=null;$('solBalance').textContent='—';showWalletStatus('Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent='Desconectada';const balance=$('walletBalance');if(balance)balance.textContent='—';setWalletGate();});
+ provider.on('accountChanged',key=>{if(activeWallet!==provider)return;connected=walletPublicKey(key);$('solBalance').textContent='—';showWalletStatus(connected?'Conta alterada. Consulte o saldo.':'Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent=connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada';if(connected)readBalance();else {ccWalletRemember(null);activeWallet=null;activeWalletChoice=null;}setWalletGate();});
+ provider.on('disconnect',()=>{if(activeWallet!==provider)return;ccWalletRemember(null);connected=null;activeWallet=null;activeWalletChoice=null;$('solBalance').textContent='—';showWalletStatus('Carteira desconectada.');const address=$('walletAddress');if(address)address.textContent='Desconectada';const balance=$('walletBalance');if(balance)balance.textContent='—';setWalletGate();});
 }
 async function connectWallet(choice){
  if(walletConnecting)return;
@@ -225,7 +255,7 @@ async function connectWallet(choice){
   const key=walletPublicKey(result?.publicKey||provider.publicKey);
   if(!key)throw Error('A carteira não retornou um endereço Solana válido.');
   if(provider.publicKey&&walletPublicKey(provider.publicKey)!==key)throw Error('A conta da carteira mudou. Tente novamente.');
-  activeWallet=provider;activeWalletChoice=choice||activeWalletChoice||Object.entries(namedWallets()).find(([,p])=>p===provider)?.[0]||null;connected=key;walletStatus='Carteira conectada. Consultando saldo na Devnet.';
+  activeWallet=provider;activeWalletChoice=choice||activeWalletChoice||Object.entries(namedWallets()).find(([,p])=>p===provider)?.[0]||null;connected=key;ccWalletRemember(activeWalletChoice);walletStatus='Carteira conectada. Consultando saldo na Devnet.';
   setWalletGate();if(choice){modal.hidden=true;}else openPanel('wallet');await readBalance();
  }catch(e){const msg=e?.code===4001?'Conexão recusada na carteira. Toque para tentar novamente.':String(e?.message||e||'Falha ao conectar.');showWalletStatus(msg);toast(msg);}
  finally{if(attempt===walletAttempt){walletConnecting=false;const current=$('connectWallet');if(current)current.disabled=false;gateButtons(false);}}
@@ -233,7 +263,7 @@ async function connectWallet(choice){
 async function readBalance(){
  const owner=connected;if(!owner)return;try{const response=await fetch('https://api.devnet.solana.com',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'getBalance',params:[owner,{commitment:'confirmed'}]})});const j=await response.json();if(j.error||!j.result)throw Error('RPC indisponível');if(connected!==owner)return;let value=(j.result.value/1e9).toFixed(5);$('solBalance').textContent=value+' SOL';if($('walletBalance'))$('walletBalance').textContent=value+' SOL';showWalletStatus('Carteira conectada · Solana Devnet.');}catch{if(connected!==owner)return;if($('walletBalance'))$('walletBalance').textContent='RPC indisponível; tente novamente.';showWalletStatus('Carteira conectada, mas a consulta de saldo da Devnet falhou.');}}
 data.wallet=['Carteira Solana',()=>`<p>Solana Devnet · rede de teste. HC e USDI de teste não têm valor real.</p><div class="item">Carteira <strong id="walletAddress">${connected?connected.slice(0,8)+'…'+connected.slice(-6):'Desconectada'}</strong></div><div class="item">Saldo SOL <strong id="walletBalance">${connected?'Consultando…':'—'}</strong></div><p id="walletConnectStatus" role="status" aria-live="polite">Toque em Conectar carteira. No celular, abra o jogo no navegador interno da Phantom.</p><div class="actions"><button type="button" class="action" id="connectWallet">${connected?'Atualizar conexão':'Conectar carteira'}</button><button type="button" class="action" id="disconnectWallet">Desconectar</button><button type="button" class="action" id="refreshBalance">Atualizar saldo</button><a class="action" href="https://faucet.solana.com/" target="_blank" rel="noopener noreferrer">Obter SOL de teste</a></div>`];
-body.addEventListener('click',async e=>{const btn=e.target.closest('#connectWallet,#refreshBalance,#disconnectWallet');if(!btn)return;if(btn.id==='connectWallet'){e.preventDefault();connectWallet();}if(btn.id==='refreshBalance'&&connected)readBalance();if(btn.id==='disconnectWallet'){++walletAttempt;walletConnecting=false;try{await walletProvider()?.disconnect();}catch{}activeWallet=null;activeWalletChoice=null;connected=null;$('solBalance').textContent='—';setWalletGate();showWalletStatus('Carteira desconectada. Escolha sua carteira para entrar.');}});
+body.addEventListener('click',async e=>{const btn=e.target.closest('#connectWallet,#refreshBalance,#disconnectWallet');if(!btn)return;if(btn.id==='connectWallet'){e.preventDefault();connectWallet();}if(btn.id==='refreshBalance'&&connected)readBalance();if(btn.id==='disconnectWallet'){ccWalletRemember(null);++walletAttempt;walletConnecting=false;try{await walletProvider()?.disconnect();}catch{}activeWallet=null;activeWalletChoice=null;connected=null;$('solBalance').textContent='—';setWalletGate();showWalletStatus('Carteira desconectada. Escolha sua carteira para entrar.');}});
 
 
 let boxRevealActive=false;
