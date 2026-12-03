@@ -18,3 +18,13 @@ const mc=vm.createContext({local:()=>({owner:'test',rarities:[3]}),id:'test-id',
 vm.runInContext(snapshot,mc);
 const h=mc.snapshot().h;assert.equal(h.length,1);assert.equal(h[0][4],2);assert.equal(h[0][5],3);
 console.log('Team leader, skins and single multiplayer actor tests passed.');
+
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const css=readFileSync(new URL('../style.css',import.meta.url),'utf8');
+const dock=html.slice(html.indexOf('<details class="cc-team-dock"'),html.indexOf('<section class="quest-card">'));
+assert.match(dock,/id="ccTeamDock" open/);
+assert.equal((dock.match(/class="cc-team-slot"/g)||[]).length,16);
+assert.ok(html.indexOf('id="ccTeamDock"')<html.indexOf('</main>'));
+assert.match(css,/\.cc-team-dock\{position:absolute;z-index:16;left:12px/);
+assert.match(src,/const root=document\.getElementById\('ccTeamRoot'\);if\(!root\)return;/);
+console.log('Permanent visible squad dock markup and styles verified.');

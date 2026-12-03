@@ -1823,22 +1823,12 @@ window.HC_MULTIPLAYER_PLAYER=()=>{
  return {owner:connected,rarities:i<0?[]:[cityChainPlayer.equipment[i].hacker]};
 };
 const ccTeamColors=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'];
-const ccTeamStyle=document.createElement('style');
-ccTeamStyle.textContent=
-'.modal-backdrop:has(#modalBody[data-panel="inventory"]){place-items:stretch start;padding:12px;background:#02071366;backdrop-filter:none}'+
-'.modal-backdrop:has(#modalBody[data-panel="inventory"]) .modal{width:min(420px,calc(100vw - 24px));max-height:calc(100dvh - 24px);padding:17px;align-self:start;border-radius:14px;border-color:#35c5e8;box-shadow:0 0 28px #18a8d633,0 16px 45px #0009}'+
-'#ccTeamRoot{display:grid;gap:11px;color:#edf8ff;font-size:12px}#ccTeamRoot *{box-sizing:border-box}'+
-'.cc-team-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.cc-team-head small{color:#8abbd2;letter-spacing:.12em;font-size:10px}.cc-team-head strong{display:block;font-size:19px;color:#fff}.cc-team-count{color:#62e8ed;font-weight:800}'+
-'.cc-team-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}.cc-team-stat{padding:9px 7px;border:1px solid #294660;border-radius:8px;background:#09182b}.cc-team-stat small{display:block;font-size:10px;color:#92afc6}.cc-team-stat b{display:block;color:#78f6e2;margin-top:4px;font-size:13px;overflow-wrap:anywhere}'+
-'.cc-team-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.cc-team-slot{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;min-height:76px;padding:4px 2px;background:linear-gradient(155deg,#172c45,#0b1325);border:1px solid #2e4b65;border-radius:9px;color:#a9c5d7;cursor:pointer;overflow:hidden}.cc-team-slot:hover,.cc-team-slot[aria-pressed="true"]{outline:2px solid #43e1f4;outline-offset:-2px}.cc-team-slot:disabled{opacity:.48;cursor:not-allowed}.cc-team-slot img{width:38px;height:42px;object-fit:contain;image-rendering:auto;filter:drop-shadow(0 0 5px var(--rarity))}.cc-team-slot .cc-slot-num{position:absolute;top:4px;left:5px;font-size:9px;color:#a7c6dc}.cc-team-slot .cc-slot-label{font-size:9px;color:var(--rarity,#a9c5d7);white-space:nowrap}.cc-team-slot .cc-slot-mark{font-size:25px;line-height:1.2}.cc-team-slot.is-leader{border-color:#f7d475;box-shadow:inset 0 0 13px #f7d47520}.cc-team-slot.is-leader:after{content:"LÍDER";position:absolute;top:4px;right:3px;color:#ffdc84;font-size:8px;font-weight:900}'+
-'.cc-team-detail{padding:11px;border:1px solid #31516b;background:#0a1729;border-radius:10px}.cc-team-detail h3{margin:0 0 6px;color:#f0f8ff;font-size:15px}.cc-team-detail p{margin:5px 0;line-height:1.4;color:#adc5d6}.cc-team-detail .action{margin-top:7px;width:100%;font-size:11px}.cc-team-skins{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}.cc-team-skin{border:1px solid #365775;border-radius:8px;background:#111f35;color:#bacfe1;padding:5px;font-size:10px;cursor:pointer}.cc-team-skin[aria-pressed="true"]{border-color:#5be6f5;color:#fff;background:#17364a}.cc-team-skin img{display:block;width:32px;height:38px;object-fit:contain;margin:auto}'+
-'.cc-team-page{display:flex;align-items:center;justify-content:space-between;color:#9eb8cb}.cc-team-page button{background:#14283e;color:#e8f8ff;border:1px solid #365775;border-radius:6px;padding:5px 8px;cursor:pointer}.cc-team-page button:disabled{opacity:.35;cursor:default}.cc-team-note{font-size:10px;color:#8ba8be;line-height:1.45}.cc-team-legacy{border:1px solid #2c455b;border-radius:9px;padding:9px;margin-top:12px}.cc-team-legacy summary{cursor:pointer;color:#bbdced;font-weight:700}.cc-team-legacy select{max-width:100%;margin:4px 0}.cc-team-legacy .action{white-space:normal}';
-document.head.append(ccTeamStyle);
+
 function ccTeamRender(force=false){
- const root=document.getElementById('ccTeamRoot');if(!root||modal.hidden)return;
+ const root=document.getElementById('ccTeamRoot');if(!root)return;
  const owner=connected||null;ccTeamRead(owner);
  const p=cityChainOwner===owner?cityChainPlayer:null;
- if(!p){root.innerHTML='<p>Consultando seus equipamentos confirmados na Devnet…</p>';ccTeamSignature='';return;}
+ if(!p){if(root.dataset.ready!=='loading'){root.innerHTML=ccTeamLoadingGrid;root.dataset.ready='loading';ccTeamSignature='';}return;}
  const lead=ccTeamLeader(p),cap=p.capacity??16,active=p.equipment.filter(e=>e.active).length;
  const projection=miningProjection(p);
  if(ccTeamFocus<0||ccTeamFocus>=p.equipment.length)ccTeamFocus=lead>=0?lead:0;
@@ -1856,14 +1846,19 @@ function ccTeamRender(force=false){
  const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p><p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><p>Visual individual</p><div class="cc-team-skins">'+[0,1,2].map(i=>'<button class="cc-team-skin" type="button" data-cc-team-skin="'+i+'" aria-pressed="'+(ccTeamAppearance(slot)===i)+'"><img src="assets/sprites/walk'+i+'-0.png" alt="">Visual '+(i+1)+'</button>').join('')+'</div><button class="action" type="button" data-cc-team-manage>Gerenciar / desequipar</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>Gerenciar equipamentos</button>';
  root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+(cap>16?'<div class="cc-team-page"><button type="button" data-cc-team-page="-1" '+(ccTeamPage===0?'disabled':'')+'>‹ Anterior</button><span>Página '+(ccTeamPage+1)+' de 2</span><button type="button" data-cc-team-page="1" '+(ccTeamPage===1?'disabled':'')+'>Próxima ›</button></div>':'')+'<div class="cc-team-detail">'+detail+'</div><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. Líder e visuais são preferências locais desta carteira e deste navegador.</small>';
 }
-const ccTeamPreviousInventory=data.inventory[1];
-data.inventory[1]=()=>{ccTeamSignature='';setTimeout(()=>{ccTeamRender(true);if(connected&&!busy&&!cityChainPlayer)void syncWalletCity();},0);return '<section id="ccTeamRoot" aria-label="Painel de equipe"><p>Carregando equipe…</p></section><details class="cc-team-legacy"><summary>Inventário e equipamentos</summary>'+ccTeamPreviousInventory()+'</details>';};
-body.addEventListener('click',e=>{
- const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-skin],[data-cc-team-page],[data-cc-team-manage]');if(!b||body.dataset.panel!=='inventory'||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
+const ccTeamDock=document.getElementById('ccTeamDock');
+const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
+const ccTeamOpenOriginal=openPanel;
+openPanel=function(key,note=''){
+ if(key==='inventory'&&ccTeamDock){modal.hidden=true;ccTeamDock.open=true;ccTeamRender(true);if(note)toast(note);if(connected&&!busy&&!cityChainPlayer)void syncWalletCity();return;}
+ return ccTeamOpenOriginal(key,note);
+};
+ccTeamDock.addEventListener('click',e=>{
+ const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-skin],[data-cc-team-page],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
  const p=cityChainPlayer,cap=p.capacity??16;
  if(b.hasAttribute('data-cc-team-slot')){const i=Number(b.dataset.ccTeamSlot);if(!Number.isInteger(i)||i<0||i>=cap||!p.equipment[i])return;ccTeamFocus=i;}
  else if(b.hasAttribute('data-cc-team-page')){ccTeamPage=Math.max(0,Math.min(Math.ceil(cap/16)-1,ccTeamPage+Number(b.dataset.ccTeamPage)));ccTeamFocus=ccTeamPage*16;}
- else if(b.hasAttribute('data-cc-team-manage')){const details=body.querySelector('.cc-team-legacy');if(details){details.open=true;const pick=details.querySelector('#ccTeamEquipPosition');if(pick&&!busy&&Array.from(pick.options).some(x=>Number(x.value)===ccTeamFocus)){pick.value=String(ccTeamFocus);pick.dispatchEvent(new Event('change'));}const refresh=details.querySelector('[data-inventory-load]');if(!pick&&refresh&&!busy&&!refresh.disabled)refresh.click();details.scrollIntoView({block:'nearest',behavior:'smooth'});}return;}
+ else if(b.hasAttribute('data-cc-team-manage')){ccTeamOpenOriginal('inventory');const refresh=body.querySelector('[data-inventory-load]');if(refresh&&!busy)refresh.click();return;}
  else if(p.equipment[ccTeamFocus]?.active){
   if(b.hasAttribute('data-cc-team-leader'))ccTeamPrefs.leader=ccTeamFocus;
   else ccTeamPrefs.skins[ccTeamFocus]=ccTeamSkin(Number(b.dataset.ccTeamSkin));
@@ -1876,6 +1871,7 @@ act=function(a){
  if(a.startsWith('select:')&&connected&&cityChainOwner===connected&&cityChainPlayer){const active=cityChainPlayer.equipment.map((e,i)=>e.active?i:-1).filter(i=>i>=0),slot=active[Number(a.split(':')[1])];if(slot!==undefined){ccTeamPrefs.leader=slot;ccTeamFocus=slot;ccTeamSave();ccTeamApply(cityChainPlayer,connected);modal.hidden=true;}return;}
  return ccTeamPreviousAct(a);
 };
-setInterval(()=>{if(!document.hidden)ccTeamRender();},1000);
+ccTeamDock.addEventListener('toggle',()=>{if(ccTeamDock.open)ccTeamRender(true);});
+setInterval(()=>{if(!document.hidden&&ccTeamDock.open)ccTeamRender();},1000);
 
 })();
