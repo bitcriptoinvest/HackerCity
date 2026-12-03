@@ -5,8 +5,30 @@
 <meta name="theme-color" content="#080d20">
 <title>CyberCity — Cyberpunk District</title>
 <link rel="stylesheet" href="style.css?v=450">
+<link rel="preload" href="assets/cybercity-loading.webp" as="image" fetchpriority="high">
+<style>
+#ccLoading{position:fixed;inset:0;z-index:2147483000;overflow:hidden;background:#05091d;display:grid;place-items:center;isolation:isolate}
+#ccLoading[hidden]{display:none!important}
+#ccLoading .cc-art{position:absolute;left:50%;top:50%;width:max(100vw,177.586vh);height:max(100vh,56.313vw);transform:translate(-50%,-50%);background:url("assets/cybercity-loading.webp") center/100% 100% no-repeat}
+#ccLoading .cc-art::before{content:"";position:absolute;left:43%;top:1%;width:14%;height:19%;background:radial-gradient(ellipse,#54eaff44,transparent 67%);mix-blend-mode:screen;animation:ccLogoPulse 2s ease-in-out infinite alternate}
+#ccLoading .cc-art::after{content:"";position:absolute;left:26%;right:26%;top:19%;height:9%;background:linear-gradient(110deg,transparent 39%,#bafaff88 49%,#ffffffbb 50%,transparent 61%);background-size:250% 100%;mix-blend-mode:screen;mask-image:linear-gradient(0deg,transparent,#000 25%,#000 75%,transparent);animation:ccLogoShine 2.2s linear infinite}
+#ccLoading .cc-progress{position:absolute;bottom:max(12%,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(76vw,920px);padding:9px 18px;display:flex;gap:17px;align-items:center;border:2px solid #38e7ff;border-radius:16px;background:#041227eb;box-shadow:0 0 17px #13c9ff77,inset 0 0 10px #e53bff44}
+#ccLoading .cc-track{height:clamp(13px,2.6vh,25px);border:1px solid #2293bb;border-radius:30px;overflow:hidden;background:#02091b;flex:1}
+#ccLoading .cc-fill{height:100%;width:0%;border-radius:30px;background:repeating-linear-gradient(130deg,transparent 0 16px,#ffffff38 17px 20px,transparent 21px 33px),linear-gradient(90deg,#00dfff,#586dff,#fa48e7);box-shadow:0 0 14px #c84dff;transition:width .15s ease-out}
+#ccLoading .cc-percent{min-width:3.1em;text-align:right;font:900 clamp(19px,3vw,33px)/1 system-ui,sans-serif;color:#67efff;text-shadow:0 0 10px #00b7ff;font-variant-numeric:tabular-nums}
+@keyframes ccLogoPulse{from{opacity:.25}to{opacity:.95}}@keyframes ccLogoShine{from{background-position:130% center}to{background-position:-130% center}}
+@media(max-aspect-ratio:4/5){#ccLoading .cc-art{width:100vw;height:56.313vw;background-size:contain}#ccLoading{background:radial-gradient(ellipse at center,#101d41,#05091d 72%)}#ccLoading .cc-progress{bottom:23%;width:82vw}}
+@media(prefers-reduced-motion:reduce){#ccLoading .cc-art::before,#ccLoading .cc-art::after{animation:none}#ccLoading .cc-art::after{opacity:0}#ccLoading .cc-fill{transition:none}}
+</style>
 </head>
 <body class="wallet-locked">
+<div id="ccLoading" aria-label="Carregamento CyberCity"><div class="cc-art" aria-hidden="true"></div><div class="cc-progress" role="progressbar" aria-label="Carregamento" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="cc-track"><div class="cc-fill"></div></div><span class="cc-percent">0%</span></div></div>
+<script>
+(()=>{const el=document.getElementById('ccLoading'),bar=el.querySelector('.cc-progress'),fill=el.querySelector('.cc-fill'),label=el.querySelector('.cc-percent');let progress=0,active=false,timer=0,generation=0,callbacks=[];
+const api={active:()=>active,set(n){if(!active)return;progress=Math.max(progress,Math.min(100,Math.round(n)));fill.style.width=progress+'%';label.textContent=progress+'%';bar.setAttribute('aria-valuenow',String(progress));},start(){if(active)return;active=true;++generation;progress=0;el.hidden=false;api.set(0);clearTimeout(timer);timer=setTimeout(()=>api.release(),10000);},onRelease(fn){if(active)callbacks.push(fn);else fn();},release(){if(!active)return;active=false;clearTimeout(timer);el.hidden=true;const fns=callbacks;callbacks=[];for(const fn of fns){try{fn();}catch(e){console.warn('Loading handoff',e);}}},finish(){if(!active)return;api.set(100);const g=generation;requestAnimationFrame(()=>requestAnimationFrame(()=>{if(g===generation)api.release();}));}};
+window.CCLoading=api;api.start();api.set(5);
+})();
+</script>
 <section id="walletGate" class="wallet-gate" aria-labelledby="walletGateTitle"><div class="wallet-gate-card">
 <div class="gate-kicker">CYBERCITY / TERMINAL DE ACESSO</div><div class="gate-logo" aria-label="CyberCity" style="display:flex;flex-direction:column;align-items:center;gap:8px;margin:16px 0"><span style="display:block;width:96px;height:96px;filter:drop-shadow(0 0 12px #f32ae488)"><svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="cc-gate-gradient" x2="1" y2="1"><stop stop-color="#ff36df"/><stop offset="1" stop-color="#37dfff"/></linearGradient></defs><path d="M53 15 39 5 17 9 5 25 5 43 20 59 42 57 55 45 44 36 35 45 24 44 17 35 19 23 31 18 42 25Z" fill="#11102b" stroke="url(#cc-gate-gradient)" stroke-width="3"/></svg></span><span style="font-size:clamp(30px,8vw,44px);font-style:italic;font-weight:950;letter-spacing:.01em;color:#f3f5ff;text-shadow:0 0 16px #39dcff66">CYBERCITY</span></div>
 <h1 id="walletGateTitle">Entre na cidade</h1><p>Conecte sua carteira Solana para acessar a cidade e recuperar seu progresso.</p>
@@ -93,9 +115,11 @@
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@solana/web3.js@1.98.4/lib/index.iife.min.js"></script>
 <script src="vehicles-3d.js?v=3"></script>
-<script src="app.js?v=452"></script>
+<script src="app.js?v=453"></script>
 <script src="chain-config.js"></script>
-<script src="chain.js?v=514"></script>
+<script>window.CCLoading?.set(25);</script>
+<script src="chain.js?v=515"></script>
+<script>window.CCLoading?.set(32);if(typeof ccRestoreWallet==="function"){void ccRestoreWallet();}else{window.CCLoading?.release();}</script>
 <script src="multiplayer-config.js"></script>
 <script type="module" src="multiplayer.js?v=9"></script>
 </body></html>
