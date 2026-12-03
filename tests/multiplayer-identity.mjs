@@ -36,3 +36,7 @@ result='ok';await mp.send();assert.notEqual(mp.lastSent,'');assert.equal(calls,2
 await mp.send();assert.equal(calls,2);
 assert.match(s,/payload\.h\.length>1/);
 console.log('Multiplayer send failure/retry, dedup and one-actor limit passed.');
+
+const auto=vm.createContext({authBusy:false,authOwner:null,authChecked:null});
+vm.runInContext(s.slice(s.indexOf('function shouldAutoAuthorize('),s.indexOf('function renderList(')),auto);
+assert.equal(auto.shouldAutoAuthorize({owner:address}),true);auto.authChecked=address;assert.equal(auto.shouldAutoAuthorize({owner:address}),false);assert.equal(auto.shouldAutoAuthorize({owner:other}),true);auto.authBusy=true;assert.equal(auto.shouldAutoAuthorize({owner:other}),false);auto.authBusy=false;auto.authOwner=other;assert.equal(auto.shouldAutoAuthorize({owner:other}),false);assert.match(s,/shouldAutoAuthorize\(p\)\)void authorize\(true\)/);assert.match(s,/HC_MULTIPLAYER_LOGIN_READY\?\.\(\)!==true/);console.log('Automatic multiplayer login: first attempt, refusal, wallet switching and signed-session guard verified.');

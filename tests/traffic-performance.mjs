@@ -21,3 +21,7 @@ for(const vw of [320,768,1280,1920])for(const vh of [240,600,1080])for(const z o
  assert.equal(b.w,w);assert.equal(b.h,h);assert.equal(b.x,Math.min(0,Math.max(vw-w,x)));assert.equal(b.y,Math.min(0,Math.max(vh-h,y)));
 }
 console.log('Camera bounds: 576 geometry scenarios passed.');
+
+const pedestrian=vm.createContext({});
+vm.runInContext(extract('const cv=','const actors=[]')+'\nglobalThis.map={nodes,edges,route,destinations};',pedestrian);
+const map=pedestrian.map;assert.equal(map.nodes.length,57);assert.equal(map.edges.length,57);for(let n=0;n<map.nodes.length;n++){assert.ok(map.nodes[n].every(x=>Number.isFinite(x)&&x>=0&&x<=100));assert.ok(map.route(0,n).length);assert.ok(map.route(n,0).length);}for(const n of [49,56])assert.ok(map.route(0,n).length>=8);console.log('Expanded southern pedestrian paths: 57 connected nodes, 14 additional sidewalk waypoints.');

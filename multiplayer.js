@@ -55,7 +55,9 @@ const validId=v=>typeof v==='string'&&/^[0-9a-f-]{36}$/.test(v);
 function status(message,on=false){const label='● '+message;if(badge.textContent!==label)badge.textContent=label;badge.classList.toggle('hc-online-active',on);}
 function remove(key){const peer=remotes.get(key);if(peer){for(const a of peer.hackers.values())a.el.remove();remotes.delete(key);}}
 function clear(){for(const key of remotes.keys())remove(key);}
-function local(){const p=window.HC_MULTIPLAYER_PLAYER?.();return p&&validOwner(p.owner)?p:null;}
+function local(){if(window.HC_MULTIPLAYER_LOGIN_READY?.()!==true)return null;const p=window.HC_MULTIPLAYER_PLAYER?.();return p&&validOwner(p.owner)?p:null;}
+// Prompt at most once per connected wallet session; a rejected signature is never looped.
+function shouldAutoAuthorize(p){return !!p&&!authBusy&&authOwner!==p.owner&&authChecked!==p.owner;}
 function renderList(){
  const list=document.getElementById('hcOnlineList');if(!list)return;
  const wallets=new Map();const p=local();if(p)wallets.set(p.owner,{count:p.rarities.length,local:true});
@@ -63,7 +65,7 @@ function renderList(){
  const sig=JSON.stringify([ready,authBusy,authOwner,authError,[...wallets]]);if(list===listNode&&sig===listSignature)return;listNode=list;listSignature=sig;
  list.replaceChildren();
  const intro=document.createElement('p');intro.textContent=ready?wallets.size+' jogador(es) nesta cidade · Devnet':'Multiplayer ainda não conectado.';list.append(intro);
- if(!ready&&local()){const b=document.createElement('button');b.type='button';b.className='action';b.textContent=authBusy?'Aguardando autenticação…':authOwner===local()?.owner?'Reconectar cidade':'Autenticar carteira · sem taxa';b.disabled=authBusy;b.onclick=()=>void authorize(true);list.append(b);const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'Assine uma mensagem de login para entrar na cidade compartilhada. Não é uma transação.';list.append(hint);}
+ if(!ready&&local()){const b=document.createElement('button');b.type='button';b.className='action';b.textContent=authBusy?'Aguardando autenticação…':authOwner===local()?.owner?'Reconectar cidade':'Autenticar carteira · sem taxa';b.disabled=authBusy;b.onclick=()=>void authorize(true);list.append(b);const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'A entrada no multiplayer é automática. Se a carteira não abrir a assinatura ou você cancelar, toque para tentar novamente. Não é uma transação.';list.append(hint);}
  for(const [address,v] of wallets){const row=document.createElement('div');row.className='item';const title=document.createElement('span');title.textContent='CyberPunk '+short(address)+(v.local?' (você)':'');const count=document.createElement('strong');count.textContent=v.count+' CyberPunk(s)';row.append(title,count);list.append(row);}
 }
 badge.onclick=()=>{openPanel('ranking');renderList();};
@@ -149,7 +151,7 @@ async function authorize(interactive=false){
  const p=local();if(!p||authBusy)return;
  if(ready)return;
  if(channel)await stop();
- authBusy=true;authChecked=p.owner;authError='';renderList();
+ authBusy=true;authChecked=p.owner;authError='';status('Entrando na cidade compartilhada');renderList();
  try{
   const c=await getClient();
   let {data:{session}}=await c.auth.getSession();
@@ -223,7 +225,7 @@ setInterval(async()=>{
  const p=local();
  if(!p){if(owner||channel)await stop();if(!connected){authOwner=null;authChecked=null;}status('Multiplayer: conecte e cadastre');return;}
  if(owner&&owner!==p.owner){await stop();authOwner=null;authChecked=null;}
- if(authOwner!==p.owner){if(!authBusy&&authChecked!==p.owner)void authorize(false);return;}
+ if(authOwner!==p.owner){if(shouldAutoAuthorize(p))void authorize(true);return;}
  if(!ready&&!starting&&!authBusy&&Date.now()>retryAt){retryAt=Date.now()+15000;await stop();await start(p);return;}
  for(const [key,v] of remotes)if(Date.now()-v.seen>22000)remove(key);
  if(ready){count();await send();}

@@ -1661,6 +1661,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  let loginOwner=null,loginEpoch=0,loginDialog=null,loginComplete=null;
  const originalGate=setWalletGate;
  function loginCurrent(owner,epoch){return epoch===loginEpoch&&connected===owner&&walletPublicKey(walletProvider()?.publicKey)===owner;}
+ window.HC_MULTIPLAYER_LOGIN_READY=()=>!!connected&&loginComplete===connected;
  function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;originalGate();window.CCLoading?.finish();void syncWalletCity();}
  async function loginPlan(c){
   const p=await boxDeadline(load(c),15000,'Não foi possível verificar seu cadastro.');
