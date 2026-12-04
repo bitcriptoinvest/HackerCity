@@ -44,3 +44,11 @@ for(const x of ['CP-0000','CP-1201','../../secret','CP-1',null])assert.equal(c.s
 assert.equal(c.sprite('CP-0001',8),null);
 assert.equal(c.sprite('CP-1200',7),'assets/sprites/characters/CP-1200-7.png');
 console.log('All 9600 character frame paths validated.');
+
+const combatSource=client.slice(client.indexOf('function characterCombatAttributes('),client.indexOf('function startBoxPresentation('));
+const combat=new Function(combatSource+';return characterCombatAttributes;')();
+assert.deepEqual(combat(c.get('CP-0001')),[['Ataque',c.get('CP-0001').stats.ataque],['Defesa',c.get('CP-0001').stats.defesa],['HP',c.get('CP-0001').stats.vida],['Mana',c.get('CP-0001').stats.mana]]);
+assert.match(client,/characterCombatAttributes\(result\.profile\)/);
+assert.match(client,/expectIdentity&&!profile/);
+assert.match(client,/readBoxReward\(opening\.c,opening\.item,kind,kind===0\)/);
+console.log('Box reward four combat stats and new identity requirement verified.');

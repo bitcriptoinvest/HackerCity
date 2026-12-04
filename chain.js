@@ -741,7 +741,7 @@ body.addEventListener('click',async e=>{
  for(const x of items){const profile=identities.get(x.pubkey.toBase58());if(profile&&profile.rarity!==x.account.data[41])throw Error('Raridade da identidade inconsistente.');}
  out.replaceChildren();
  if(!items.length&&fixedSlot===null){out.textContent='Nenhum equipamento individual adquirido. O equipamento inicial permanece no painel de mineração.';return;}
- if(fixedSlot===null)for(const [i,x] of items.entries()){const d=x.account.data,row=document.createElement('div');row.className='item';const name=document.createElement('span');const profile=identities.get(x.pubkey.toBase58());name.textContent=(profile?profile.name+' · '+profile.id:(d[40]===0?'CyberPunk legado':'Notebook')+' #'+(i+1))+' · '+rarityNames[d[41]];name.style.color=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'][d[41]];const state=document.createElement('strong');state.textContent=d[42]?'Equipado':'Disponível';row.append(name,state);if(profile){const portrait=document.createElement('img');portrait.src=CCCharacterCatalog.sprite(profile.id,0);portrait.alt=profile.name;portrait.width=38;portrait.height=56;portrait.style.objectFit='contain';row.prepend(portrait);const attrs=document.createElement('small');attrs.textContent='HP '+profile.stats.vida+' · ATQ '+profile.stats.ataque+' · DEF '+profile.stats.defesa+' · MANA '+profile.stats.mana;row.append(attrs);}row.title=x.pubkey.toBase58();out.appendChild(row);}
+ if(fixedSlot===null)for(const [i,x] of items.entries()){const d=x.account.data,row=document.createElement('div');row.className='item';const name=document.createElement('span');const profile=identities.get(x.pubkey.toBase58());name.textContent=(profile?profile.name+' · '+profile.id:(d[40]===0?'CyberPunk legado':'Notebook')+' #'+(i+1))+' · '+rarityNames[d[41]];name.style.color=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'][d[41]];const state=document.createElement('strong');state.textContent=d[42]?'Equipado':'Disponível';row.append(name,state);if(profile){const portrait=document.createElement('img');portrait.src=CCCharacterCatalog.sprite(profile.id,0);portrait.alt=profile.name;portrait.width=38;portrait.height=56;portrait.style.objectFit='contain';row.prepend(portrait);const attrs=document.createElement('small');attrs.textContent=characterCombatAttributes(profile).map(([label,value])=>label+' '+value).join(' · ');attrs.style.cssText='display:block;width:100%;color:#eaf7ff;font-weight:700;line-height:1.6';row.append(attrs);}row.title=x.pubkey.toBase58();out.appendChild(row);}
  const free=items.filter(x=>!x.account.data[42]);
  const h=free.filter(x=>x.account.data[40]===0),l=free.filter(x=>x.account.data[40]===1);
  const p=await load(c);if(!p||!out.isConnected)return;const upgraded=await laboratoryMode(c);if(!out.isConnected||connected!==c.owner.toString())return;
@@ -1209,11 +1209,12 @@ async function characterIdentities(c,items){
  }
  return map;
 }
-async function readBoxReward(c,item,kind){
+async function readBoxReward(c,item,kind,expectIdentity=false){
  const received=await c.r.getAccountInfo(item,'confirmed');
  if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Abertura registrada; consulte inventário.');
  const rarity=received.data[41],profile=kind===0?(await characterIdentities(c,[item])).get(item.toBase58()):null;
  if(profile&&profile.rarity!==rarity)throw Error('Raridade da identidade inconsistente.');
+ if(kind===0&&expectIdentity&&!profile)throw Error('Caixa nova já aberta, mas a identidade individual ainda não foi localizada na Devnet. Consulte o inventário e o estoque; não compre outra caixa para corrigir. Item: '+item.toBase58());
  if(profile)return {rarity,name:profile.name+' · '+profile.id,profile};
  return {rarity,name:(kind===0?'CyberPunk':'Notebook')+' '+['Comum','Raro','Épico','Lendário','Mítico'][rarity]};
 }
@@ -1309,6 +1310,7 @@ function paintBoxOpening(ctx, art, seconds, progress, rarity) {
   ctx.restore();
 }
 
+function characterCombatAttributes(profile){const s=profile.stats;return [['Ataque',s.ataque],['Defesa',s.defesa],['HP',s.vida],['Mana',s.mana]];}
 function startBoxPresentation(kind){
  const dialog=document.createElement('dialog');
  dialog.style.cssText='background:#0b1020;color:white;text-align:center;width:min(420px,90vw);border:1px solid #7560bb;border-radius:16px';
@@ -1322,7 +1324,7 @@ function startBoxPresentation(kind){
  status.setAttribute('role','status');status.style.overflowWrap='anywhere';status.hidden=true;
  close.className='action';close.hidden=true;
  const gif=document.createElement('img');gif.hidden=true;gif.style.cssText='width:min(100%,380px);max-height:42vh;object-fit:contain';gif.alt=label;
- const portrait=document.createElement('img');portrait.hidden=true;portrait.style.cssText='max-width:84px;max-height:112px;object-fit:contain;margin:0 auto';portrait.alt='';dialog.append(canvas,gif,portrait,title,status,close);document.body.append(dialog);dialog.showModal();
+ const portrait=document.createElement('img');portrait.hidden=true;portrait.style.cssText='max-width:84px;max-height:112px;object-fit:contain;margin:0 auto';portrait.alt='';const attributes=document.createElement('div');attributes.hidden=true;attributes.style.cssText='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:12px auto;max-width:320px';attributes.style.display='none';dialog.append(canvas,gif,portrait,title,attributes,status,close);document.body.append(dialog);dialog.showModal();
  dialog.oncancel=e=>{if(close.hidden)e.preventDefault()};
  const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
  const start=performance.now();let reward=null,openedAt=null,frame=0,failed=false,rarityArt=null;
@@ -1342,7 +1344,7 @@ function startBoxPresentation(kind){
  close.onclick=()=>dialog.close();dialog.onclose=()=>{cancelAnimationFrame(frame);dialog.remove();if(reward)openPanel('inventory')};
  return {setStatus:message=>{status.textContent=message;status.hidden=false;},onSigning:(active,label)=>{status.textContent=active?'Confirme a abertura na '+(label||'carteira conectada')+'.':'Confirmando transação na Devnet…';status.hidden=false;},finish:(result,error)=>{
   cancelAnimationFrame(frame);
-  if(result){reward=result;failed=true;canvas.hidden=true;gif.hidden=false;gif.alt=result.name;gif.src='assets/caixas/'+(kind===0?'hacker':'notebook')+'-'+['comum','raro','epico','lendario','mitico'][result.rarity]+'.gif';gif.onerror=()=>{gif.hidden=true;};title.textContent='Você ganhou '+result.name+'!';if(result.profile){portrait.src=CCCharacterCatalog.sprite(result.profile.id,0);portrait.alt=result.profile.name;portrait.hidden=false;portrait.style.display='block';}status.hidden=false;status.textContent='Item recebido na equipe.';close.hidden=false;close.textContent='Ir à equipe';close.focus();}
+  if(result){reward=result;failed=true;canvas.hidden=true;gif.hidden=false;gif.alt=result.name;gif.src='assets/caixas/'+(kind===0?'hacker':'notebook')+'-'+['comum','raro','epico','lendario','mitico'][result.rarity]+'.gif';gif.onerror=()=>{gif.hidden=true;};title.textContent='Você ganhou '+result.name+'!';if(result.profile){portrait.src=CCCharacterCatalog.sprite(result.profile.id,0);portrait.alt=result.profile.name;portrait.hidden=false;portrait.style.display='block';for(const [label,value] of characterCombatAttributes(result.profile)){const card=document.createElement('div');card.className='cc-team-stat';const l=document.createElement('small'),v=document.createElement('b');l.textContent=label;v.textContent=String(value);card.append(l,v);attributes.append(card);}attributes.hidden=false;attributes.style.display='grid';}status.hidden=false;status.textContent=kind===0&&!result.profile?'CyberPunk de caixa legada, sem atributos individuais.':'Item recebido na equipe.';close.hidden=false;close.textContent='Ir à equipe';close.focus();}
   else {failed=true;title.textContent='Abertura interrompida';status.hidden=false;status.textContent=error;close.hidden=false;close.textContent='Voltar às caixas';close.focus();}
  }};
 }
@@ -1387,7 +1389,7 @@ async function prepareBoxOpening(receipt,oldKey,kind,scene){
  const request=dexP(c,enc('box-orao'),receipt.toBytes()),item=dexP(c,enc('item'),receipt.toBytes());
  const rr=await c.r.getAccountInfo(receipt,'confirmed');
  if(!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),await disc('account:BoxReceipt'))||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind)throw Error('Recibo inválido.');
- if(rr.data[58]===1)return {c,item,ixs:[]};
+ if(rr.data[58]===1){const existing=await c.r.getAccountInfo(request,'confirmed');if(existing&&(!existing.owner.equals(c.program)||![104,105].includes(existing.data.length)||!equal(existing.data.slice(0,8),await disc('account:BoxOraoRequest'))||!pk(existing.data.slice(8,40)).equals(receipt)))throw Error('Pedido ORAO inválido. Consulte o inventário.');return {c,item,ixs:[],unique:kind===0&&existing?.data.length===105};}
  let ra=await c.r.getAccountInfo(request,'confirmed');
  if(!ra){
   if(!oldKey)throw Error('Pedido de sorteio não localizado.');
@@ -1410,7 +1412,7 @@ async function prepareBoxOpening(receipt,oldKey,kind,scene){
  if(!fulfilled)throw Error('Sorteio ainda pendente. Abra a mesma caixa novamente, sem pagar outra compra.');
  scene.setStatus('Sorteio confirmado. Preparando entrega do item…');
  const unique=kind===0&&ra.data.length===105;
- return {c,item,ixs:[await dexIx(c,unique?'reveal_character_orao':'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys()),...(unique?[meta(characterRegistryKey(c),false,true),meta(characterIdentityKey(c,item),false,true)]:[])])]};
+ return {c,item,unique,ixs:[await dexIx(c,unique?'reveal_character_orao':'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys()),...(unique?[meta(characterRegistryKey(c),false,true),meta(characterIdentityKey(c,item),false,true)]:[])])]};
 
 }
 let boxShelfVersion=0;
@@ -1440,9 +1442,9 @@ body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-reveal]');if(!btn||busy)return;
  const kind=Number(btn.dataset.kind),scene=startBoxPresentation(kind);beginBusy("Abertura de caixa");btn.disabled=true;
  try{
- const {c,item,ixs}=await prepareBoxOpening(pk(btn.dataset.boxReveal),btn.dataset.randomness?pk(btn.dataset.randomness):null,kind,scene);
+ const {c,item,ixs,unique}=await prepareBoxOpening(pk(btn.dataset.boxReveal),btn.dataset.randomness?pk(btn.dataset.randomness):null,kind,scene);
  if(ixs.length)await sbBoxTx(c,ixs,[],undefined,scene.onSigning);
- const reward=await boxDeadline(readBoxReward(c,item,kind),15000,'A abertura foi registrada. Consulte seu inventário.');
+ const reward=await boxDeadline(readBoxReward(c,item,kind,unique),15000,'A abertura foi registrada. Consulte seu inventário.');
  scene.finish(reward);void syncWalletCity();
  }catch(err){scene.finish(null,err.message);}
  finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
@@ -1476,7 +1478,7 @@ body.addEventListener('click',async e=>{
  const opening=await prepareBoxOpening(receipt,null,kind,scene);
  if(!opening.c.owner.equals(c.owner))throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
  if(opening.ixs.length)await sbBoxTx(opening.c,opening.ixs,[],undefined,scene.onSigning);
- const reward=await boxDeadline(readBoxReward(opening.c,opening.item,kind),15000,'Entrega enviada. Consulte o inventário antes de retomar.');
+ const reward=await boxDeadline(readBoxReward(opening.c,opening.item,kind,kind===0),15000,'Entrega enviada. Consulte o inventário antes de retomar.');
  scene.finish(reward);progress('Compra e abertura confirmadas: '+reward.name);
  void syncWalletCity();
  }catch(err){const reason=err.message||String(err);const recovery=signature?'\nCompra confirmada: '+signature+'\nConfira o inventário e, se necessário, retome em Minhas caixas. Não compre novamente.':'';if(scene)scene.finish(null,reason+recovery);const msg=stage+' — '+reason+recovery;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
