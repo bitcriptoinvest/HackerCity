@@ -5,6 +5,10 @@
   "installCommand": "npm install --no-audit --no-fund",
   "rewrites": [
     {
+      "source": "/idlehub",
+      "destination": "/api/idlehub"
+    },
+    {
       "source": "/",
       "has": [
         {

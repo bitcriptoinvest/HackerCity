@@ -2096,6 +2096,52 @@ async function genesisRefresh(force=false){
   out.textContent=!mission?'Aguardando inicialização da missão após upgrade.':c.paused?'Economia pausada. Resgates continuam disponíveis.':!mission.enabled?'Aportes desativados. Resgates continuam disponíveis.':!price?'Cotação Pyth indisponível. Resgates continuam disponíveis.':'Devnet · aporte conjunto SOL + USDI. Confirme a cotação e os valores antes de assinar.';
  }catch(e){if(valid())out.textContent='Consulta indisponível · '+String(e.message||e);}finally{if(version===genesisRefreshVersion)genesisReading=false;}
 }
+
+// IdleHub: public wallet is the canonical player identity. Never send authentication secrets.
+let idlehubReadVersion=0,idlehubNode=null,idlehubLast=0,idlehubReading=false,idlehubOwner=null;
+async function refreshIdleHubMission(force=false){
+ const out=document.getElementById('idlehubMissionStatus'),link=document.getElementById('idlehubVoteLink'),prepare=body.querySelector('[data-idlehub-prepare]');
+ if(!out||!link||!prepare||modal.hidden)return;
+ if(!force&&idlehubNode===out&&idlehubOwner===connected&&(idlehubReading||Date.now()-idlehubLast<15000))return;
+ const version=++idlehubReadVersion,address=connected;
+ idlehubNode=out;idlehubOwner=address;idlehubLast=Date.now();idlehubReading=true;
+ const valid=()=>version===idlehubReadVersion&&out.isConnected&&address===connected&&!modal.hidden;
+ link.hidden=true;link.removeAttribute('href');prepare.hidden=true;
+ try{
+  if(!address){out.textContent='Conecte a carteira.';return;}
+  out.textContent='Consultando missão IdleHub…';
+  const response=await fetch('/api/idlehub-status',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+  if(!response.ok)throw Error('Consulta indisponível.');
+  const state=await response.json();if(!valid())return;
+  if(!state.enabled||typeof state.jogo!=='string'||!/^[-a-z0-9]{1,100}$/.test(state.jogo)){out.textContent='Recompensas aguardando configuração no servidor.';return;}
+  const c=await context(),personal=dexP(c,enc('personal'),c.player.toBytes());
+  const [player,vault]=await c.r.getMultipleAccountsInfo([c.player,personal],'confirmed');if(!valid())return;
+  if(!player){out.textContent='Conclua o cadastro no jogo antes de votar.';return;}
+  if(c.paused){out.textContent='Economia pausada temporariamente.';return;}
+  if(!vault){prepare.hidden=false;out.textContent='Ative seu cofre HC uma única vez para receber os votos.';return;}
+  if(!vault.owner.equals(dexToken())||vault.data.length!==165||!pk(vault.data.slice(0,32)).equals(c.mint)||!pk(vault.data.slice(32,64)).equals(c.config))throw Error('Cofre HC inválido.');
+  const url=new URL('https://idlehub.io/votar/'+state.jogo);url.searchParams.set('jogador',address);
+  link.href=url.href;link.hidden=false;out.textContent='Pronto para votar. A recompensa será creditada após confirmação na Devnet.';
+ }catch{if(valid())out.textContent='Não foi possível consultar a missão. Atualize e tente novamente.';}
+ finally{if(version===idlehubReadVersion)idlehubReading=false;}
+}
+body.addEventListener('click',async e=>{
+ const refresh=e.target.closest('[data-idlehub-refresh]');if(refresh){void refreshIdleHubMission(true);return;}
+ const btn=e.target.closest('[data-idlehub-prepare]');if(!btn||busy)return;
+ const out=document.getElementById('idlehubMissionStatus');if(!out)return;
+ beginBusy('Ativação de cofre IdleHub');btn.disabled=true;
+ try{
+  const c=await context();if(c.paused)throw Error('Economia pausada.');if(!await c.r.getAccountInfo(c.player,'confirmed'))throw Error('Conclua o cadastro antes.');
+  const personal=dexP(c,enc('personal'),c.player.toBytes());
+  if(!await c.r.getAccountInfo(personal,'confirmed')){
+   if(!confirm('Ativar cofre HC para receber recompensas? Apenas aluguel da conta e taxa de rede na Devnet.'))return;
+   await dexTx(c,[await dexIx(c,'initialize_personal',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(c.mint),meta(personal,false,true),meta(dexToken()),meta(sys()),meta(dexRent())])]);
+  }
+ }catch(err){out.textContent=String(err.message||err);return;}
+ finally{busy=false;btn.disabled=false;void refreshIdleHubMission(true);}
+});
+setInterval(()=>void refreshIdleHubMission(),1000);
+
 const genesisAdmin=data.admin[1];data.admin[1]=()=>genesisAdmin()+(isCreator()?'<section class="hc-menu-card"><h2>Operação Gênesis · Devnet</h2><p>Inicialize com a economia pausada. Ative apenas para testes controlados após o upgrade. Desativar aportes não bloqueia resgates.</p><div class="actions"><button class="action" data-genesis-admin="init">INICIALIZAR MISSÃO</button><button class="action" data-genesis-admin="enable">ATIVAR APORTES</button><button class="action" data-genesis-admin="disable">DESATIVAR APORTES</button></div><p id="genesisAdminStatus" role="status">Consulte a missão antes de ativar.</p></section>':'');
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-genesis-refresh],[data-genesis-contribute],[data-genesis-withdraw],[data-genesis-admin]');if(!btn)return;
