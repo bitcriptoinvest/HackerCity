@@ -9,3 +9,15 @@ assert.equal(c.filter(null,'CP-1200').length,1);
 assert.equal(c.get('CP-1200').rarity,4);
 assert.ok(c.characters.every(x=>x.stats.vida>0&&x.stats.critico>0&&x.stats.critico<=100&&x.stats.esquiva<=100));
 console.log('CyberPunk catalogue: 1200 unique IDs, names, stat sets and appearance concepts; distribution verified.');
+
+import {readFileSync} from 'node:fs';
+const statsSource=readFileSync(new URL('../contracts/programs/hc_store/src/character_stats.rs',import.meta.url),'utf8');
+const tuples=Array.from(statsSource.matchAll(/\[(\d+),(\d+),(\d+),(\d+)\],/g),m=>m.slice(1).map(Number));
+assert.equal(tuples.length,1200);
+assert.equal(new Set(tuples.map(x=>x.join(':'))).size,1200);
+for(let i=0;i<1200;i++)assert.deepEqual(tuples[i],[c.characters[i].stats.vida,c.characters[i].stats.ataque,c.characters[i].stats.defesa,c.characters[i].stats.mana]);
+const rs=readFileSync(new URL('../contracts/programs/hc_store/src/lib.rs',import.meta.url),'utf8');
+assert.match(rs,/identity\.mana=mana/);
+assert.match(rs,/reserve_character\(&mut ctx\.accounts\.character_registry\)/);
+assert.match(rs,/request\.to_account_info\(\)\.data_len\(\)==105/);
+console.log('1200 immutable HP/attack/defense/mana tuples match the on-chain table.');

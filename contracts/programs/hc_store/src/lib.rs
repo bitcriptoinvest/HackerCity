@@ -411,9 +411,9 @@ pub mod hc_store {
         let (id,rarity)=issue_character(&mut ctx.accounts.registry,&data[73..137])?;
         let item=&mut ctx.accounts.item;
         item.owner=receipt.owner;item.kind=0;item.rarity=rarity;item.equipped=false;
-        let [hp,attack,defense]=CHARACTER_STATS[id as usize-1];
+        let [hp,attack,defense,mana]=CHARACTER_STATS[id as usize-1];
         let identity=&mut ctx.accounts.identity;
-        identity.item=item.key();identity.id=id;identity.hp=hp;identity.attack=attack;identity.defense=defense;
+        identity.item=item.key();identity.id=id;identity.hp=hp;identity.attack=attack;identity.defense=defense;identity.mana=mana;
         receipt.opened=true;
         Ok(())
     }
@@ -2393,7 +2393,7 @@ include!("character_stats.rs");
 #[account]
 pub struct CharacterRegistry {pub issued:[u8;150],pub pending:u16}
 #[account]
-pub struct CharacterIdentity {pub item:Pubkey,pub id:u16,pub hp:u16,pub attack:u16,pub defense:u16}
+pub struct CharacterIdentity {pub item:Pubkey,pub id:u16,pub hp:u16,pub attack:u16,pub defense:u16,pub mana:u16}
 #[derive(Accounts)]
 pub struct InitializeCharacterRegistry<'info>{
     #[account(mut,address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
@@ -2412,7 +2412,7 @@ pub struct RevealCharacterOrao<'info>{
     #[account(init,payer=owner,space=43,seeds=[b"item",box_receipt.key().as_ref()],bump)] pub item:Account<'info,InventoryItem>,
     pub system_program:Program<'info,System>,
     #[account(mut,seeds=[b"character-registry-v1",config.key().as_ref()],bump)] pub registry:Box<Account<'info,CharacterRegistry>>,
-    #[account(init,payer=owner,space=48,seeds=[b"character-identity-v1",item.key().as_ref()],bump)] pub identity:Account<'info,CharacterIdentity>,
+    #[account(init,payer=owner,space=50,seeds=[b"character-identity-v1",item.key().as_ref()],bump)] pub identity:Account<'info,CharacterIdentity>,
 }
 
 const CHARACTER_ENDS:[usize;6]=[0,500,850,1050,1150,1200];

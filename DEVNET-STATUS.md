@@ -39,3 +39,6 @@ Multiplayer: login e presença integrados; chat global informado funcional pelo 
 
 ## Candidato — resgate Gênesis interno
 - Nova instrução withdraw_genesis_internal reutiliza as contas canônicas de aporte: personal-sol e personal-usdi. Preserva cotas existentes e resgate proporcional sem depender de oráculo ou pausa. ABI legada externa preservada para compatibilidade; interface candidata utiliza apenas resgate interno. Aguardando compilação SBF, upgrade autorizado e teste real antes de promover interface ao main. Resgates externos já executados não são revertidos; jogador pode depositar pelo Exchange.
+
+## Lote inicial de CyberPunks — candidato
+- Registro global de 1.200 IDs exclusivos, reserva de estoque na compra e atribuição na abertura ORAO. Caixas legadas e itens anteriores preservados. Raridades 55/28/12/4/1 enquanto disponíveis; pesos renormalizados se uma raridade acabar. Novos lotes exigem extensão futura do contrato e catálogo. HP, ataque, defesa e mana permanentes, derivados da tabela v1.1, sem regras de batalha PvP nesta entrega. Arte continua usando modelos existentes. Inicializar registro após upgrade; aguardar compilação e validar compras, retomada, cotas e resgate interno antes de promover.
