@@ -1,17 +1,32 @@
 # CyberCity — Devnet (03/12/2026)
 
 ## Evidências verificadas
-- Contrato candidato: commit 523539d00ebef9fc03919c2e160f552ee8e93a62. Build SBF aprovado, 30 testes Rust passaram, nenhum falhou: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47198075829
-- ZIP: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47198075829/artifacts/15769179451 — 318500 bytes; SHA-256 61d746163cb5f713194ab694a8c7b66d379e7e3baf47fa45235a275a6a525a45. Hash do ZIP, não do ELF.
-- Frontend integrado: 523ccc021cf3c5bc7a53b2cc15c8dc81b369594b; publicação Vercel aprovada, testes de identidade, carteiras, equipe, tráfego e Gênesis aprovados no build. Ajustes de câmera, multiplayer e validação ZIP: bd7835bef5e2cca17268eefe70adbd52227feda1; publicação a confirmar.
-- Programa Devnet declarado: 7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP. Nenhum upgrade foi executado nesta entrega.
+- Candidato do contrato: commit 5706a496eccaac2e877b936f4049952bfbf75291, branch fix/mining-collect-personal-hc. Builds #66 e #67 concluídos com sucesso (compilação SBF e testes Rust): https://github.com/bitcriptoinvest/HackerCity/actions/runs/47240796923
+- ZIP autorizado para upgrade: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47240796923/artifacts/15791522441 — 334493 bytes; SHA-256 5747e4df3ac541e946ef9fc30f3fd3823c5d7e0b73b748494b4505b8f5d8dcf9. Hash do ZIP, não do ELF; usar o arquivo original sem recomprimir.
+- Painel administrativo: commit 5d75915d52f1efc46b921737705ac8bb211337c5 atualiza a validação do ZIP e remove o bloqueio anterior. Publicação Production/Ready confirmada pela captura da Vercel apresentada pelo responsável.
+- Programa Devnet declarado: 7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP. Upgrade informado em andamento pelo responsável; assinatura e confirmação on-chain ainda não fornecidas.
+- A interface de coleta única e o contrato candidato estão na branch de correção; ainda não integrados ao main. Não promover a preview antes de integrar a validação atual do ZIP e confirmar o upgrade. A ocultação do campo de HC antigo quando zerado ainda é pendente.
 
 ## Escopo
-Gênesis: aporte conjunto 50/50 em valor USD, cotas resgatáveis, bônus 8–48%, recompensa comunitária +10 pontos percentuais por 30 dias. Interface calcula cotação Pyth e solicita confirmação explícita. PvP fora do escopo atual. Chat global informado funcional pelo responsável.
+Mineração: collect_hc transfere da reserva ao cofre pessoal (saldo principal), cobra 2% sobre a nova produção e incorpora internal_hc já tributado. A operação é atômica no código; testes reais de saldo e falha continuam obrigatórios. Saque externo permanece no Exchange.
+Gênesis: aporte conjunto 50/50 em valor USD, cotas resgatáveis, bônus 8–48%, recompensa comunitária +10 pontos percentuais por 30 dias. Interface calcula cotação Pyth e solicita confirmação explícita.
+Multiplayer: login e presença integrados; chat global informado funcional pelo responsável. Catálogo de 1200 perfis implementado; não confundir perfis com 1200 conjuntos completos de sprites exclusivos. PvP fora do escopo atual. IdleHub depende de aprovação externa.
 
-## Validação restante
-1. Confirmar publicação da versão que aceita o ZIP acima, conferir autoridade, rede, hash, pausar economia e assinar upgrade.
-2. Inicializar Gênesis desativada; executar aportes e resgates controlados, inclusive durante pausa e com oráculo indisponível. Testar acesso administrativo indevido, cotas concorrentes e progresso decrescente.
-3. Testar equipamentos antigos, 24 slots, ferramentas/servidor, VIP, energia, consumíveis, manutenção, mineração, seis rotas DEX, saques, afiliados e recuperação em Brave, Phantom e Solflare.
-4. Testar FPS e sincronização entre dois navegadores; testes de lógica não medem FPS nem comprovam identidade de broadcasts remotos.
-5. Revisar segurança e solvência; não ativar em Mainnet antes da validação econômica e auditoria. IdleHub depende de aprovação externa.
+## Checklist de encerramento
+- [x] Compilar candidato da coleta HC e executar testes Rust.
+- [x] Autorizar ZIP correto no painel administrativo.
+- [ ] Confirmar upgrade por assinatura na Devnet e verificar versão/autoridade.
+- [ ] Integrar contrato e interface de coleta ao main preservando a autorização atual do ZIP; ocultar HC antigo quando zero; incluir teste de regressão da coleta no build.
+- [ ] Testar coleta com saldo antigo e com conta nova; conferir diferença do cofre pessoal e taxa, falta de reserva, cancelamento e tentativa duplicada; confirmar persistência após F5.
+- [ ] Retestar equipamentos antigos, 24 slots, ferramentas/servidor, VIP, energia, consumíveis e manutenção.
+- [ ] Retestar caixas CyberPunk/notebook, ORAO, retomada de sorteios, inventário, afiliados e comissões.
+- [ ] Retestar seis rotas DEX, depósitos e saques, comissões, reserva HC e distribuição.
+- [ ] Inicializar Gênesis desativada e executar aportes/resgates controlados, inclusive pausa, oráculo indisponível, cotas concorrentes e progresso decrescente.
+- [ ] Testar cadastro e recuperação em Brave, Phantom e Solflare.
+- [ ] Testar FPS, sprites, tráfego, chat e sincronização entre dois navegadores; testes de lógica não comprovam FPS ou identidade remota.
+- [ ] Revisar segurança, solvência, limites e documentação; registrar evidências finais. Mainnet depende de revisão independente e validação econômica.
+
+## Dependências externas e escopo futuro
+- IdleHub: aguardar aprovação externa e validar webhook assinado, proteção contra repetição e recompensa.
+- PvP: adiado; não bloqueia a conclusão do escopo atual de Devnet.
+- Não ativar Mainnet antes de atender MAINNET-CHECKLIST.md.
