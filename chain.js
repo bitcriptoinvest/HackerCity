@@ -2000,14 +2000,27 @@ function genesisPaintActive(activeUsd){
 }
 // Read and validate canonical mission and owner position; absence means not initialized.
 const genesisPositionKey=c=>dexP(c,enc('genesis-position-v2'),genesisMissionKey(c).toBytes(),c.owner.toBytes());
+const genesisPrincipalKey=c=>dexP(c,enc('genesis-principal-v3'),c.player.toBytes());
+const genesisPrincipalUsdiKey=c=>dexP(c,enc('genesis-usdi-v3'),genesisPrincipalKey(c).toBytes());
 async function genesisRead(c){
- const [m,p]=await c.r.getMultipleAccountsInfo([genesisMissionKey(c),genesisPositionKey(c)],'confirmed');
+ const [m,p,g]=await c.r.getMultipleAccountsInfo([genesisMissionKey(c),genesisPositionKey(c),genesisPrincipalKey(c)],'confirmed');
  let mission=null,position=null;
  if(m){const d=m.data;if(!m.owner.equals(c.program)||d.length!==49||d[8]>1||!equal(d.slice(0,8),await disc('account:GenesisLiquidity')))throw Error('Conta da missão incompatível.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);
  mission={enabled:!!d[8],total:v.getBigUint64(9,true),community:v.getBigUint64(17,true),active:v.getBigUint64(25,true),contributors:v.getBigUint64(33,true),rewardStart:v.getBigInt64(41,true)};
  if(mission.community>mission.total)throw Error('Cotas inválidas.');}
  if(p){const d=p.data;if(!mission||!p.owner.equals(c.program)||d.length!==56||!equal(d.slice(0,8),await disc('account:GenesisPosition'))||!pk(d.slice(8,40)).equals(c.owner))throw Error('Posição inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);position={shares:v.getBigUint64(40,true),active:v.getBigUint64(48,true)};if(position.shares>mission.community||position.active>mission.active)throw Error('Posição inconsistente.');}
- return {mission,position};
+ let principal=null;
+ if(g){const d=g.data;if(!mission||!g.owner.equals(c.program)||d.length!==64||!equal(d.slice(0,8),await disc('account:GenesisPrincipal'))||!pk(d.slice(8,40)).equals(c.owner))throw Error('Reserva protegida inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);principal={sol:v.getBigUint64(40,true),usdi:v.getBigUint64(48,true),active:v.getBigUint64(56,true)};if(principal.active>mission.active||mission.community!==0n||position?.shares>0n)throw Error('Posição incompatível.');}
+ return {mission,position,principal};
+}
+function genesisPrincipalQuote(raw,p){
+ const pct=dexUnits(raw.trim().replace(',','.'),2);if(pct>10000n)throw Error('Informe entre 0,01% e 100%.');
+ const sol=p.sol*pct/10000n,usdi=p.usdi*pct/10000n;if(!sol&&!usdi)throw Error('Percentual abaixo da precisão.');return {pct,sol,usdi};
+}
+function genesisPrincipalBounds(usdi,funds){
+ // 0.5% maximum move in either direction, never above available balance.
+ const delta=(usdi*50n+9999n)/10000n,min=usdi>delta?usdi-delta:1n,max=usdi+delta<funds?usdi+delta:funds;
+ if(max<usdi||max>18446744073709551615n)throw Error('Saldo USDI insuficiente.');return {min,max};
 }
 function genesisWithdrawQuote(shares,total,sol,usdi){
  if(shares<=0n||total<=0n||shares>total||sol<0n||usdi<0n)throw Error('Cotas inválidas.');
@@ -2026,6 +2039,9 @@ function genesisAta(c,p){const program=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNs
 function genesisAtaIx(c,p,a){return new solanaWeb3.TransactionInstruction({programId:a.program,keys:[meta(c.owner,true,true),meta(a.key,false,true),meta(c.owner),meta(p.mint),meta(sys()),meta(dexToken())],data:Uint8Array.of(1)});}
 function genesisChangeKeys(c,p,a,lab){return [meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(lab),meta(bonusKey(c),false,true),meta(cycleKey(c),false,true),meta(genesisMissionKey(c),false,true),meta(genesisPositionKey(c),false,true),meta(p.sol,false,true),meta(p.usdi),meta(p.mint),meta(p.token,false,true),meta(a.key,false,true),meta(dexSolUsdFeed()),meta(dexToken()),meta(sys())];}
 function genesisInternalKeys(c,p,lab){return [meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(lab),meta(bonusKey(c),false,true),meta(cycleKey(c),false,true),meta(genesisMissionKey(c),false,true),meta(genesisPositionKey(c),false,true),meta(p.sol,false,true),meta(p.usdi),meta(p.mint),meta(p.token,false,true),meta(dexP(c,enc('personal-sol'),c.player.toBytes()),false,true),meta(p.personal,false,true),meta(dexSolUsdFeed()),meta(dexToken()),meta(sys())];}
+function genesisCreatorMigrationKeys(c,p){return [meta(c.owner,true,true),meta(c.config),meta(c.player),meta(genesisMissionKey(c),false,true),meta(genesisPositionKey(c),false,true),meta(p.usdi),meta(p.mint),meta(genesisPrincipalKey(c),false,true),meta(genesisPrincipalUsdiKey(c),false,true),meta(p.sol,false,true),meta(p.token,false,true),meta(dexToken()),meta(sys())];}
+function genesisPrincipalInitKeys(c,p){return [meta(c.owner,true,true),meta(c.config),meta(c.player),meta(genesisMissionKey(c)),meta(p.usdi),meta(p.mint),meta(genesisPrincipalKey(c),false,true),meta(genesisPrincipalUsdiKey(c),false,true),meta(dexToken()),meta(sys())];}
+function genesisPrincipalKeys(c,p,lab){return [meta(c.owner,true,true),meta(c.config),meta(c.player,false,true),meta(lab),meta(bonusKey(c),false,true),meta(cycleKey(c),false,true),meta(genesisMissionKey(c),false,true),meta(genesisPrincipalKey(c),false,true),meta(p.usdi),meta(p.mint),meta(genesisPrincipalUsdiKey(c),false,true),meta(dexP(c,enc('personal-sol'),c.player.toBytes()),false,true),meta(p.personal,false,true),meta(dexSolUsdFeed()),meta(dexToken()),meta(sys())];}
 async function genesisFundingBalances(c,p){
  return Promise.all([dexInternal(c,2,null),dexInternal(c,1,p)]);
 }
@@ -2046,7 +2062,7 @@ function genesisPaintPair(){
  if(!s.mission)return say('Missão ainda não inicializada.');
  if(s.paused)return say('Economia pausada. Despause no painel administrativo.');
  if(!s.mission.enabled)return say('Aportes desativados. Ative no painel administrativo.');
- if(s.upgradePending)return say('Novos aportes temporariamente indisponíveis até o upgrade e a migração Gênesis.');
+ if(s.mission.community>0n)return say('Aportes protegidos bloqueados até a regularização das posições antigas.');
  if(!s.price)return say('Cotação SOL/USD indisponível: '+(s.priceError||'aguarde e atualize a missão.'));
  if(!funds)return say('Não foi possível validar o saldo interno. '+(s.balanceError||'Atualize a missão.'));
  if(!input.value.trim())return say('Informe a quantidade de SOL para calcular o USDI correspondente.');
@@ -2064,8 +2080,14 @@ function genesisPaintPair(){
 function genesisPaintWithdrawal(){
  const input=document.getElementById('genesisWithdrawAmount'),out=document.getElementById('genesisWithdrawQuote'),btn=body.querySelector('[data-genesis-withdraw]');
  if(!input||!out||!btn)return;btn.disabled=true;out.textContent='—';
- const s=genesisReserves;if(busy||!s||s.address!==connected||!s.position?.shares||!s.mission)return;
- try{const shares=genesisPercentShares(input.value,s.position.shares),[sol,usdi]=genesisWithdrawQuote(shares,s.mission.total,...s.reserves);out.textContent=dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI';btn.disabled=false;}catch{}
+ const s=genesisReserves;if(busy||!s||s.address!==connected||!s.mission)return;
+ try{
+  let sol,usdi;
+  if(s.principal&&(s.principal.sol>0n||s.principal.usdi>0n)){({sol,usdi}=genesisPrincipalQuote(input.value,s.principal));}
+  else if(s.position?.shares){const shares=genesisPercentShares(input.value,s.position.shares);[sol,usdi]=genesisWithdrawQuote(shares,s.mission.total,...s.reserves);}
+  else return;
+  out.textContent=dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI';btn.disabled=false;
+ }catch{}
 }
 body.addEventListener('input',e=>{if(e.target.id==='genesisAmount')genesisPaintPair();if(e.target.id==='genesisWithdrawAmount')genesisPaintWithdrawal();});
 async function genesisRefresh(force=false){
@@ -2078,22 +2100,23 @@ async function genesisRefresh(force=false){
  try{
   const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
   const pool=await dexPool(c,1),[reserves,state]=await Promise.all([dexRes(c,pool),genesisRead(c)]);if(!valid())return;
-  const {mission,position}=state;
-  show('genesisPool','Saldo do pool: '+dexFmt(reserves[0],2)+' SOL / '+amount(reserves[1])+' USDI. Inclui reservas externas à missão.');
+  const {mission,position,principal}=state;
+  show('genesisPool',mission?.community>0n?'Posições antigas: reserva compartilhada de '+dexFmt(reserves[0],2)+' SOL / '+amount(reserves[1])+' USDI. Regularização necessária.':'Reserva protegida individual, separada da Exchange.');
+  show('genesisPrincipalBalance',principal?dexFmt(principal.sol,2)+' SOL + '+amount(principal.usdi)+' USDI':position?.shares?'Posição legada · requer regularização':'0 SOL + 0 USDI');
   if(mission){
     genesisPaintActive(mission.active);show('genesisDonors',mission.contributors.toString());
-    show('genesisSol',mission.community>0n?dexFmt(reserves[0]*mission.community/mission.total,2)+' SOL':'0 SOL');
-    show('genesisMyLiquidity','US$ '+genesisUsdText(position?.active||0n));
-    show('genesisMyBonus','+'+genesisTierBps(position?.active||0n)/100+'% de mineração');
+    show('genesisSol',mission.community>0n?dexFmt(reserves[0]*mission.community/mission.total,2)+' SOL (legado)':'Reservas individuais');
+    show('genesisMyLiquidity','US$ '+genesisUsdText(principal?.active||position?.active||0n));
+    show('genesisMyBonus','+'+genesisTierBps(principal?.active||position?.active||0n)/100+'% de mineração');
     const start=Number(mission.rewardStart),end=start+2592000,now=Math.floor(Date.now()/1000);
     show('genesisRewardStatus',start===0?'BLOQUEADO':now<end?'ATIVO ATÉ '+new Date(end*1000).toLocaleDateString('pt-BR'):'ENCERRADO');
     show('genesisRewardInfo',start===0?'A recompensa começa na primeira conquista da meta.':now<end?'Bônus comunitário de mineração de HC ativo para todos os jogadores.':'O período único de 30 dias terminou.');
   }
   let price=null,balances=null,priceError='',balanceError='';try{price=await dexSolUsd(c);}catch(e){priceError=String(e.message||e);}try{balances=await genesisFundingBalances(c,pool);}catch(e){balanceError=String(e.message||e);}if(!valid())return;
-  genesisReserves={address,price,reserves,mission,position,balances,paused:c.paused,priceError,balanceError,upgradePending:true,canDeposit:false};
-  const withdrawal=document.getElementById('genesisWithdrawAmount');if(withdrawal)withdrawal.disabled=!position?.shares;
+  genesisReserves={address,price,reserves,mission,position,principal,balances,paused:c.paused,priceError,balanceError,canDeposit:!!(mission?.enabled&&!c.paused&&price&&mission.community===0n&&mission.total===0n)};
+  const withdrawal=document.getElementById('genesisWithdrawAmount');if(withdrawal)withdrawal.disabled=!(position?.shares||principal?.sol||principal?.usdi);
   genesisPaintPair();genesisPaintWithdrawal();
-  out.textContent=!mission?'Aguardando inicialização da missão após upgrade.':c.paused?'Economia pausada. Resgates continuam disponíveis.':!mission.enabled?'Aportes desativados. Resgates continuam disponíveis.':!price?'Cotação Pyth indisponível. Resgates continuam disponíveis.':'Devnet · aporte conjunto SOL + USDI. Confirme a cotação e os valores antes de assinar.';
+  out.textContent=!mission?'Aguardando inicialização da missão após upgrade.':c.paused?'Economia pausada. Resgates continuam disponíveis.':!mission.enabled?'Aportes desativados. Resgates continuam disponíveis.':!price?'Cotação Pyth indisponível. Resgates continuam disponíveis.':mission.community>0n?'Aportes protegidos bloqueados até regularização das posições legadas.':'Devnet · reserva protegida. Confirme os limites de cotação antes de assinar.';
  }catch(e){if(valid())out.textContent='Consulta indisponível · '+String(e.message||e);}finally{if(version===genesisRefreshVersion)genesisReading=false;}
 }
 
@@ -2142,7 +2165,7 @@ body.addEventListener('click',async e=>{
 });
 setInterval(()=>void refreshIdleHubMission(),1000);
 
-const genesisAdmin=data.admin[1];data.admin[1]=()=>genesisAdmin()+(isCreator()?'<section class="hc-menu-card"><h2>Operação Gênesis · Devnet</h2><p>Inicialize com a economia pausada. Ative apenas para testes controlados após o upgrade. Desativar aportes não bloqueia resgates.</p><div class="actions"><button class="action" data-genesis-admin="init">INICIALIZAR MISSÃO</button><button class="action" data-genesis-admin="enable">ATIVAR APORTES</button><button class="action" data-genesis-admin="disable">DESATIVAR APORTES</button></div><p id="genesisAdminStatus" role="status">Consulte a missão antes de ativar.</p></section>':'');
+const genesisAdmin=data.admin[1];data.admin[1]=()=>genesisAdmin()+(isCreator()?'<section class="hc-menu-card"><h2>Operação Gênesis · Devnet</h2><p>Inicialize com a economia pausada. Ative apenas para testes controlados após o upgrade. Desativar aportes não bloqueia resgates.</p><div class="actions"><button class="action" data-genesis-admin="init">INICIALIZAR MISSÃO</button><button class="action" data-genesis-admin="enable">ATIVAR APORTES</button><button class="action" data-genesis-admin="disable">DESATIVAR APORTES</button><button class="action" data-genesis-admin="migrate">MIGRAR APORTE AUDITADO (2 SOL)</button></div><p id="genesisAdminStatus" role="status">Consulte a missão antes de ativar.</p></section>':'');
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-genesis-refresh],[data-genesis-contribute],[data-genesis-withdraw],[data-genesis-admin]');if(!btn)return;
  if(btn.hasAttribute('data-genesis-refresh')){void genesisRefresh(true);return;}if(busy||btn.disabled)return;
@@ -2163,6 +2186,14 @@ body.addEventListener('click',async e=>{
     if(mission)throw Error('Missão já inicializada.');if(!c.paused)throw Error('Pause a economia primeiro.');
     if(!confirm('Inicializar Operação Gênesis desativada na Devnet? Taxa e aluguel de conta em SOL Devnet.'))throw Error('Cancelado.');
     signature=await dexTx(c,[await dexIx(c,'initialize_genesis_liquidity',[meta(c.owner,true,true),meta(c.config),meta(dexP(c,enc('genesis-mission'),c.config.toBytes())),meta(key,false,true),meta(sys())])]);
+   }else if(action==='migrate'){
+    if(!c.paused||!mission||mission.enabled)throw Error('Pause a economia e desative aportes antes de migrar.');
+    const {mission:m,position:old,principal}=await genesisRead(c);
+    if(principal||m?.contributors!==1n||m.community!==265335495n||old?.shares!==265335495n||m.active!==265346552n||old.active!==265346552n)throw Error('Posição mudou desde a auditoria. Não migrar sem nova reconciliação.');
+    const p=await dexPool(c,1),[sol,usdi]=await dexRes(c,p);
+    if(sol<2000000000n||usdi<132673276n)throw Error('Reserva insuficiente. Não migrar sem recomposição.');
+    if(!confirm('DEVNET: migrar sua posição antiga integralmente para a reserva protegida de 2 SOL + 132,673276 USDI? O bônus e a base de aporte são preservados. Esta instrução retira essas quantidades do pool compartilhado e encerra as cotas antigas. Taxa e aluguel adicionais.'))throw Error('Cancelado.');
+    signature=await dexTx(c,[await dexIx(c,'migrate_genesis_creator_principal',genesisCreatorMigrationKeys(c,p))]);
    }else{
     if(!mission)throw Error('Inicialize a missão primeiro.');
     const enable=action==='enable';if(!confirm(enable?'Ativar somente para testes controlados na Devnet? Resgates serão possíveis sem bloqueio; não use fundos reais.':'Desativar novos aportes? Resgates continuarão disponíveis.'))throw Error('Cancelado.');
@@ -2172,7 +2203,7 @@ body.addEventListener('click',async e=>{
    if(!mission)throw Error('Missão não inicializada.');
    const deposit=btn.hasAttribute('data-genesis-contribute'),p=await dexPool(c,1);
    if(deposit&&(!mission.enabled||c.paused))throw Error('Aportes desativados.');
-   if(deposit)throw Error('Novos aportes temporariamente bloqueados até concluir a migração Gênesis.');
+   if(deposit&&(mission.community!==0n||mission.total!==0n))throw Error('Regularize as posições legadas antes de novos aportes.');
    // Require the existing player and mining accounts for withdrawals; never ask for new accounts to redeem.
    const lab=deposit?await ensureLaboratories(c):laboratoryKey(c);
    if(deposit)await ensureCycle(c,lab);
@@ -2180,22 +2211,23 @@ body.addEventListener('click',async e=>{
    const ixs=[];
    if(deposit){
     const sol=dexUnits(requestedSol.trim().replace(',','.'),9),funds=await genesisFundingBalances(c,p),price=await dexSolUsd(c),usdi=genesisRequiredUsdi(sol,price);
-    // Requote before confirmation: the wallet has not signed and no deposit has been sent.
-    // Never submit an old quote or relax the contract's exact 50/50 check.
     const quoteChanged=requestedUsdi!==amount(usdi);
     const shownUsdi=document.getElementById('genesisUsdiAmount'),shownTotal=document.getElementById('genesisDepositTotal');
     if(shownUsdi)shownUsdi.value=amount(usdi);if(shownTotal)shownTotal.textContent='US$ '+genesisUsdText(usdi*2n);
-    const shares=genesisDepositShares(sol,usdi,price,reserves,fresh.mission);
+    if(fresh.mission.community!==0n||fresh.mission.total!==0n)throw Error('Regularize as posições legadas antes de novos aportes.');
     if(funds[0]<sol||funds[1]<usdi)throw Error('Saldo SOL ou USDI insuficiente no jogo.');
-    if(!confirm((quoteChanged?'Cotação atualizada. Confira os novos valores.\n\n':'')+'DEVNET: aplicar '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI (US$ '+genesisUsdText(usdi*2n)+') do saldo do jogo? A retirada é proporcional aos ativos do pool, sem garantia de valor original. Taxas de rede e eventual aluguel adicionais.'))throw Error('Cancelado.');
-    // Check once more after the confirmation dialog, before asking the wallet to sign.
-    const latestPrice=await dexSolUsd(c);if(genesisRequiredUsdi(sol,latestPrice)!==usdi)throw Error('A cotação SOL/USD mudou durante a confirmação. Nenhum aporte foi enviado. Confira a cotação atualizada e confirme novamente.');
-    if(!fresh.position)ixs.push(await dexIx(c,'initialize_genesis_position',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(key),meta(genesisPositionKey(c),false,true),meta(sys())]));
-    ixs.push(await dexIx(c,'deposit_genesis_internal',genesisInternalKeys(c,p,lab),[...dexU64(sol),...dexU64(usdi),...dexU64(shares)]));
+    const {min,max}=genesisPrincipalBounds(usdi,funds[1]);
+    if(!confirm((quoteChanged?'Cotação atualizada. Confira os novos valores.\n\n':'')+'DEVNET: aplicar '+dexFmt(sol,2)+' SOL + aproximadamente '+amount(usdi)+' USDI. Autoriza USDI entre '+amount(min)+' e '+amount(max)+' (variação máxima de 0,5%). O valor efetivamente depositado em cada moeda fica protegido. Taxas de rede e eventual aluguel adicionais.'))throw Error('Cancelado.');
+    if(!fresh.principal)ixs.push(await dexIx(c,'initialize_genesis_principal',genesisPrincipalInitKeys(c,p)));
+    ixs.push(await dexIx(c,'deposit_genesis_principal',genesisPrincipalKeys(c,p,lab),[...dexU64(sol),...dexU64(min),...dexU64(max)]));
+   }else if(fresh.principal&&(fresh.principal.sol>0n||fresh.principal.usdi>0n)){
+    const {pct,sol,usdi}=genesisPrincipalQuote(requestedPct,fresh.principal);
+    if(!confirm('DEVNET: resgatar '+requestedPct+'% do principal protegido: '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para o saldo interno do jogo? O bônus individual será recalculado.'))throw Error('Cancelado.');
+    ixs.push(await dexIx(c,'withdraw_genesis_principal',genesisPrincipalKeys(c,p,lab),[Number(pct&255n),Number(pct>>8n),...dexU64(sol),...dexU64(usdi)]));
    }else{
     if(!fresh.position?.shares)throw Error('Nenhuma posição ativa.');
     const shares=genesisPercentShares(requestedPct,fresh.position.shares),[sol,usdi]=genesisWithdrawQuote(shares,fresh.mission.total,...reserves);
-    if(!confirm('DEVNET: retirar '+requestedPct+'% da posição, no mínimo '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para o saldo interno do jogo? O bônus individual será recalculado.'))throw Error('Cancelado.');
+    if(!confirm('ATENÇÃO: posição legada. Este resgate proporcional não restitui necessariamente o principal original. Confira a regularização antes de prosseguir. Resgatar '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para o saldo interno?'))throw Error('Cancelado.');
     ixs.push(await dexIx(c,'withdraw_genesis_internal',genesisInternalKeys(c,p,lab),[...dexU64(shares),...dexU64(sol),...dexU64(usdi)]));
    }
    signature=await dexTx(c,ixs);

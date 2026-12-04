@@ -48,7 +48,6 @@ check(null,/Consultando missão/);
 check({...ready,mission:null},/não inicializada/);
 check({...ready,paused:true},/Economia pausada/);
 check({...ready,mission:{enabled:false}},/Aportes desativados/);
-check({...ready,upgradePending:true,canDeposit:false},/Novos aportes temporariamente indisponíveis/);
 check({...ready,price:null,priceError:'Oráculo desatualizado'},/Oráculo desatualizado/);
 check({...ready,balances:null,balanceError:'Cofre SOL inválido'},/Cofre SOL inválido/);
 check({...ready,balances:[0n,0n]},/Falta no saldo interno/);
@@ -58,7 +57,7 @@ els.genesisAmount.value='-1';check(ready,/Quantidade inválida/);
 els.genesisAmount.value='0,1';check(ready,/Aporte disponível/,false);assert.equal(els.genesisUsdiAmount.value,'15000000');
 pctx.busy=true;check(ready,/Outra operação/);pctx.busy=false;
 check({...ready,address:'other'},/Consultando missão/);
-console.log('Genesis contribution gate: 14 cases approved, including upgrade lock.');
+console.log('Genesis contribution gate: 13 cases approved.');
 
 // Existing position must accept further deposits without creating a second position.
 // Fixtures use a constant oracle quote and no swaps between deposits.
@@ -75,7 +74,7 @@ assert.equal(position2,90000000n);
 assert.equal(mission2.community,90000000n);
 assert.deepEqual(Array.from(ctx.genesisWithdrawQuote(position2,mission2.total,...reserves2)),[position2*reserves2[0]/mission2.total,position2*reserves2[1]/mission2.total]);
 const handler=s.slice(s.indexOf("const genesisAdmin=data.admin"),s.indexOf("setInterval(()=>void genesisRefresh()",s.indexOf("const genesisAdmin=data.admin")));
-assert.match(handler,/if\(!fresh\.position\)ixs\.push/);
+assert.match(handler,/if\(!fresh\.principal\)ixs\.push/);
 assert.match(handler,/quoteChanged\?'Cotação atualizada/);
 assert.match(handler,/resultOut\.textContent=String\(err\.message\|\|err\)/);
 assert.doesNotMatch(handler,/if\(requestedUsdi!==amount\(usdi\)\)throw/);
@@ -102,12 +101,24 @@ assert.match(s,/const version=\+\+genesisRefreshVersion/);
 assert.match(s,/valid=\(\)=>version===genesisRefreshVersion/);
 assert.match(handler,/\+\+genesisRefreshVersion;genesisReading=false;genesisReserves=null/);
 assert.match(handler,/btn\.disabled=true;await genesisRefresh\(true\);void syncWalletCity\(\)/);
-assert.match(handler,/const latestPrice=await dexSolUsd\(c\);if\(genesisRequiredUsdi\(sol,latestPrice\)!==usdi\)throw/);
+assert.match(handler,/genesisPrincipalBounds\(usdi,funds\[1\]\)/);
 assert.equal(ctx.genesisRequiredUsdi(100000000n,150010000n),15001000n);
 console.log('Genesis post-operation refresh, stale-response invalidation and pre-sign quote guard verified.');
 
-assert.match(s,/upgradePending:true,canDeposit:false/);
-assert.match(handler,/if\(deposit\)throw Error\('Novos aportes temporariamente bloqueados/);
+const pc=vm.createContext({});vm.runInContext(s.slice(u,v)+s.slice(s.indexOf('function genesisPrincipalQuote('),s.indexOf('function genesisWithdrawQuote(')),pc);
+const principal={sol:2000000000n,usdi:252153190n,active:504306380n};
+const half=pc.genesisPrincipalQuote('50',principal);assert.equal(half.sol,1000000000n);assert.equal(half.usdi,126076595n);
+const full=pc.genesisPrincipalQuote('100',principal);assert.equal(full.sol,principal.sol);assert.equal(full.usdi,principal.usdi);
+assert.throws(()=>pc.genesisPrincipalQuote('101',principal));
+const bounds=pc.genesisPrincipalBounds(15000000n,20000000n);assert.equal(bounds.min,14925000n);assert.equal(bounds.max,15075000n);
+assert.match(handler,/deposit_genesis_principal/);assert.match(handler,/withdraw_genesis_principal/);assert.match(handler,/fresh\.mission\.community!==0n/);
+console.log('Genesis protected principal: exact full/partial return, bounded quote and legacy gate verified.');
+
+assert.match(handler,/migrate_genesis_creator_principal/);
+assert.match(handler,/m\.community!==265335495n/);
+assert.match(r,/fn genesis_creator_migration_amount/);
+assert.match(r,/Ok\(\(2_000_000_000,132_673_276\)\)/);
+console.log('Genesis audited creator migration: exact snapshot and dedicated instruction checked.');
+
 assert.match(s,/zip\.size!==356717/);
 assert.match(s,/e82ce490278f4b767cea6a8e62fc1ebc3232953a642653e0b23f52f6ae1dc5b6/);
-console.log('Audited upgrade ZIP and temporary deposit lock verified.');
