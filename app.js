@@ -78,7 +78,19 @@ const edges=[];function chain(...ids){for(let i=1;i<ids.length;i++)edges.push([i
 const destinations={market:24,shop:32,lab:26,servers:26,crypto:28,profile:30,team:30,inventory:34,hq:0,missions:38,properties:42,ranking:22,arena:30};
 function distance(a,b){return Math.hypot((a[0]-b[0])*1416/864,a[1]-b[1]);}
 function nearest(p){return nodes.reduce((best,n,i)=>distance(p,n)<distance(p,nodes[best])?i:best,0);}
-function route(start,end){let d=nodes.map(()=>Infinity),prev=[],todo=new Set(nodes.map((_,i)=>i));d[start]=0;while(todo.size){let u=[...todo].reduce((a,b)=>d[a]<d[b]?a:b);todo.delete(u);if(u===end)break;for(let [a,b] of edges){let v=a===u?b:b===u?a:-1;if(!todo.has(v))continue;let nd=d[u]+distance(nodes[u],nodes[v]);if(nd<d[v]){d[v]=nd;prev[v]=u;}}}let out=[end];while(out[0]!==start){if(prev[out[0]]===undefined)return [];out.unshift(prev[out[0]]);}return out.map(i=>nodes[i]);}
+// Sparse adjacency and binary heap A*: only existing, explicitly traced sidewalks are traversable.
+const walkAdj=Array.from({length:nodes.length},()=>[]);
+for(const [u,v] of edges){const w=distance(nodes[u],nodes[v]);walkAdj[u].push([v,w]);walkAdj[v].push([u,w]);}
+function route(start,end){
+ if(!Number.isInteger(start)||!Number.isInteger(end)||!nodes[start]||!nodes[end])return [];
+ const g=new Float64Array(nodes.length).fill(Infinity),prev=new Int32Array(nodes.length).fill(-1),heap=[];
+ function push(item){let i=heap.length;heap.push(item);while(i){const p=(i-1)>>1;if(heap[p][0]<=item[0])break;heap[i]=heap[p];i=p;}heap[i]=item;}
+ function pop(){const first=heap[0],last=heap.pop();if(heap.length){let i=0;while(i*2+1<heap.length){let j=i*2+1;if(j+1<heap.length&&heap[j+1][0]<heap[j][0])j++;if(heap[j][0]>=last[0])break;heap[i]=heap[j];i=j;}heap[i]=last;}return first;}
+ g[start]=0;push([distance(nodes[start],nodes[end]),start,0]);
+ while(heap.length){const [,u,cost]=pop();if(cost!==g[u])continue;if(u===end){const path=[];for(let v=end;v!==-1;v=prev[v])path.push(nodes[v]);return path.reverse();}
+ for(const [v,w] of walkAdj[u]){const next=cost+w;if(next<g[v]){g[v]=next;prev[v]=u;push([next+distance(nodes[v],nodes[end]),v,next]);}}}
+ return [];
+}
 const actors=[];let selected=null;const city=$('city'),vp=$('viewport');let zoom=1,camX=0,camY=0,following=false;
 function cameraBounds(vw,vh,z,x,y){const w=Math.max(vw,1600)*z,h=w*864/1416;return {w,h,x:Math.min(0,Math.max(vw-w,x)),y:Math.min(0,Math.max(vh-h,y))};}
 function camera(vw=vp.clientWidth,vh=vp.clientHeight){const b=cameraBounds(vw,vh,zoom,camX,camY);camX=b.x;camY=b.y;for(const [key,value] of [['left',camX],['top',camY],['width',b.w]]){const px=value+'px';if(city.style[key]!==px)city.style[key]=px;}}
