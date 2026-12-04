@@ -36,3 +36,8 @@ Multiplayer: login e presença integrados; chat global informado funcional pelo 
 - IdleHub: aguardar aprovação externa e validar webhook assinado, proteção contra repetição e recompensa.
 - PvP: adiado; não bloqueia a conclusão do escopo atual de Devnet.
 - Não ativar Mainnet antes de atender MAINNET-CHECKLIST.md.
+
+## Upgrade consolidado autorizado — 04/12/2026
+- Candidato 6dfce84da617da6394723a82643dc579df037c11: execução 47277350781 concluída, SBF e ELF SBPFv3 aprovados; 33 testes Rust passaram, 0 falhas. Preview Vercel READY.
+- ZIP oficial: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47277350781/artifacts/15813917091 — 339322 bytes; SHA-256 d054a4cfcc17a57e3ba33edb20a0a577d2f0f5edd1b71747765c9dab2c8842c4. Painel main autoriza este arquivo exclusivamente, preservando a interface de produção anterior até confirmação do upgrade.
+- Pendente: publicação do painel, upgrade assinado, validação de versão/autoridade, promoção da interface candidata preservando a autorização, inicialização do registro, testes reais de abertura/identidade/equipamento e aportes/resgates internos. Não usar a Mainnet. Arte individual e PvP ainda não implementados.
