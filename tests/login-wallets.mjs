@@ -20,3 +20,18 @@ for(const [kind,format] of [['brave','v0'],['phantom','legacy'],['solflare','leg
 assert.throws(()=>ctx.loginSignatureId({signatures:[new Uint8Array(64)]}));
 assert.throws(()=>ctx.loginSignatureId({signature:new Uint8Array(2),serializeMessage(){}}));
 console.log('Login wallet format and signature tests passed (Brave, Phantom, Solflare).');
+
+const preflight=source.slice(source.indexOf('async function loginRead('),source.indexOf('async function loginPlan('));
+const readCtx=vm.createContext({boxDeadline:p=>p,setTimeout:fn=>fn()});
+vm.runInContext(preflight,readCtx);
+let calls=0;
+assert.equal(await readCtx.loginRead(async()=>{if(++calls===1)throw Error('RPC timeout');return 'ok';},'Consulta',()=>true),'ok');
+assert.equal(calls,2);
+calls=0;
+await assert.rejects(readCtx.loginRead(async()=>{calls++;throw Error('Configuração oficial inválida.');},'Consulta',()=>true),/inválida/);
+assert.equal(calls,1);
+calls=0;
+await assert.rejects(readCtx.loginRead(async()=>{calls++;throw Error('RPC timeout');},'Consulta',()=>true),/indisponível/);
+assert.equal(calls,2);
+await assert.rejects(readCtx.loginRead(async()=>{throw Error('Unexpected read');},'Consulta',()=>false),/Carteira alterada/);
+console.log('Login preflight retry tests passed');
