@@ -52,3 +52,9 @@ assert.match(client,/characterCombatAttributes\(result\.profile\)/);
 assert.match(client,/expectIdentity&&!profile/);
 assert.match(client,/readBoxReward\(opening\.c,opening\.item,kind,kind===0\)/);
 console.log('Box reward four combat stats and new identity requirement verified.');
+
+const visual=c.characters.map(x=>x.appearance.visual);
+assert.equal(new Set(visual.map(v=>JSON.stringify([v.face,v.hair,v.outfit%10]))).size,1200);
+for(const [k,n] of [['face',12],['hair',10],['outfit',20],['accessory',12],['implant',8]])assert.equal(new Set(visual.map(v=>v[k])).size,n);
+assert.equal(new Set(visual.map(v=>v.model)).size,3);
+console.log('Modular catalogue: 12 face treatments, 10 hair shapes, 20 garment cuts, 12 accessories and 8 implant types.');
