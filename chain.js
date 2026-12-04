@@ -987,7 +987,38 @@ async function dexLeg(c,k,sell,s,t,n){
  if(net<=0n||output<=0n||output>(sell?t:s)||output>18446744073709551615n)throw Error('Liquidez USDI/SOL insuficiente.');
  return output;
 }
-async function dexTx(c,ixs){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou');const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});tx.add(...ixs);hcPrepareLegacy(tx,provider);const sim=await c.r.simulateTransaction(tx);if(sim.value.err){const error=Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-5).join(' '));error.dexQuoteMoved=dexQuoteMoved(sim);error.dexReserve=Array.isArray(sim.value.err?.InstructionError)&&sim.value.err.InstructionError[1]?.Custom===6008&&(sim.value.logs||[]).some(l=>/Instruction: Swap(?:Usdi|Sol)Internal\b/.test(l));throw error;}const signed=await hcSignWallet(tx,c.owner,provider);const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada');return signature}
+async function dexTx(c,ixs){
+ const provider=walletProvider();hcWalletAssert(provider,c.owner);
+ // Use a finalized hash across load-balanced Devnet RPC nodes and renew it after simulation.
+ const fresh=async()=>boxDeadline(c.r.getLatestBlockhashAndContext('finalized'),15000,'Devnet indisponível ao consultar blockhash.');
+ let {context:slot,value:latest}=await fresh();
+ const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});tx.add(...ixs);hcPrepareLegacy(tx,provider);
+ let sim=await boxDeadline(c.r.simulateTransaction(tx),20000,'Não foi possível simular a transação.');
+ if(sim.value.err==='BlockhashNotFound'){
+  ({context:slot,value:latest}=await fresh());tx.recentBlockhash=latest.blockhash;tx.lastValidBlockHeight=latest.lastValidBlockHeight;
+  sim=await boxDeadline(c.r.simulateTransaction(tx),20000,'Não foi possível simular a transação.');
+ }
+ if(sim.value.err){const error=Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-5).join(' '));error.dexQuoteMoved=dexQuoteMoved(sim);error.dexReserve=Array.isArray(sim.value.err?.InstructionError)&&sim.value.err.InstructionError[1]?.Custom===6008&&(sim.value.logs||[]).some(l=>/Instruction: Swap(?:Usdi|Sol)Internal\b/.test(l));throw error;}
+ // No transaction has been sent yet: refreshing the unsigned message is safe.
+ ({context:slot,value:latest}=await fresh());tx.recentBlockhash=latest.blockhash;tx.lastValidBlockHeight=latest.lastValidBlockHeight;
+ const signed=await hcSignWallet(tx,c.owner,provider);
+ const valid=await boxDeadline(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}),15000,'Não foi possível verificar o blockhash. Nenhuma transação enviada.');
+ if(!valid.value)throw Error('Blockhash expirou durante a assinatura. Nenhuma transação enviada. Atualize os dados e tente novamente, assinando logo que a carteira abrir.');
+ const raw=signed.serialize();
+ const bytes=signed.signature;if(!bytes||bytes.length!==64)throw Error('Assinatura não recebida.');
+ const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';let n=0n;for(const b of bytes)n=(n<<8n)+BigInt(b);let signature='';while(n){signature=alphabet[Number(n%58n)]+signature;n/=58n;}for(const b of bytes){if(b)break;signature='1'+signature;}
+ try{
+  const sent=await c.r.sendRawTransaction(raw,{preflightCommitment:'confirmed',minContextSlot:slot.slot,maxRetries:3});
+  if(sent!==signature)throw Error('Assinatura de envio divergente.');
+  const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));return signature;
+ }catch(err){
+  // Never resend an operation with a fresh signature after an ambiguous broadcast.
+  let status;try{status=(await boxDeadline(c.r.getSignatureStatuses([signature],{searchTransactionHistory:true}),15000,'Consulta indisponível.')).value[0];}catch{}
+  if(status?.err)throw Error('Transação rejeitada: '+JSON.stringify(status.err)+' | Assinatura: '+signature);
+  if(status&&(status.confirmationStatus==='confirmed'||status.confirmationStatus==='finalized'))return signature;
+  throw Error('Envio ou confirmação não verificados. Consulte a assinatura na Devnet antes de repetir: '+signature+' | '+String(err.message||err));
+ }
+}
 const genesisSettlingInstructions=new Set(["initialize_laboratories","initialize_mining_cycle","set_base_rest","service_equipment","initialize_mining_bonuses","recover_vip_bonus","grant_equipment","claim_starter","equip_pair","unequip_legacy_pair","unequip_pair","harvest","claim_tokens","collect_hc","purchase_shop","purchase"]);
 const genesisMissionKey=c=>dexP(c,enc('genesis-liquidity-v2'),c.config.toBytes());
 async function dexIx(c,name,keys,args=[]){if(genesisSettlingInstructions.has(name))keys=[...keys,meta(genesisMissionKey(c))];return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
