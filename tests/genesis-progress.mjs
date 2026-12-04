@@ -113,3 +113,9 @@ assert.throws(()=>pc.genesisPrincipalQuote('101',principal));
 const bounds=pc.genesisPrincipalBounds(15000000n,20000000n);assert.equal(bounds.min,14925000n);assert.equal(bounds.max,15075000n);
 assert.match(handler,/deposit_genesis_principal/);assert.match(handler,/withdraw_genesis_principal/);assert.match(handler,/fresh\.mission\.community!==0n/);
 console.log('Genesis protected principal: exact full/partial return, bounded quote and legacy gate verified.');
+
+assert.match(handler,/migrate_genesis_creator_principal/);
+assert.match(handler,/m\.community!==265335495n/);
+assert.match(r,/fn genesis_creator_migration_amount/);
+assert.match(r,/Ok\(\(2_000_000_000,132_673_276\)\)/);
+console.log('Genesis audited creator migration: exact snapshot and dedicated instruction checked.');

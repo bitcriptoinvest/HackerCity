@@ -548,6 +548,32 @@ pub mod hc_store {
         ctx.accounts.principal.owner=ctx.accounts.owner.key();
         Ok(())
     }
+    // One-time, Devnet-only correction for the audited sole legacy contributor.
+    // The creator is both pool administrator and position owner. No arbitrary
+    // beneficiary or amount is accepted. Initializing the PDA prevents replay.
+    pub fn migrate_genesis_creator_principal(ctx:Context<MigrateGenesisCreatorPrincipal>)->Result<()> {
+        require!(ctx.accounts.config.paused&&!ctx.accounts.mission.enabled,StoreError::Paused);
+        require_keys_eq!(ctx.accounts.config.admin,ctx.accounts.owner.key(),StoreError::InvalidDestinations);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let m=&mut ctx.accounts.mission;let old=&mut ctx.accounts.legacy_position;
+        let (sol,units)=genesis_creator_migration_amount(m,old)?;
+        let pool=ctx.accounts.pool.to_account_info();
+        let vault=ctx.accounts.principal.to_account_info();
+        let remaining=pool.lamports().checked_sub(sol).ok_or(StoreError::InsufficientReserve)?;
+        require!(remaining>=Rent::get()?.minimum_balance(pool.data_len())&&ctx.accounts.token_pool.amount>=units,StoreError::InsufficientReserve);
+        let after=vault.lamports().checked_add(sol).ok_or(StoreError::Overflow)?;
+        let principal=&mut ctx.accounts.principal;
+        principal.owner=ctx.accounts.owner.key();
+        principal.sol=sol;principal.usdi=units;principal.active_usd=old.active_usd;
+        old.shares=0;old.active_usd=0;
+        m.total_shares=0;m.community_shares=0;
+        // The contributor, USD cost basis, tier and community reward stay unchanged.
+        **pool.try_borrow_mut_lamports()?=remaining;
+        **vault.try_borrow_mut_lamports()?=after;
+        let bump=[ctx.bumps.config];let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.token_pool.to_account_info(),to:ctx.accounts.principal_usdi.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),units,6)?;
+        Ok(())
+    }
     // The oracle determines actual USDI at execution, bounded by the signed quote.
     pub fn deposit_genesis_principal(ctx:Context<ChangeGenesisPrincipal>,lamports:u64,min_usdi:u64,max_usdi:u64)->Result<()> {
         require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
@@ -1841,6 +1867,26 @@ pub struct InitializeGenesisPrincipal<'info>{
     pub system_program:Program<'info,System>,
 }
 #[derive(Accounts)]
+pub struct MigrateGenesisCreatorPrincipal<'info>{
+    #[account(mut,address=OFFICIAL_CREATOR)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Box<Account<'info,Player>>,
+    #[account(mut,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Box<Account<'info,GenesisLiquidity>>,
+    #[account(mut,has_one=owner,seeds=[b"genesis-position-v2",mission.key().as_ref(),owner.key().as_ref()],bump)] pub legacy_position:Box<Account<'info,GenesisPosition>>,
+    #[account(seeds=[b"usdi",config.key().as_ref()],bump,has_one=mint)] pub usdi:Box<Account<'info,UsdiConfig>>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Box<Account<'info,Mint>>,
+    #[account(init,payer=owner,space=64,seeds=[b"genesis-principal-v3",player.key().as_ref()],bump)] pub principal:Box<Account<'info,GenesisPrincipal>>,
+    #[account(init,payer=owner,seeds=[b"genesis-usdi-v3",principal.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub principal_usdi:Box<Account<'info,TokenAccount>>,
+    #[account(mut,seeds=[b"exchange-sol-v2",config.key().as_ref(),&[1u8]],bump)] pub pool:Box<Account<'info,PersonalSolWallet>>,
+    #[account(mut,seeds=[b"exchange",config.key().as_ref(),&[1u8]],bump,token::mint=mint,token::authority=config)] pub token_pool:Box<Account<'info,TokenAccount>>,
+    pub token_program:Program<'info,Token>,
+    pub system_program:Program<'info,System>,
+}
+fn genesis_creator_migration_amount(m:&GenesisLiquidity,p:&GenesisPosition)->Result<(u64,u64)>{
+    require!(p.owner==OFFICIAL_CREATOR&&m.contributors==1&&m.community_shares==265_335_495&&p.shares==m.community_shares&&m.total_shares>=m.community_shares&&m.active_usd==265_346_552&&p.active_usd==m.active_usd,StoreError::InvalidItem);
+    Ok((2_000_000_000,132_673_276))
+}
+#[derive(Accounts)]
 pub struct ChangeGenesisPrincipal<'info>{
     #[account(mut)] pub owner:Signer<'info>,
     #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
@@ -1876,6 +1922,15 @@ fn genesis_principal_quote(sol:u64,usdi:u64,cost:u64,bps:u16)->Result<(u64,u64,u
 #[cfg(test)]
 mod genesis_principal_tests{
     use super::*;
+    #[test]fn creator_migration_requires_exact_legacy_snapshot(){
+        let mut m=GenesisLiquidity{enabled:false,total_shares:10_528_499_415,community_shares:265_335_495,active_usd:265_346_552,contributors:1,reward_start:0};
+        let mut p=GenesisPosition{owner:OFFICIAL_CREATOR,shares:265_335_495,active_usd:265_346_552};
+        assert_eq!(genesis_creator_migration_amount(&m,&p).unwrap(),(2_000_000_000,132_673_276));
+        m.contributors=2;assert!(genesis_creator_migration_amount(&m,&p).is_err());m.contributors=1;
+        p.shares-=1;assert!(genesis_creator_migration_amount(&m,&p).is_err());p.shares+=1;
+        p.owner=Pubkey::default();assert!(genesis_creator_migration_amount(&m,&p).is_err());p.owner=OFFICIAL_CREATOR;
+        p.active_usd=0;assert!(genesis_creator_migration_amount(&m,&p).is_err());
+    }
     #[test]fn exact_full_and_partial(){
         let (a,b,c)=genesis_principal_quote(2_000_000_000,252_153_190,504_306_380,5000).unwrap();
         assert_eq!((a,b,c),(1_000_000_000,126_076_595,252_153_190));
