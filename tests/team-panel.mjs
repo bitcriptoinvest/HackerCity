@@ -14,9 +14,13 @@ for(const n of [-1,3,NaN,'1'])assert.equal(ctx.ccTeamSkin(n),0);
 for(const n of [0,1,2])assert.equal(ctx.ccTeamSkin(n),n);
 const mp=readFileSync(new URL('../multiplayer.js',import.meta.url),'utf8');
 const snapshot=mp.slice(mp.indexOf('function snapshot()'),mp.indexOf('function receive(payload)'));
-const mc=vm.createContext({local:()=>({owner:'test',rarities:[3]}),id:'test-id',actors:[{vehicle:false,pos:[20,30],dir:1,queue:[],teamSkin:2},{vehicle:false,pos:[10,10],dir:1,queue:[],teamSkin:1}],speech:null});
+const mc=vm.createContext({metro:()=>null,local:()=>({owner:'test',rarities:[3]}),id:'test-id',actors:[{vehicle:false,pos:[20,30],dir:1,queue:[],teamSkin:2},{vehicle:false,pos:[10,10],dir:1,queue:[],teamSkin:1}],speech:null});
 vm.runInContext(snapshot,mc);
 const h=mc.snapshot().h;assert.equal(h.length,1);assert.equal(h[0][4],2);assert.equal(h[0][5],3);
+mc.metro=()=>({snapshot:()=>[828,543,-1,1,2]});
+assert.deepEqual([...mc.snapshot().metro],[828,543,-1,1,2]);
+assert.equal(mc.snapshot().h.length,0);
+mc.actors=[];assert.equal(mc.snapshot().metro,null);
 console.log('Team leader, skins and single multiplayer actor tests passed.');
 
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');

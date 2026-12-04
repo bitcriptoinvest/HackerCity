@@ -53,7 +53,8 @@ const validOwner=v=>typeof v==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(v)
 const rarities=['#a9c1ce','#39aaff','#bb70ff','#ffb340','#ff557d'];
 const validId=v=>typeof v==='string'&&/^[0-9a-f-]{36}$/.test(v);
 function status(message,on=false){const label='● '+message;if(badge.textContent!==label)badge.textContent=label;badge.classList.toggle('hc-online-active',on);}
-function remove(key){const peer=remotes.get(key);if(peer){for(const a of peer.hackers.values())a.el.remove();remotes.delete(key);}}
+function metro(){return document.getElementById("metroFrame")?.contentWindow?.metroSession;}
+function remove(key){metro()?.remove(key);const peer=remotes.get(key);if(peer){for(const a of peer.hackers.values())a.el.remove();remotes.delete(key);}}
 function clear(){for(const key of remotes.keys())remove(key);}
 function local(){if(window.HC_MULTIPLAYER_LOGIN_READY?.()!==true)return null;const p=window.HC_MULTIPLAYER_PLAYER?.();return p&&validOwner(p.owner)?p:null;}
 // Prompt at most once per connected wallet session; a rejected signature is never looped.
@@ -73,7 +74,8 @@ function count(){if(!ready)return;const unique=new Set([...remotes.values()].map
 function snapshot(){
  const p=local();if(!p)return null;
  const own=actors.filter(a=>!a.vehicle).slice(0,1);
- return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
+ const position=own.length?metro()?.snapshot():null;
+ return {id,owner:p.owner,metro:position||null,h:position?[]:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
 }
 function receive(payload){
  if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>1)return;
@@ -84,6 +86,7 @@ function receive(payload){
  let peer=remotes.get(payload.id);
  if(peer&&peer.owner!==payload.owner){remove(payload.id);peer=null;}
  if(!peer){peer={owner:payload.owner,seen:Date.now(),hackers:new Map()};remotes.set(payload.id,peer);}
+ if(payload.metro && !payload.h.length)metro()?.receive(payload.id,payload.metro);else metro()?.remove(payload.id);
  peer.seen=Date.now();const received=performance.now();
  payload.h.forEach((h,i)=>{
   let a=peer.hackers.get(i);
@@ -214,7 +217,7 @@ async function start(p){
  }catch(e){if(g===generation){starting=false;ready=false;authError=String(e.message||e);status('Multiplayer indisponível');}}
 }
 let stateSending=false;
-async function send(){if(!ready||!channel||stateSending)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;
+async function send(){if(!ready||!channel||stateSending)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech,p.metro]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;
  const c=channel,g=generation;stateSending=true;
  try{const result=await c.send({type:'broadcast',event:'state',payload:p});if(result==='ok'&&g===generation&&c===channel){lastSent=text;lastAt=now;}}
  catch{}finally{stateSending=false;}
