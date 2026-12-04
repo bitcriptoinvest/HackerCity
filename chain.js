@@ -1769,6 +1769,16 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  function loginCurrent(owner,epoch){return epoch===loginEpoch&&connected===owner&&walletPublicKey(walletProvider()?.publicKey)===owner;}
  window.HC_MULTIPLAYER_LOGIN_READY=()=>!!connected&&loginComplete===connected;
  function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;originalGate();window.CCLoading?.finish();void syncWalletCity();}
+ // Login preflight reads can be repeated; signed registrations cannot.
+ async function loginRead(read,label,current,ms=12000){
+  let last;
+  for(let attempt=0;attempt<2;attempt++){
+   if(!current())throw Error('Carteira alterada.');
+   try{const value=await boxDeadline(read(),ms,label+' demorou.');if(!current())throw Error('Carteira alterada.');return value;}
+   catch(err){if(!current())throw Error('Carteira alterada.');last=err;if(/inválid[ao]|carteira alterada|não configurado/i.test(String(err?.message||err)))throw err;if(attempt===0)await new Promise(resolve=>setTimeout(resolve,350));}
+  }
+  throw Error(label+' indisponível. '+String(last?.message||last)+' Confira a conexão e tente novamente.');
+ }
  async function loginPlan(c){
   const p=await boxDeadline(load(c),15000,'Não foi possível verificar seu cadastro.');
   const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player,false,true),system=meta(sys()),lab=laboratoryKey(c),bonus=bonusKey(c),cycle=cycleKey(c),shop=dexP(c,enc('shop'),c.player.toBytes()),starter=dexP(c,enc('starter'),c.config.toBytes(),c.owner.toBytes());
@@ -1786,7 +1796,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    if(hasInvite()){
     if(!incomingInvite)throw Error('Convite incompleto. Abra o link original.');
     ref=pk(incomingInvite);if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
-    const refPlayer=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes()),account=await c.r.getAccountInfo(refPlayer,'confirmed');
+    const refPlayer=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes()),account=await boxDeadline(c.r.getAccountInfo(refPlayer,'confirmed'),15000,'Consulta do indicador demorou.');
     if(!account||!account.owner.equals(c.program)||account.data.length!==180||!equal(account.data.slice(0,8),await disc('account:Player'))||!pk(account.data.slice(8,40)).equals(ref)||!pk(account.data.slice(40,72)).equals(c.config))throw Error('Convite inválido. O indicador precisa ter conta no jogo.');
     ixs.push(await dexIx(c,'register_referred',[owner,config,player,meta(refPlayer),meta(dexP(c,enc('referral'),c.config.toBytes(),c.owner.toBytes()),false,true),system]));sizes.push(180,72);
    }else{ixs.push(await dexIx(c,'register_player',[owner,config,player,system]));sizes.push(180);}
@@ -1866,15 +1876,19 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   async function verify(){
    if(checking||submitting||!current()||!dialog.open)return;checking=true;register.disabled=true;register.style.display='none';retry.style.display='none';faucet.style.display='none';
    try{
-    say('Verificando seu cadastro…');c=await context();splash?.set(76);
-    if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conecte-se à Solana Devnet.');
-    plan=await loginPlan(c);if(!current())return;splash?.set(91);
-    if(!plan.ixs.length){if(pending?.ref)await verifyReferral(c,pk(pending.ref));if(current()){syncCityActors(plan.p,owner);finish();}return;}
+    say('Conectando à Devnet e verificando o contrato…');
+    c=await loginRead(()=>context(),'Consulta do contrato',current,16000);splash?.set(76);
+    say('Confirmando a rede Solana Devnet…');
+    if(!(await loginRead(()=>c.r.getGenesisHash(),'Verificação da rede',current)).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conecte-se à Solana Devnet.');
+    say('Consultando cadastro, equipamentos e compatibilidade…');
+    plan=await boxDeadline(loginPlan(c),180000,'Consulta de cadastro demorou. Tente novamente.');if(!current())return;splash?.set(91);
+    if(!plan.ixs.length){if(pending?.ref)await loginRead(()=>verifyReferral(c,pk(pending.ref)),'Confirmação do vínculo',current);if(current()){syncCityActors(plan.p,owner);finish();}return;}
     splash?.release();
     if(pending){const result=await boxDeadline(c.r.getSignatureStatuses([pending.signature],{searchTransactionHistory:true}),15000,'Não foi possível verificar a confirmação.');const value=result.value[0];if(value&&!value.err){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}if(!value&&await boxDeadline(c.r.getBlockHeight('confirmed'),15000,'Não foi possível verificar a rede.')<=pending.lastValidBlockHeight){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}pending=null;writeLoginPending(owner,null);}
     title.textContent=plan.kit?'Bem-vindo à cidade':'Concluir preparação da conta';gift.style.display=plan.kit?'block':'none';
-    const [{message},balance,rents]=await Promise.all([loginTransaction(c,plan,provider),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]);
-    const fee=await c.r.getFeeForMessage(message,'confirmed');if(!current())return;
+    say('Consultando saldo SOL e custo de criação das contas…');
+    const [{message},balance,rents]=await loginRead(()=>Promise.all([loginTransaction(c,plan,provider),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]),'Consulta de saldo e taxas',current,16000);
+    const fee=await loginRead(()=>c.r.getFeeForMessage(message,'confirmed'),'Consulta da taxa da rede',current);if(!current())return;
     if(fee.value===null)throw Error('Não foi possível calcular a taxa da rede.');
     const needed=rents.reduce((a,b)=>a+b,0)+fee.value;
     const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
