@@ -38,3 +38,9 @@ assert.equal(typeof click,'function');
 creator=false;
 assert.doesNotMatch(adminData.admin[1](),/INICIALIZAR REGISTRO/);
 console.log('CyberPunk admin scope and creator-only rendering verified.');
+
+assert.equal(new Set(c.characters.flatMap(x=>Array.from({length:8},(_,f)=>c.sprite(x.id,f)))).size,9600);
+for(const x of ['CP-0000','CP-1201','../../secret','CP-1',null])assert.equal(c.sprite(x,0),null);
+assert.equal(c.sprite('CP-0001',8),null);
+assert.equal(c.sprite('CP-1200',7),'assets/sprites/characters/CP-1200-7.png');
+console.log('All 9600 character frame paths validated.');

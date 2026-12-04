@@ -73,7 +73,7 @@ function count(){if(!ready)return;const unique=new Set([...remotes.values()].map
 function snapshot(){
  const p=local();if(!p)return null;
  const own=actors.filter(a=>!a.vehicle).slice(0,1);
- return {id,owner:p.owner,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
+ return {id,owner:p.owner,character:globalThis.CCCharacterCatalog?.sprite(own[0]?.teamCharacter,0)?own[0].teamCharacter:null,h:own.map((a,i)=>[Math.round(a.pos[0]*100)/100,Math.round(a.pos[1]*100)/100,a.dir<0?-1:1,a.queue.length?1:0,Number.isInteger(a.teamSkin)&&a.teamSkin>=0&&a.teamSkin<=2?a.teamSkin:i%3,p.rarities[i]??0]),speech:speech&&Date.now()<speech.until&&speech.i<own.length?{id:speech.id,i:speech.i,text:speech.text}:null};
 }
 function receive(payload){
  if(!ready||!payload||!validId(payload.id)||payload.id===id||!validOwner(payload.owner)||payload.owner===owner||!Array.isArray(payload.h)||payload.h.length>1)return;
@@ -88,7 +88,7 @@ function receive(payload){
  payload.h.forEach((h,i)=>{
   let a=peer.hackers.get(i);
   if(!a){const el=document.createElement('div');el.className='original-actor original-person hc-remote-person';const img=document.createElement('img');img.alt='';const tag=document.createElement('span');tag.className='hc-remote-tag';tag.textContent='CyberPunk '+short(peer.owner)+(payload.h.length>1?' #'+(i+1):'');el.append(img,tag);document.getElementById('citizens').append(el);a={el,img,tag,x:h[0],y:h[1],phase:0,samples:[],lastSprite:null,lastDir:null,lastRarity:null};peer.hackers.set(i,a);}
-  const last=a.samples.at(-1),point={t:received,x:h[0],y:h[1],dir:h[2],moving:h[3],sprite:h[4],rarity:h[5]};
+  const last=a.samples.at(-1),point={t:received,x:h[0],y:h[1],dir:h[2],moving:h[3],sprite:h[4],rarity:h[5],character:globalThis.CCCharacterCatalog?.sprite(payload.character,0)?payload.character:null};
   if(last&&(received-last.t>2000||Math.hypot(point.x-last.x,point.y-last.y)>10)){a.samples=[];if(!last.moving&&Math.hypot(point.x-last.x,point.y-last.y)<5)a.samples.push({...last,t:received-SEND_MS});}
   a.samples.push(point);if(a.samples.length>8)a.samples.shift();
  });
@@ -109,7 +109,7 @@ function draw(time){const dt=Math.min(.1,(time-previous)/1000||0);previous=time;
   const moving=travelled>.0001||(q.moving===1&&playback<=q.t+150);
   if(moving)a.phase+=Math.max(travelled*3,dt*6);
   a.x=x;a.y=y;
-  const state=f<1?p:q,src='assets/sprites/walk'+state.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
+  const state=f<1?p:q,src=globalThis.CCCharacterCatalog?.sprite(state.character,moving?Math.floor(a.phase)%8:0)||'assets/sprites/walk'+state.sprite+'-'+(moving?Math.floor(a.phase)%8:0)+'.png';
   if(a.lastSprite!==src){a.img.src=src;a.lastSprite=src;}
   if(a.lastDir!==state.dir){a.img.style.transform='scaleX('+state.dir+')';a.lastDir=state.dir;}
   if(a.lastRarity!==state.rarity){a.img.style.filter='drop-shadow(0 0 4px '+rarities[state.rarity]+')';a.lastRarity=state.rarity;}
@@ -214,7 +214,7 @@ async function start(p){
  }catch(e){if(g===generation){starting=false;ready=false;authError=String(e.message||e);status('Multiplayer indisponível');}}
 }
 let stateSending=false;
-async function send(){if(!ready||!channel||stateSending)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;
+async function send(){if(!ready||!channel||stateSending)return;const p=snapshot();if(!p||p.owner!==owner)return;const text=JSON.stringify([p.h,p.speech,p.character]),now=Date.now();if(text===lastSent&&now-lastAt<10000)return;
  const c=channel,g=generation;stateSending=true;
  try{const result=await c.send({type:'broadcast',event:'state',payload:p});if(result==='ok'&&g===generation&&c===channel){lastSent=text;lastAt=now;}}
  catch{}finally{stateSending=false;}

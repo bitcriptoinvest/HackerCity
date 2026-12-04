@@ -26,6 +26,7 @@
   const appearance=Object.freeze({face:faces[variant%12],hair:hair[Math.floor(variant/12)%10],outfit:outfits[Math.floor(variant/120)%10],implant:implants[hash(seed+3)%implants.length],palette:palettes[hash(seed+4)%palettes.length],body:hash(seed+5)%4,hue:hash(seed+6)%360});
   characters.push(Object.freeze({id:'CP-'+String(i+1).padStart(4,'0'),name:given[i%40]+' '+surnames[Math.floor(i/40)],rarity:tier,role:role.name,stats,appearance}));
  }
- const api=Object.freeze({version:'1.1-combat',tiers,characters:Object.freeze(characters),get:id=>characters.find(c=>c.id===id)||null,filter:(tier,query='')=>{const q=String(query).trim().toLowerCase();return characters.filter(c=>(tier===null||c.rarity===tier)&&(!q||(c.id+' '+c.name+' '+c.role).toLowerCase().includes(q)));}});
+ const sprite=(id,frame=0)=>typeof id==='string'&&/^CP-\d{4}$/.test(id)&&Number(id.slice(3))>=1&&Number(id.slice(3))<=1200&&Number.isInteger(frame)&&frame>=0&&frame<8?'assets/sprites/characters/'+id+'-'+frame+'.png':null;
+ const api=Object.freeze({version:'1.2-visual',sprite,tiers,characters:Object.freeze(characters),get:id=>characters.find(c=>c.id===id)||null,filter:(tier,query='')=>{const q=String(query).trim().toLowerCase();return characters.filter(c=>(tier===null||c.rarity===tier)&&(!q||(c.id+' '+c.name+' '+c.role).toLowerCase().includes(q)));}});
  root.CCCharacterCatalog=api;
 })(globalThis);
