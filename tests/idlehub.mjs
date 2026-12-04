@@ -5,6 +5,10 @@ import handler from '../api/idlehub.js';
 const key='ih_'+'a'.repeat(40);
 process.env.IDLEHUB_JOGO='cybercity';
 process.env.IDLEHUB_CHAVE=key;
+// Isolate test fixtures from deployment configuration: never send a real vote payout during a build.
+process.env.IDLEHUB_REWARD_ENABLED='false';
+delete process.env.IDLEHUB_REWARD_SIGNER_JSON;
+delete process.env.IDLEHUB_REWARD_PUBLIC_KEY;
 const hmac=x=>createHmac('sha256',key).update(x).digest('hex');
 async function call(body,opts={},target=handler){
  const raw=Buffer.from(typeof body==='string'?body:JSON.stringify(body));
