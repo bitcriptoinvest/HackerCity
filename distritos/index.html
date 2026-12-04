@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#081020"><title>Distritos · CyberCity 2.0</title><link rel="stylesheet" href="city.css"></head>
 <body>
-<main id="stage"><div id="panorama"></div><canvas id="actors" aria-label="Cidade navegável. Clique numa rua para caminhar."></canvas></main>
+<main id="stage"><canvas id="panorama" aria-hidden="true"></canvas><canvas id="actors" aria-label="Cidade navegável. Clique numa rua para caminhar."></canvas></main>
 <header><div class="brand"><b>⬡</b><span>CyberCity<small>METRÓPOLE • 2.0</small></span></div><div class="location"><i></i><span id="here">Praça Central</span></div><a id="return" href="../game.html">Entrar no jogo</a></header>
 <aside><div class="map-heading"><label for="district">NAVEGAÇÃO</label><span>⌖</span></div><select id="district" aria-label="Destino"></select><canvas id="mini" width="300" height="155" aria-label="Minimapa interativo"></canvas><button id="go">Caminhar até aqui</button></aside>
 <footer><div class="controls"><button id="minus" aria-label="Afastar">−</button><output id="scale">100%</output><button id="plus" aria-label="Aproximar">+</button><button id="follow" aria-pressed="true">◎ Seguir</button></div><span class="hint">Clique para andar · Arraste para explorar</span></footer>

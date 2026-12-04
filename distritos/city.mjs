@@ -1,19 +1,24 @@
+import {prepareBackdrop,zoomLimit} from './panorama.mjs';
+import {newTraffic,updateVehicle} from './traffic.mjs';
+import {halfWidth} from './streets.mjs';
 import {bounds as b,roads,districts,nearest,point,route,valid} from './world.mjs';
 const $=id=>document.getElementById(id), stage=$('stage'), canvas=$('actors'),ctx=canvas.getContext('2d'),mini=$('mini'),mc=mini.getContext('2d');
+const backdrop=prepareBackdrop($('panorama'));
+let renderDpr=1;
 const embedded=parent!==window && location.origin===new URL(document.referrer||location.href).origin;
 if(embedded){$('return').textContent='Praça original';$('return').onclick=e=>{e.preventDefault();parent.dispatchEvent(new Event('city-return'));};}
 const player=point(nearest(827,542)),camera=[...player],keys=new Map(),peers=new Map();
 let path=[],index=0,walk=0,dir=1,follow=true,factor=1,scale=1,w=1,h=1,last=0,lastMini=0,skin=0,frame=0;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 function setFollow(on){follow=on;$('follow').setAttribute('aria-pressed',String(on));}
-function resize(){w=stage.clientWidth;h=stage.clientHeight;const dpr=Math.min(devicePixelRatio||1,2);canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);updateCamera();}
+function resize(){w=stage.clientWidth;h=stage.clientHeight;const dpr=renderDpr=Math.min(devicePixelRatio||1,2);factor=clamp(factor,1,zoomLimit(w,h,dpr));canvas.width=w*dpr;canvas.height=h*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);updateCamera();}
 function updateCamera(){
  scale=Math.max(w/(b.right-b.left),h/(b.bottom-b.top))*factor;
  camera[0]=clamp(camera[0],b.left+w/scale/2,b.right-w/scale/2);camera[1]=clamp(camera[1],b.top+h/scale/2,b.bottom-h/scale/2);
- $('panorama').style.transform='translate('+((b.left-camera[0])*scale+w/2)+'px,'+((b.top-camera[1])*scale+h/2)+'px) scale('+scale+')';$('scale').value=Math.round(factor*100)+'%';
+ backdrop(w,h,renderDpr,scale,camera);$('scale').value=Math.round(factor*100)+'%';
 }
 const world=(x,y)=>[camera[0]+(x-w/2)/scale,camera[1]+(y-h/2)/scale];
-function zoom(by,x=w/2,y=h/2){const before=world(x,y);factor=clamp(factor*by,1,2.8);updateCamera();if(!follow){const after=world(x,y);camera[0]+=before[0]-after[0];camera[1]+=before[1]-after[1];updateCamera();}}
+function zoom(by,x=w/2,y=h/2){const before=world(x,y);factor=clamp(factor*by,1,zoomLimit(w,h,renderDpr));updateCamera();if(!follow){const after=world(x,y);camera[0]+=before[0]-after[0];camera[1]+=before[1]-after[1];updateCamera();}}
 function goto(x,y){path=route(nearest(...player),nearest(x,y));index=0;setFollow(true);}
 for(const [name] of districts)$('district').add(new Option(name));
 function aim(x,y){setFollow(false);camera.splice(0,2,x,y);updateCamera();}
@@ -33,22 +38,19 @@ stage.onpointerup=e=>{if(keys.has(e.pointerId)&&keys.size===1&&!pinched&&dragDis
 stage.onpointercancel=e=>keys.delete(e.pointerId);
 mini.onclick=e=>{const r=mini.getBoundingClientRect();const x=b.left+(e.clientX-r.left)/r.width*1418,y=b.top+(e.clientY-r.top)/r.height*790;if(factor<1.35)zoom(1.35);aim(x,y);let best=Infinity;districts.forEach(([,u,v],i)=>{const d=Math.hypot(u-x,v-y);if(d<best){best=d;$('district').selectedIndex=i;}});};
 const icons=new Map();
-function sprite(name,x,y,height,flip=1){
+function sprite(name,x,y,height,flip=1,anchor=1){
  let img=icons.get(name);if(!img){img=new Image();img.src='../assets/sprites/'+name+'.png';icons.set(name,img);}
- if(!img.naturalWidth)return;ctx.save();ctx.translate(x,y);ctx.scale(flip,1);const width=height*img.naturalWidth/img.naturalHeight;ctx.drawImage(img,-width/2,-height,width,height);ctx.restore();
+ if(!img.naturalWidth)return;ctx.save();ctx.translate(x,y);ctx.scale(flip,1);const width=height*img.naturalWidth/img.naturalHeight;ctx.drawImage(img,-width/2,-height*anchor,width,height);ctx.restore();
 }
 function person(x,y,d,moving,variant,local,t){const size=11+(y-200)*.021;
  ctx.beginPath();ctx.ellipse(x,y+1,size*.34,size*.13,0,0,Math.PI*2);ctx.strokeStyle=local?'#8afff2':'#d48fff';ctx.lineWidth=1.5;ctx.stroke();
  sprite('walk'+variant+'-'+(moving?Math.floor(t*8)%8:0),x,y,size,d);}
-const loop=[...roads[1].slice(0,13),...roads[9],...roads[2].slice(0,14).reverse()];
-const lanes=[];let length=0;
-loop.forEach((p,i)=>{const q=loop[(i+1)%loop.length],dx=q[0]-p[0],dy=q[1]-p[1],len=Math.hypot(dx,dy);if(len){lanes.push({p,dx,dy,len,start:length});length+=len;}});
-const traffic=[0,.33,.66].map((v,i)=>({s:v*length,type:i?'bike':'car'}));
-function vehicle(a,dt){
- const l=lanes.find(l=>a.s<l.start+l.len)||lanes.at(-1),f=(a.s-l.start)/l.len,x=l.p[0]+l.dx*f,y=l.p[1]+l.dy*f;
- if(Math.hypot(player[0]-x,player[1]-y)>10)a.s=(a.s+dt*27)%length;
- const face=(Math.round(Math.atan2(l.dy/.65,l.dx)*16/Math.PI)+32)%32;
- sprite('3d-'+a.type+'-0-'+face,x,y+5,14+(y-250)*.03);
+const traffic=newTraffic();
+function renderTraffic(dt,people){
+ for(const a of traffic){
+  const {x,y,face}=updateVehicle(a,dt,people,traffic);
+  sprite('3d-'+a.type+'-0-'+face,x,y,halfWidth(y)*(a.type==='car'?1.28:1.08),1,.73);
+ }
 }
 function aircraft(t,disc){const phase=t*(disc?.063:.093)+(disc?1.7:0),x=1040+Math.sin(phase)*(disc?411:265),y=disc?205+Math.cos(phase)*45:434+Math.cos(phase)*250;
  ctx.save();ctx.translate(x,y);const glow=disc?'#c89aff':'#65efff';ctx.fillStyle='#192c49';ctx.strokeStyle=glow;ctx.lineWidth=1;
@@ -69,7 +71,9 @@ function draw(ms){
  if(moving)walk+=dt;if(follow){const k=1-Math.exp(-dt*9);camera[0]+=(player[0]-camera[0])*k;camera[1]+=(player[1]-camera[1])*k;updateCamera();}
  ctx.clearRect(0,0,w,h);ctx.save();ctx.translate(w/2,h/2);ctx.scale(scale,scale);ctx.translate(-camera[0],-camera[1]);
  if(moving){ctx.beginPath();ctx.moveTo(...player);for(let i=index;i<path.length;i+=3)ctx.lineTo(...path[i]);ctx.strokeStyle='#88fff5ae';ctx.lineWidth=1.5;ctx.setLineDash([4,5]);ctx.stroke();ctx.setLineDash([]);}
- for(const a of traffic)vehicle(a,dt);for(const [id,p] of peers){if(ms-p.seen>22000){peers.delete(id);continue;}p.x+=(p.tx-p.x)*Math.min(1,dt*12);p.y+=(p.ty-p.y)*Math.min(1,dt*12);person(p.x,p.y,p.dir,p.move,p.skin,false,ms/1000);}
+ const people=[{x:player[0],y:player[1],next:path[Math.min(index+5,path.length-1)]}];
+ for(const p of peers.values())if(ms-p.seen<=22000)people.push({x:p.x,y:p.y,next:[p.tx,p.ty]});
+ renderTraffic(dt,people);for(const [id,p] of peers){if(ms-p.seen>22000){peers.delete(id);continue;}p.x+=(p.tx-p.x)*Math.min(1,dt*12);p.y+=(p.ty-p.y)*Math.min(1,dt*12);person(p.x,p.y,p.dir,p.move,p.skin,false,ms/1000);}
  person(...player,dir,moving,skin,true,walk);aircraft(ms/1000,false);aircraft(ms/1000,true);ctx.restore();
  if(ms-lastMini>120){minimap();lastMini=ms;}frame=requestAnimationFrame(draw);
 }
