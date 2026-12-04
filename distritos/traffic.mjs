@@ -27,7 +27,11 @@ for(const edge of tour){
  for(let i=0;i<=steps;i++){
   const s=length*i/steps,p=sample(ps,s);
   const a=sample(ps,Math.max(0,s-5)),b=sample(ps,Math.min(length,s+5)),distance=measure([a.x,a.y],[b.x,b.y])||1;
-  const offset=halfWidth(p.y)*.38;
+  const width=halfWidth(p.y);
+  // Bring the turn inside the end cap where a street ends in a U-turn.
+  const entry=exits.get(edge.from).length===1?Math.min(1,s/width):1;
+  const exit=exits.get(edge.to).length===1?Math.min(1,(length-s)/width):1;
+  const offset=width*.32*Math.min(entry,exit);
   const x=p.x-(b.y-a.y)/projection/distance*offset,y=p.y+(b.x-a.x)/distance*offset*projection;
   append(x,y,edge.id);
  }

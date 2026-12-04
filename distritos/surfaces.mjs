@@ -54,23 +54,6 @@ for(const polygon of plazas){
 }
 for(let id=0;id<count;id++)if(extended[id]&&!surface[id])surface[id]=PAVEMENT;
 // Walk from one pavement to the opposite pavement, accounting for wider junctions.
-function crossingAt(p){
- const nx=-p.dy,ny=p.dx*projection;
- function bank(sign){for(let d=1;d<=110;d++){const x=p.x+nx*d*sign,y=p.y+ny*d*sign;if(surface[cell(x,y)]===PAVEMENT)return [x,y];}return null;}
- const a=bank(-1),b=bank(1);if(!a||!b)return;
- const len=measure(a,b);
- for(let d=-2;d<=len+2;d+=.7)for(let w=-2.4;w<=2.4;w+=.7){
-  const id=cell(a[0]+nx*d+p.dx*w,a[1]+ny*d+p.dy*projection*w);
-  if(surface[id]&ASPHALT)surface[id]|=CROSSING;
- }
- marks.push({a,b,dx:p.dx,dy:p.dy});
-}
-for(const {points} of streets){
- const length=points.slice(1).reduce((sum,p,i)=>sum+measure(points[i],p),0);
- const n=Math.max(1,Math.ceil(length/110));for(let i=0;i<n;i++)crossingAt(sample(points,(i+.5)*length/n));
-}
-export const isWalkable=id=>Boolean(surface[id]&(PAVEMENT|CROSSING));
-
 // Crossings already painted into the panorama. Keep the original artwork and join the curb ends.
 const existingCrossings=[
  [[548,701],[562,707],[671,707],[683,700]], [[244,674],[307,677]],
@@ -105,6 +88,39 @@ for(const trail of promenades){
   }
  }
 }
+function crossingCandidate(p){
+ const nx=-p.dy,ny=p.dx*projection;
+ function bank(sign){for(let d=1;d<=110;d++){const x=p.x+nx*d*sign,y=p.y+ny*d*sign;if(surface[cell(x,y)]===PAVEMENT)return [x,y];}return null;}
+ const a=bank(-1),b=bank(1);if(!a||!b)return;
+ return {p,a,b,len:measure(a,b),nx,ny};
+}
+function paintCrossing({p,a,b,len,nx,ny}){
+ for(let d=-2;d<=len+2;d+=.7)for(let w=-2.4;w<=2.4;w+=.7){
+  const id=cell(a[0]+nx*d+p.dx*w,a[1]+ny*d+p.dy*projection*w);
+  if(surface[id]&ASPHALT)surface[id]|=CROSSING;
+ }
+ marks.push({a,b,dx:p.dx,dy:p.dy});
+}
+const candidates=[];
+for(const {points} of streets){
+ const length=points.slice(1).reduce((sum,p,i)=>sum+measure(points[i],p),0);
+ const n=Math.max(1,Math.ceil(length/110));for(let i=0;i<n;i++){const c=crossingCandidate(sample(points,(i+.5)*length/n));if(c)candidates.push(c);}
+}
+export const isWalkable=id=>Boolean(surface[id]&(PAVEMENT|CROSSING));
+
+
+// Prefer the original zebra crossings. Add a crossing only to connect separate pavements.
+// Short crossings avoid diagonal stripes across plazas and overlapping zebra markings.
+const groups=new Int32Array(count).fill(-1);
+function group(id){let root=id;while(groups[root]!==root)root=groups[root];while(root!==id){const next=groups[id];groups[id]=root;id=next;}return root;}
+function join(a,b){if(groups[a]>=0&&groups[b]>=0)groups[group(a)]=group(b);}
+for(let id=0;id<count;id++)if(surface[id]&(PAVEMENT|CROSSING)){groups[id]=id;join(id,id-1);join(id,id-cols);}
+for(const candidate of candidates.sort((a,b)=>a.len-b.len)){
+ const a=cell(...candidate.a),b=cell(...candidate.b);
+ if(group(a)===group(b))continue;
+ paintCrossing(candidate);join(a,b);
+}
+
 // Discard sub-pixel islands at sharp junctions. Every selectable destination belongs to one component.
 const seen=new Uint8Array(count),queue=[];
 const home=cell(827,542);

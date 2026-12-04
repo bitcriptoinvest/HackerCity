@@ -11,7 +11,7 @@ for(const a of stations)for(const b of stations){
 for(const p of [[825,465],[1030,716],[870,642],[1160,310],[1162,476],[NaN,300]])assert.equal(valid(...p),false);
 console.log(nodeCount+' navigation cells, '+paths+' district routes and blocked landmarks verified.');
 
-const {streets}=await import('../distritos/streets.mjs');
+const {streets,halfWidth}=await import('../distritos/streets.mjs');
 const {surface,cell,cols,isWalkable,ASPHALT,PAVEMENT,CROSSING}=await import('../distritos/surfaces.mjs');
 const {laneAt,circuitLength,clearance,newTraffic,updateVehicle}=await import('../distritos/traffic.mjs');
 const visited=new Set([stations[0]]),queue=[stations[0]];
@@ -24,6 +24,12 @@ let crossing=null,checked=0;
 const served=new Set();
 for(let s=0;s<circuitLength;s+=.75){
  const p=laneAt(s),bits=surface[cell(p.x,p.y)];assert.ok(bits&ASPHALT);assert.equal(bits&PAVEMENT,0);served.add(p.street);checked++;
+ // Four wheel contact patches, oriented with the sprite in perspective.
+ const q=laneAt(s+3),dx=q.x-p.x,dy=(q.y-p.y)/.65,d=Math.hypot(dx,dy)||1;
+ for(const along of [-.5,.5])for(const side of [-.22,.22]){
+  const h=halfWidth(p.y)/d,x=p.x+(dx*along-dy*side)*h,y=p.y+(dy*along+dx*side)*h*.65;
+  assert.ok(surface[cell(x,y)]&ASPHALT,'Wheel outside street '+p.street+' at '+s);
+ }
  if(!crossing&&s>100&&bits&CROSSING)crossing={...p,s};
 }
 assert.equal(served.size,streets.length);assert.ok(crossing);
