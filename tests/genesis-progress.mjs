@@ -37,3 +37,24 @@ const r=readFileSync(new URL('../contracts/programs/hc_store/src/lib.rs',import.
 assert.match(r,/const GENESIS_REDEMPTION_READY:bool=false;/);
 assert.match(r,/pub fn set_genesis_enabled[\s\S]*?require!\(!enabled,/);
 console.log('Genesis progress increases/decreases and old donation mode blocked.');
+
+const els={genesisAmount:{value:'0,1'},genesisUsdiAmount:{value:''},genesisDepositTotal:{},genesisDepositReason:{},genesisFundingBalance:{}},btn={disabled:true};
+const pctx=vm.createContext({document:{getElementById:id=>els[id]},body:{querySelector:()=>btn},connected:'wallet',busy:false,genesisReserves:null,amount:n=>String(n),dexFmt:n=>String(n),genesisUsdText:n=>String(n),genesisRequiredUsdi:ctx.genesisRequiredUsdi});
+const u=s.indexOf('const dexUnits='),v=s.indexOf('const dexFmt=',u);
+vm.runInContext(s.slice(u,v)+s.slice(s.indexOf('function genesisPaintPair(){'),s.indexOf('function genesisPaintWithdrawal(){')),pctx);
+const ready={address:'wallet',mission:{enabled:true},paused:false,price:150000000n,balances:[100000000n,15000000n],canDeposit:true};
+function check(snapshot,reason,disabled=true){pctx.genesisReserves=snapshot;pctx.genesisPaintPair();assert.equal(btn.disabled,disabled);assert.match(els.genesisDepositReason.textContent,reason);}
+check(null,/Consultando missão/);
+check({...ready,mission:null},/não inicializada/);
+check({...ready,paused:true},/Economia pausada/);
+check({...ready,mission:{enabled:false}},/Aportes desativados/);
+check({...ready,price:null,priceError:'Oráculo desatualizado'},/Oráculo desatualizado/);
+check({...ready,balances:null,balanceError:'Cofre SOL inválido'},/Cofre SOL inválido/);
+check({...ready,balances:[0n,0n]},/Falta no saldo interno/);
+check({...ready,balances:[100000000n,0n]},/USDI/);
+els.genesisAmount.value='';check(ready,/Informe a quantidade/);
+els.genesisAmount.value='-1';check(ready,/Quantidade inválida/);
+els.genesisAmount.value='0,1';check(ready,/Aporte disponível/,false);assert.equal(els.genesisUsdiAmount.value,'15000000');
+pctx.busy=true;check(ready,/Outra operação/);pctx.busy=false;
+check({...ready,address:'other'},/Consultando missão/);
+console.log('Genesis contribution gate: 13 cases approved.');

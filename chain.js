@@ -1964,10 +1964,32 @@ let genesisReading=false,genesisLast=0,genesisNode=null,genesisReserves=null;
 function genesisPaintPair(){
  const input=document.getElementById('genesisAmount'),out=document.getElementById('genesisUsdiAmount'),total=document.getElementById('genesisDepositTotal'),btn=body.querySelector('[data-genesis-contribute]');
  if(!input||!out)return;out.value='';if(total)total.textContent='—';if(btn)btn.disabled=true;
- const balance=document.getElementById('genesisFundingBalance'),funds=genesisReserves?.address===connected?genesisReserves.balances:null;
- if(balance)balance.textContent=funds?'Disponível: '+dexFmt(funds[0],2)+' SOL + '+amount(funds[1])+' USDI':'Consultando saldos…';
- if(busy||!genesisReserves||genesisReserves.address!==connected||!genesisReserves.price||!input.value.trim())return;
- try{const n=dexUnits(input.value.trim().replace(',','.'),9),units=genesisRequiredUsdi(n,genesisReserves.price);out.value=amount(units);if(total)total.textContent='US$ '+genesisUsdText(units*2n);if(btn)btn.disabled=!genesisReserves.canDeposit||!funds||funds[0]<n||funds[1]<units;}catch{}
+ const status=document.getElementById('genesisDepositReason'),say=msg=>{if(status)status.textContent=msg;};
+ const s=genesisReserves?.address===connected?genesisReserves:null,funds=s?.balances;
+ const balance=document.getElementById('genesisFundingBalance');
+ if(balance)balance.textContent=funds?'Saldo no jogo: '+dexFmt(funds[0],2)+' SOL + '+amount(funds[1])+' USDI':s?.balanceError?'Não foi possível consultar os saldos: '+s.balanceError:'Consultando saldos do jogo…';
+ if(!connected)return say('Conecte a carteira.');
+ if(busy)return say('Outra operação está em andamento.');
+ if(!s)return say('Consultando missão. Use Atualizar missão se necessário.');
+ if(s.price&&input.value.trim()){
+  try{const n=dexUnits(input.value.trim().replace(',','.'),9),units=genesisRequiredUsdi(n,s.price);out.value=amount(units);if(total)total.textContent='US$ '+genesisUsdText(units*2n);}catch{}
+ }
+ if(!s.mission)return say('Missão ainda não inicializada.');
+ if(s.paused)return say('Economia pausada. Despause no painel administrativo.');
+ if(!s.mission.enabled)return say('Aportes desativados. Ative no painel administrativo.');
+ if(!s.price)return say('Cotação SOL/USD indisponível: '+(s.priceError||'aguarde e atualize a missão.'));
+ if(!funds)return say('Não foi possível validar o saldo interno. '+(s.balanceError||'Atualize a missão.'));
+ if(!input.value.trim())return say('Informe a quantidade de SOL para calcular o USDI correspondente.');
+ try{
+  const n=dexUnits(input.value.trim().replace(',','.'),9),units=genesisRequiredUsdi(n,s.price);
+  const missing=[];
+  if(funds[0]<n)missing.push(dexFmt(n-funds[0],2)+' SOL');
+  if(funds[1]<units)missing.push(amount(units-funds[1])+' USDI');
+  if(missing.length)return say('Falta no saldo interno: '+missing.join(' e ')+'. Deposite no Exchange ou reduza o aporte.');
+  if(!s.canDeposit)return say('Aporte indisponível. Atualize a missão.');
+  if(btn)btn.disabled=false;
+  say('Aporte disponível. Confira os valores antes de assinar.');
+ }catch(e){say('Quantidade inválida: '+String(e.message||e));}
 }
 function genesisPaintWithdrawal(){
  const input=document.getElementById('genesisWithdrawAmount'),out=document.getElementById('genesisWithdrawQuote'),btn=body.querySelector('[data-genesis-withdraw]');
@@ -1996,8 +2018,8 @@ async function genesisRefresh(force=false){
     show('genesisRewardStatus',start===0?'BLOQUEADO':now<end?'ATIVO ATÉ '+new Date(end*1000).toLocaleDateString('pt-BR'):'ENCERRADO');
     show('genesisRewardInfo',start===0?'A recompensa começa na primeira conquista da meta.':now<end?'Bônus comunitário de mineração de HC ativo para todos os jogadores.':'O período único de 30 dias terminou.');
   }
-  let price=null,balances=null;try{price=await dexSolUsd(c);}catch{}try{balances=await genesisFundingBalances(c,pool);}catch{}if(!valid())return;
-  genesisReserves={address,price,reserves,mission,position,balances,canDeposit:!!(mission?.enabled&&!c.paused&&price)};
+  let price=null,balances=null,priceError='',balanceError='';try{price=await dexSolUsd(c);}catch(e){priceError=String(e.message||e);}try{balances=await genesisFundingBalances(c,pool);}catch(e){balanceError=String(e.message||e);}if(!valid())return;
+  genesisReserves={address,price,reserves,mission,position,balances,paused:c.paused,priceError,balanceError,canDeposit:!!(mission?.enabled&&!c.paused&&price)};
   const withdrawal=document.getElementById('genesisWithdrawAmount');if(withdrawal)withdrawal.disabled=!position?.shares;
   genesisPaintPair();genesisPaintWithdrawal();
   out.textContent=!mission?'Aguardando inicialização da missão após upgrade.':c.paused?'Economia pausada. Resgates continuam disponíveis.':!mission.enabled?'Aportes desativados. Resgates continuam disponíveis.':!price?'Cotação Pyth indisponível. Resgates continuam disponíveis.':'Devnet · aporte conjunto SOL + USDI. Confirme a cotação e os valores antes de assinar.';
