@@ -95,3 +95,12 @@ assert.doesNotMatch(s,/dexIx\(c,'withdraw_genesis_liquidity'/);
 assert.match(r,/seeds=\[b"personal-sol",player\.key\(\)\.as_ref\(\)\],bump\)\] pub personal_sol/);
 assert.match(r,/seeds=\[b"personal-usdi",player\.key\(\)\.as_ref\(\)\],bump,token::mint=mint,token::authority=config\)\] pub personal_usdi/);
 console.log('Genesis internal redemption destinations and safeguards checked.');
+
+// Reject pre-operation refreshes and keep the buttons gated until post-operation reads finish.
+assert.match(s,/const version=\+\+genesisRefreshVersion/);
+assert.match(s,/valid=\(\)=>version===genesisRefreshVersion/);
+assert.match(handler,/\+\+genesisRefreshVersion;genesisReading=false;genesisReserves=null/);
+assert.match(handler,/btn\.disabled=true;await genesisRefresh\(true\);void syncWalletCity\(\)/);
+assert.match(handler,/const latestPrice=await dexSolUsd\(c\);if\(genesisRequiredUsdi\(sol,latestPrice\)!==usdi\)throw/);
+assert.equal(ctx.genesisRequiredUsdi(100000000n,150010000n),15001000n);
+console.log('Genesis post-operation refresh, stale-response invalidation and pre-sign quote guard verified.');
