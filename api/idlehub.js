@@ -17,8 +17,10 @@ function createHandler(pay=(vote)=>require('../lib/idlehub-reward.js').payVote(v
  if(!body||typeof body!=='object'||Array.isArray(body))return reply(400,{erro:'corpo'});
  if(body.tipo==='verificacao'&&body.teste===true&&typeof body.desafio==='string'&&/^vrf_[A-Za-z0-9_-]{1,200}$/.test(body.desafio))return reply(200,{resposta:mac(key,['verificacao.',body.desafio]).toString('hex')});
  if(body.tipo==='teste'&&body.teste===true)return reply(200,{ok:true,teste:true});
- const event=req.headers['x-idlehub-evento'];
- if(body.tipo!=='voto'||body.teste!==false||typeof game()!=='string'||!/^[-a-z0-9]{1,100}$/.test(game())||body.jogo!==game()||typeof event!=='string'||!/^evt_[A-Za-z0-9_-]{1,200}$/.test(event)||event!==body.evento||event!==req.headers['idempotency-key'])return reply(400,{erro:'evento'});
+ const event=req.headers['x-idlehub-evento'],gameSlug=game();
+ if(body.tipo!=='voto'||body.teste!==false)return reply(400,{erro:'evento'});
+ if(typeof gameSlug!=='string'||!/^[-a-z0-9]{1,100}$/.test(gameSlug))return reply(500,{erro:'configuracao'});
+ if(body.jogo!==gameSlug||typeof event!=='string'||!/^evt_[A-Za-z0-9_-]{1,200}$/.test(event)||event!==body.evento||event!==req.headers['idempotency-key'])return reply(400,{erro:'evento'});
  if(typeof body.jogador!=='string'||!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(body.jogador))return reply(404,{erro:'jogador'});
  if(Date.now()>=deadline)return reply(503,{erro:'tempo'});
  try{const result=await pay({event,jogador:body.jogador,deadline});return reply(result.status,result.body);}catch{return reply(503,{erro:'pagamento_indisponivel'});}
