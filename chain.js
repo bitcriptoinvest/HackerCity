@@ -702,8 +702,10 @@ async function syncWalletCity(){
   const c=await boxDeadline(context(),15000,'A Devnet demorou a responder.'),p=await boxDeadline(load(c),15000,'A consulta do jogador demorou.');
   if(!current())return;
   const before=JSON.stringify(cityChainPlayer?.equipment),after=JSON.stringify(p?.equipment);
+  ccTeamProfiles={owner,slots:new Map(),state:'loading'};
   if(before!==after||cityChainOwner!==owner)syncCityActors(p,owner);else{cityChainPlayer=p;paintChainHUD();}
   cityProgressNotice(p?'Progresso atualizado · '+p.equipment.filter(e=>e.active).length+' CyberPunks equipados.':'Você ainda não possui cadastro.');
+  void ccTeamReadProfiles(c,p,current);
   renderCurrentMining(p,c);const base=document.getElementById('hcBaseCycle');if(base&&!busy)base.innerHTML=baseCycleCards(p);
   // Balance lookups must never delay or erase the confirmed player state.
   const tasks=[
@@ -1911,6 +1913,33 @@ window.HC_MULTIPLAYER_PLAYER=()=>{
 };
 const ccTeamColors=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'];
 
+let ccTeamProfiles={owner:null,slots:new Map(),state:'loading'};
+async function ccTeamReadProfiles(c,p,current){
+ const owner=c.owner.toBase58();
+ try{
+  const slots=(p?.equipment||[]).map((e,i)=>e.active?i:-1).filter(i=>i>=0);
+  const keys=slots.map(i=>dexP(c,enc('assignment'),c.player.toBytes(),Uint8Array.of(i)));
+  const records=keys.length?await c.r.getMultipleAccountsInfo(keys,'confirmed'):[];
+  const ad=await disc('account:EquipmentAssignment'),items=[],indexes=[],profiles=new Map();
+  records.forEach((a,j)=>{
+   const i=slots[j];
+   if(!a||(a.owner.equals(sys())&&!a.data.length)){profiles.set(i,null);return;}
+   if(!a.owner.equals(c.program)||a.data.length!==72||!equal(a.data.slice(0,8),ad))throw Error('Registro de equipamento inválido.');
+   items.push(pk(a.data.slice(8,40)));indexes.push(i);
+  });
+  const rows=items.length?await c.r.getMultipleAccountsInfo(items,'confirmed'):[],id=await disc('account:InventoryItem');
+  rows.forEach((a,j)=>{if(!a||!a.owner.equals(c.program)||a.data.length!==43||!equal(a.data.slice(0,8),id)||!pk(a.data.slice(8,40)).equals(c.owner)||a.data[40]!==0||a.data[41]!==p.equipment[indexes[j]].hacker||a.data[42]!==1)throw Error('CyberPunk equipado inválido.');});
+  const identities=await characterIdentities(c,items);
+  items.forEach((item,j)=>{const profile=identities.get(item.toBase58())||null;if(profile&&profile.rarity!==p.equipment[indexes[j]].hacker)throw Error('Raridade inconsistente.');profiles.set(indexes[j],profile);});
+  if(current()){ccTeamProfiles={owner,slots:profiles,state:'ready'};ccTeamRender(true);}
+ }catch(err){if(current()){ccTeamProfiles={owner,slots:new Map(),state:'error'};ccTeamRender(true);console.warn('Identidades da equipe:',err);}}
+}
+function ccTeamProfileHtml(profile,state){
+ if(!profile)return '<p class="cc-team-identity-note">'+(state==='ready'?'Personagem legado · sem ficha PvP individual.':state==='error'?'Não foi possível consultar os atributos. Atualize a equipe.':'Consultando atributos na Solana…')+'</p>';
+ const esc=v=>String(v).replace(/[&<>"']/g,x=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+ return '<div class="cc-team-identity"><strong>'+esc(profile.name)+'</strong><small>'+esc(profile.id)+' · '+esc(profile.role)+'</small></div><div class="cc-team-combat" aria-label="Atributos de combate">'+[['Ataque',profile.stats.ataque],['Defesa',profile.stats.defesa],['HP',profile.stats.vida],['Mana',profile.stats.mana]].map(([label,value])=>'<div><small>'+label+'</small><b>'+esc(value)+'</b></div>').join('')+'</div>';
+}
+
 function ccTeamRender(force=false){
  const root=document.getElementById('ccTeamRoot');if(!root)return;
  const owner=connected||null;ccTeamRead(owner);
@@ -1920,7 +1949,8 @@ function ccTeamRender(force=false){
  const projection=miningProjection(p);
  if(ccTeamFocus<0||ccTeamFocus>=p.equipment.length)ccTeamFocus=lead>=0?lead:0;
  const slot=ccTeamFocus,e=p.equipment[slot],v=projection.slots.find(x=>x.i===slot);
- const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready]);
+ const identityState=e?.active&&ccTeamProfiles.owner===owner?ccTeamProfiles.state:'loading',profile=e?.active&&identityState==='ready'?ccTeamProfiles.slots.get(slot):null;
+ const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready,identityState,profile?.id]);
  if(!force&&sig===ccTeamSignature&&root.dataset.ready==='1')return;
  root.dataset.ready='1';ccTeamSignature=sig;
  const rate=Number(projection.rate)/1000000;
@@ -1929,8 +1959,8 @@ function ccTeamRender(force=false){
   const rarity=occupied?rarityNames[item.hacker]:'',color=occupied?ccTeamColors[item.hacker]:'#a9c5d7';
   return '<button type="button" class="cc-team-slot '+(i===lead?'is-leader':'')+'" data-cc-team-slot="'+i+'" aria-pressed="'+(i===slot)+'" aria-label="Slot '+(i+1)+' '+(locked?'bloqueado':occupied?rarity:'livre')+'" '+(locked?'disabled':'')+' style="--rarity:'+color+'"><span class="cc-slot-num">'+String(i+1).padStart(2,'0')+'</span>'+(i===lead?'<span class="cc-leader-crown" aria-hidden="true">♛</span>':'')+(occupied?'<img src="assets/sprites/walk'+ccTeamAppearance(i)+'-0.png" alt="" width="38" height="42"><span class="cc-slot-label">'+rarity+'</span>':'<span class="cc-slot-mark">'+(locked?'▣':'+')+'</span><span class="cc-slot-label">'+(locked?'Bloqueado':'Livre')+'</span>')+'</button>';
  }).join('');
- const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p><p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
- root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+'<div class="cc-team-detail">'+detail+'</div><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
+ const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p>'+ccTeamProfileHtml(profile,identityState)+'<p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
+ root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+'<div class="cc-team-detail">'+detail+'</div><button class="action" type="button" data-cc-team-inventory>VER TODOS OS CYBERPUNKS</button><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
 }
 const ccTeamDock=document.getElementById('ccTeamDock');
 const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
@@ -2119,6 +2149,7 @@ body.addEventListener('click',async e=>{
 });
 setInterval(()=>void genesisRefresh(),1000);
 const ccTeamOpenOriginal=openPanel;
+data.ownedInventory=['Meus CyberPunks e notebooks · Devnet',()=>data.inventory[1]()+'<button class="action" type="button" data-open="inventory">Voltar à equipe</button>'];
 data.teamSlot=['Equipar / desequipar CyberPunk · Devnet',()=>'<section class="hc-menu-card"><h3>Slot '+(ccTeamFocus+1)+'</h3><button type="button" class="action hc-quiet" data-inventory-load>Atualizar equipamentos</button><div id="hcInventoryItems" data-equip-slot="'+ccTeamFocus+'" role="status">Consultando equipamentos…</div></section><button type="button" class="action" data-open="inventory">Voltar à equipe</button>'];
 function ccTeamOpenSlot(){ccTeamOpenOriginal('teamSlot');const refresh=body.querySelector('[data-inventory-load]');if(refresh&&!busy){hcAutoReads.set(refresh,connected);refresh.click();}}
 // A vacant, unlocked team position offers the existing kind-0 CyberPunk box.
@@ -2141,7 +2172,8 @@ body.addEventListener('click',e=>{
  ccTeamOpenSlot();
 });
 ccTeamDock.addEventListener('click',e=>{
- const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
+ const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-manage],[data-cc-team-inventory]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
+ if(b.hasAttribute('data-cc-team-inventory')){ccTeamOpenOriginal('ownedInventory');return;}
  const p=cityChainPlayer,cap=p.capacity??16;
  if(b.hasAttribute('data-cc-team-slot')){const i=Number(b.dataset.ccTeamSlot);if(!Number.isInteger(i)||i<0||i>=cap||!p.equipment[i])return;ccTeamFocus=i;ccTeamRender(true);if(!p.equipment[i].active){ccTeamOpenOriginal('mercenaryBox');return;}}
  else if(b.hasAttribute('data-cc-team-manage')){if(busy){toast('Conclua a operação atual primeiro.');return;}ccTeamOpenSlot();return;}

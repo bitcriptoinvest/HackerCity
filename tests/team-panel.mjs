@@ -42,3 +42,24 @@ for(const capacity of [4,8,12,16,20,24]){
  assert.doesNotMatch(root.innerHTML,/data-cc-team-page/);
 }
 console.log('All 24 squad slots and laboratory locks verified.');
+
+const profilePart=src.slice(src.indexOf('function ccTeamProfileHtml('),src.indexOf('function ccTeamRender('));
+const renderProfile=new Function(profilePart+';return ccTeamProfileHtml;')();
+const profile={name:'Teste',id:'CP-0001',role:'Operador',stats:{ataque:76,defesa:52,vida:811,mana:278}};
+const detail=renderProfile(profile,'ready');
+for(const value of ['Teste','CP-0001','Ataque','76','Defesa','52','HP','811','Mana','278'])assert.ok(detail.includes(value));
+assert.match(renderProfile(null,'ready'),/Personagem legado/);
+assert.match(renderProfile(null,'loading'),/Consultando/);
+assert.match(renderProfile(null,'error'),/Não foi possível/);
+assert.doesNotMatch(renderProfile(null,'ready'),/cc-team-combat/);
+assert.match(renderProfile({...profile,name:'<img>'},'ready'),/&lt;img&gt;/);
+assert.match(src,/void ccTeamReadProfiles\(c,p,current\)/);
+assert.match(src,/data\.ownedInventory=/);
+assert.match(src,/data-cc-team-inventory/);
+const root={dataset:{ready:'1'},innerHTML:''};
+const player={capacity:4,equipment:Array.from({length:24},(_,i)=>({active:i===0,hacker:0,laptop:0}))};
+const pc=vm.createContext({document:{getElementById:()=>root},connected:'test',cityChainOwner:'test',cityChainPlayer:player,ccTeamRead:()=>{},ccTeamLeader:()=>0,miningProjection:()=>({rate:0n,bonus:0,slots:[]}),ccTeamFocus:0,ccTeamPrefs:{skins:{}},ccTeamSignature:'',ccTeamColors:['#fff'],rarityNames:['Comum'],ccTeamAppearance:()=>0,ccTeamProfiles:{owner:'test',state:'ready',slots:new Map([[0,profile]])},ccTeamProfileHtml:renderProfile});
+vm.runInContext(renderSource,pc);pc.ccTeamRender(true);
+assert.match(root.innerHTML,/CP-0001/);assert.match(root.innerHTML,/Mana/);assert.match(root.innerHTML,/VER TODOS OS CYBERPUNKS/);
+pc.ccTeamProfiles.owner='another-wallet';pc.ccTeamRender(true);assert.doesNotMatch(root.innerHTML,/CP-0001/);
+console.log('Squad identity, four combat stats, legacy and wallet isolation verified.');
