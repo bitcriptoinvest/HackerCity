@@ -2152,31 +2152,49 @@ async function genesisRefresh(force=false){
 }
 
 // IdleHub: public wallet is the canonical player identity. Never send authentication secrets.
+// Reuse the normal custody withdrawal route; this is a balance read, never a second payout.
+const idlehubMissionView=data.missions[1];
+data.missions[1]=()=>idlehubMissionView().replace(
+ '<button type="button" class="action hc-quiet" data-idlehub-refresh>Atualizar missão IdleHub</button>',
+ '<div class="op-metrics"><div><small>SALDO DISPONÍVEL NO COFRE HC</small><b id="idlehubVaultBalance" aria-live="polite">—</b></div></div><p><small>Os 100 HC por voto entram automaticamente neste saldo, junto com os demais créditos do jogo. Não é necessário resgatar o voto. O saque para a carteira tem taxa de 2%.</small></p><div class="actions"><button type="button" class="action hc-quiet" data-idlehub-refresh>ATUALIZAR SALDO</button><button type="button" class="action op-cta" data-open="custody" data-idlehub-withdraw disabled>SACAR HC PARA WALLET</button></div>'
+);
 let idlehubReadVersion=0,idlehubNode=null,idlehubLast=0,idlehubReading=false,idlehubOwner=null;
 async function refreshIdleHubMission(force=false){
- const out=document.getElementById('idlehubMissionStatus'),link=document.getElementById('idlehubVoteLink'),prepare=body.querySelector('[data-idlehub-prepare]');
- if(!out||!link||!prepare||modal.hidden)return;
- if(!force&&idlehubNode===out&&idlehubOwner===connected&&(idlehubReading||Date.now()-idlehubLast<15000))return;
- const version=++idlehubReadVersion,address=connected;
+ const out=document.getElementById('idlehubMissionStatus'),link=document.getElementById('idlehubVoteLink'),prepare=body.querySelector('[data-idlehub-prepare]'),balance=document.getElementById('idlehubVaultBalance'),withdraw=body.querySelector('[data-idlehub-withdraw]');
+ if(!out||!link||!prepare||!balance||!withdraw||modal.hidden)return;
+ const address=connected,changed=idlehubNode!==out||idlehubOwner!==address;
+ if(!changed&&!force&&(busy||idlehubReading||Date.now()-idlehubLast<15000))return;
+ const version=++idlehubReadVersion;
  idlehubNode=out;idlehubOwner=address;idlehubLast=Date.now();idlehubReading=true;
  const valid=()=>version===idlehubReadVersion&&out.isConnected&&address===connected&&!modal.hidden;
- link.hidden=true;link.removeAttribute('href');prepare.hidden=true;
+ if(changed||force){balance.textContent='—';withdraw.disabled=true;link.hidden=true;link.removeAttribute('href');prepare.hidden=true;}
  try{
-  if(!address){out.textContent='Conecte a carteira.';return;}
-  out.textContent='Consultando missão IdleHub…';
-  const response=await fetch('/api/idlehub-status',{cache:'no-store',signal:AbortSignal.timeout(6000)});
-  if(!response.ok)throw Error('Consulta indisponível.');
-  const state=await response.json();if(!valid())return;
-  if(!state.enabled||typeof state.jogo!=='string'||!/^[-a-z0-9]{1,100}$/.test(state.jogo)){out.textContent='Recompensas aguardando configuração no servidor.';return;}
+  if(!address||walletProvider()?.publicKey?.toString()!==address){balance.textContent='—';withdraw.disabled=true;link.hidden=true;prepare.hidden=true;out.textContent='Conecte a carteira.';return;}
+  if(changed||force)out.textContent='Consultando saldo HC na Devnet…';
   const c=await context(),personal=dexP(c,enc('personal'),c.player.toBytes());
   const [player,vault]=await c.r.getMultipleAccountsInfo([c.player,personal],'confirmed');if(!valid())return;
-  if(!player){out.textContent='Conclua o cadastro no jogo antes de votar.';return;}
-  if(c.paused){out.textContent='Economia pausada temporariamente.';return;}
-  if(!vault){prepare.hidden=false;out.textContent='Ative seu cofre HC uma única vez para receber os votos.';return;}
-  if(!vault.owner.equals(dexToken())||vault.data.length!==165||!pk(vault.data.slice(0,32)).equals(c.mint)||!pk(vault.data.slice(32,64)).equals(c.config))throw Error('Cofre HC inválido.');
-  const url=new URL('https://idlehub.io/votar/'+state.jogo);url.searchParams.set('jogador',address);
-  link.href=url.href;link.hidden=false;out.textContent='Pronto para votar. A recompensa será creditada após confirmação na Devnet.';
- }catch{if(valid())out.textContent='Não foi possível consultar a missão. Atualize e tente novamente.';}
+  if(walletProvider()?.publicKey?.toString()!==address){balance.textContent='—';withdraw.disabled=true;link.hidden=true;prepare.hidden=true;out.textContent='Reconecte sua carteira.';return;}
+  if(!player){balance.textContent='0 HC';withdraw.disabled=true;link.hidden=true;prepare.hidden=true;out.textContent='Conclua o cadastro no jogo antes de votar.';return;}
+  let n=0n;
+  if(vault){
+   if(!vault.owner.equals(dexToken())||vault.data.length!==165||!pk(vault.data.slice(0,32)).equals(c.mint)||!pk(vault.data.slice(32,64)).equals(c.config)||vault.data[108]!==1)throw Error('Cofre HC inválido.');
+   n=new DataView(vault.data.buffer,vault.data.byteOffset,vault.data.byteLength).getBigUint64(64,true);
+  }
+  balance.textContent=dexDisplay(n,0)+' HC';withdraw.disabled=!vault||n===0n||c.paused;
+  if(cityChainOwner===address&&!busy){personalHC=n;paintChainHUD();}
+  if(c.paused){link.hidden=true;prepare.hidden=true;out.textContent='Economia pausada temporariamente. Saldo preservado.';return;}
+  if(!vault){link.hidden=true;prepare.hidden=false;out.textContent='Ative seu cofre HC uma única vez para receber os votos.';return;}
+  prepare.hidden=true;
+  // Readiness and payout balance are independent: existing HC remains visible even if IdleHub is unavailable.
+  try{
+   const response=await fetch('/api/idlehub-status',{cache:'no-store',signal:AbortSignal.timeout(6000)});
+   if(!response.ok)throw Error('Consulta indisponível.');
+   const state=await response.json();if(!valid())return;
+   if(!state.enabled||typeof state.jogo!=='string'||!/^[-a-z0-9]{1,100}$/.test(state.jogo)){link.hidden=true;out.textContent='Novos votos aguardando configuração no servidor. Saldo do cofre atualizado.';return;}
+   const url=new URL('https://idlehub.io/votar/'+state.jogo);url.searchParams.set('jogador',address);
+   link.href=url.href;link.hidden=false;out.textContent='Saldo atualizado na Devnet. A recompensa de 100 HC entra automaticamente após confirmação do voto.';
+  }catch{if(valid()){link.hidden=true;out.textContent='Saldo atualizado. Consulta de novos votos indisponível no momento.';}}
+ }catch{if(valid()){balance.textContent='Indisponível';withdraw.disabled=true;link.hidden=true;prepare.hidden=true;out.textContent='Não foi possível consultar o cofre. Atualize e tente novamente.';}}
  finally{if(version===idlehubReadVersion)idlehubReading=false;}
 }
 body.addEventListener('click',async e=>{
