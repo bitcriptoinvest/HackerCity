@@ -537,46 +537,69 @@ pub mod hc_store {
     pub fn deposit_genesis_liquidity(_ctx:Context<ChangeGenesisLiquidity>,_lamports:u64,_usdi_units:u64,_min_shares:u64)->Result<()> {
         Err(error!(StoreError::InvalidItem))
     }
-    pub fn deposit_genesis_internal(ctx:Context<DepositGenesisInternal>,lamports:u64,usdi_units:u64,min_shares:u64)->Result<()> {
+    // Legacy shared-pool deposits are retired. Existing positions may still redeem.
+    pub fn deposit_genesis_internal(_ctx:Context<DepositGenesisInternal>,_lamports:u64,_usdi_units:u64,_min_shares:u64)->Result<()> {
+        Err(error!(StoreError::InvalidItem))
+    }
+    // Principal is held in an owner-specific program PDA and SPL vault, never in the DEX.
+    pub fn initialize_genesis_principal(ctx:Context<InitializeGenesisPrincipal>)->Result<()> {
         require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
-        require!(min_shares>0,StoreError::InvalidItem);
-        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        require!(ctx.accounts.mission.community_shares==0&&ctx.accounts.mission.total_shares==0,StoreError::InvalidItem);
+        ctx.accounts.principal.owner=ctx.accounts.owner.key();
+        Ok(())
+    }
+    // The oracle determines actual USDI at execution, bounded by the signed quote.
+    pub fn deposit_genesis_principal(ctx:Context<ChangeGenesisPrincipal>,lamports:u64,min_usdi:u64,max_usdi:u64)->Result<()> {
+        require!(ctx.accounts.mission.enabled&&!ctx.accounts.config.paused,StoreError::Paused);
+        require!(ctx.accounts.mission.community_shares==0&&ctx.accounts.mission.total_shares==0,StoreError::InvalidItem);
         let now=Clock::get()?.unix_timestamp;
         let price=read_sol_usd(&ctx.accounts.oracle.to_account_info(),now)?;
-        let value=genesis_pair_value(lamports,usdi_units,price)?;
-        require!(ctx.accounts.personal_usdi.amount>=usdi_units,StoreError::InsufficientReserve);
+        let units=genesis_bounded_pair(lamports,price,min_usdi,max_usdi)?;
+        let value=units.checked_mul(2).ok_or(StoreError::Overflow)?;
         let wallet=ctx.accounts.personal_sol.to_account_info();
+        let vault=ctx.accounts.principal.to_account_info();
         let remaining=wallet.lamports().checked_sub(lamports).ok_or(StoreError::InsufficientReserve)?;
-        require!(remaining>=Rent::get()?.minimum_balance(wallet.data_len()),StoreError::InsufficientReserve);
-        let pool=ctx.accounts.pool.to_account_info();
-        let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
-        let tokens=ctx.accounts.token_pool.amount;
-        require!(genesis_required_usdi(lamports,price)==Some(usdi_units),StoreError::InvalidItem);
-        let nav=genesis_nav(sol,tokens,price)?;
-        let m=&mut ctx.accounts.mission;
-        let pos=&mut ctx.accounts.position;
-        // Seed administrator's shares with the pre-existing pool NAV, not community progress.
-        let total=if m.community_shares==0 {nav} else {m.total_shares};
-        require!(m.community_shares<=total&&pos.shares<=m.community_shares,StoreError::InvalidItem);
-        // Equal USD value deposits can change an imbalanced fixed-price pool's composition.
-        // Mint against total oracle-valued NAV, not either reserve alone.
-        let shares=genesis_mint_shares(value,nav,total)?;
-        require!(shares>=min_shares,StoreError::InvalidItem);
+        require!(remaining>=Rent::get()?.minimum_balance(wallet.data_len())&&ctx.accounts.personal_usdi.amount>=units,StoreError::InsufficientReserve);
+        let m=&mut ctx.accounts.mission;let pos=&mut ctx.accounts.principal;
         settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,now,m.reward_start)?;
-        if pos.shares==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
-        m.total_shares=total.checked_add(shares).ok_or(StoreError::Overflow)?;
-        m.community_shares=m.community_shares.checked_add(shares).ok_or(StoreError::Overflow)?;
-        m.active_usd=m.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
-        if m.reward_start==0 && m.active_usd>=GENESIS_GOAL {m.reward_start=now.max(1);}
-        pos.shares=pos.shares.checked_add(shares).ok_or(StoreError::Overflow)?;
+        if pos.sol==0&&pos.usdi==0 {m.contributors=m.contributors.checked_add(1).ok_or(StoreError::Overflow)?;}
+        pos.sol=pos.sol.checked_add(lamports).ok_or(StoreError::Overflow)?;
+        pos.usdi=pos.usdi.checked_add(units).ok_or(StoreError::Overflow)?;
         pos.active_usd=pos.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
+        m.active_usd=m.active_usd.checked_add(value).ok_or(StoreError::Overflow)?;
+        if m.reward_start==0&&m.active_usd>=GENESIS_GOAL {m.reward_start=now.max(1);}
         genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
-        let after=pool.lamports().checked_add(lamports).ok_or(StoreError::Overflow)?;
+        let after=vault.lamports().checked_add(lamports).ok_or(StoreError::Overflow)?;
         **wallet.try_borrow_mut_lamports()?=remaining;
-        **pool.try_borrow_mut_lamports()?=after;
-        let bump=[ctx.bumps.config];
-        let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
-        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.personal_usdi.to_account_info(),to:ctx.accounts.token_pool.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),usdi_units,6)?;
+        **vault.try_borrow_mut_lamports()?=after;
+        let bump=[ctx.bumps.config];let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.personal_usdi.to_account_info(),to:ctx.accounts.principal_usdi.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),units,6)?;
+        Ok(())
+    }
+    // A percentage of each recorded principal, independent of price, DEX reserves,
+    // admin pause, or oracle availability. 10000 bps returns every remaining unit.
+    pub fn withdraw_genesis_principal(ctx:Context<ChangeGenesisPrincipal>,bps:u16,min_sol:u64,min_usdi:u64)->Result<()> {
+        require!(ctx.accounts.mission.community_shares==0&&ctx.accounts.mission.total_shares==0,StoreError::InvalidItem);
+        let m=&mut ctx.accounts.mission;let pos=&mut ctx.accounts.principal;
+        let (sol,units,cost)=genesis_principal_quote(pos.sol,pos.usdi,pos.active_usd,bps)?;
+        require!(sol>=min_sol&&units>=min_usdi,StoreError::InsufficientReserve);
+        let vault=pos.to_account_info();let wallet=ctx.accounts.personal_sol.to_account_info();
+        let remaining=vault.lamports().checked_sub(sol).ok_or(StoreError::InsufficientReserve)?;
+        require!(remaining>=Rent::get()?.minimum_balance(vault.data_len())&&ctx.accounts.principal_usdi.amount>=units,StoreError::InsufficientReserve);
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp,m.reward_start)?;
+        pos.sol=pos.sol.checked_sub(sol).ok_or(StoreError::Overflow)?;
+        pos.usdi=pos.usdi.checked_sub(units).ok_or(StoreError::Overflow)?;
+        pos.active_usd=pos.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        m.active_usd=m.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        if pos.sol==0&&pos.usdi==0 {require!(pos.active_usd==0,StoreError::InvalidItem);m.contributors=m.contributors.checked_sub(1).ok_or(StoreError::Overflow)?;}
+        genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
+        let after=wallet.lamports().checked_add(sol).ok_or(StoreError::Overflow)?;
+        **vault.try_borrow_mut_lamports()?=remaining;
+        **wallet.try_borrow_mut_lamports()?=after;
+        if units>0 {
+            let bump=[ctx.bumps.config];let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.principal_usdi.to_account_info(),to:ctx.accounts.personal_usdi.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),units,6)?;
+        }
         Ok(())
     }
     // Withdrawals do not require a live oracle, mission enabled, or unpaused economy.
@@ -1801,6 +1824,70 @@ pub struct DepositGenesisInternal<'info>{
     pub oracle:UncheckedAccount<'info>,
     pub token_program:Program<'info,Token>,
     pub system_program:Program<'info,System>,
+}
+#[account]
+pub struct GenesisPrincipal {pub owner:Pubkey,pub sol:u64,pub usdi:u64,pub active_usd:u64}
+#[derive(Accounts)]
+pub struct InitializeGenesisPrincipal<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Box<Account<'info,Player>>,
+    #[account(seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Box<Account<'info,GenesisLiquidity>>,
+    #[account(seeds=[b"usdi",config.key().as_ref()],bump,has_one=mint)] pub usdi:Box<Account<'info,UsdiConfig>>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Box<Account<'info,Mint>>,
+    #[account(init,payer=owner,space=64,seeds=[b"genesis-principal-v3",player.key().as_ref()],bump)] pub principal:Box<Account<'info,GenesisPrincipal>>,
+    #[account(init,payer=owner,seeds=[b"genesis-usdi-v3",principal.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub principal_usdi:Box<Account<'info,TokenAccount>>,
+    pub token_program:Program<'info,Token>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct ChangeGenesisPrincipal<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
+    #[account(mut,has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Box<Account<'info,Player>>,
+    #[account(seeds=[b"laboratories",player.key().as_ref()],bump)] pub laboratories:Box<Account<'info,MiningLaboratories>>,
+    #[account(mut,seeds=[b"mining-bonuses",player.key().as_ref()],bump)] pub bonuses:Box<Account<'info,MiningBonuses>>,
+    #[account(mut,seeds=[b"mining-cycle",player.key().as_ref()],bump)] pub cycle:Box<Account<'info,MiningCycle>>,
+    #[account(mut,seeds=[b"genesis-liquidity-v2",config.key().as_ref()],bump)] pub mission:Box<Account<'info,GenesisLiquidity>>,
+    #[account(mut,has_one=owner,seeds=[b"genesis-principal-v3",player.key().as_ref()],bump)] pub principal:Box<Account<'info,GenesisPrincipal>>,
+    #[account(seeds=[b"usdi",config.key().as_ref()],bump,has_one=mint)] pub usdi:Box<Account<'info,UsdiConfig>>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Box<Account<'info,Mint>>,
+    #[account(mut,seeds=[b"genesis-usdi-v3",principal.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub principal_usdi:Box<Account<'info,TokenAccount>>,
+    #[account(mut,has_one=owner,seeds=[b"personal-sol",player.key().as_ref()],bump)] pub personal_sol:Box<Account<'info,PersonalSolWallet>>,
+    #[account(mut,seeds=[b"personal-usdi",player.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub personal_usdi:Box<Account<'info,TokenAccount>>,
+    /// CHECK: authenticated by read_sol_usd for deposits; never read for withdrawals.
+    pub oracle:UncheckedAccount<'info>,
+    pub token_program:Program<'info,Token>,
+    pub system_program:Program<'info,System>,
+}
+fn genesis_bounded_pair(sol:u64,price:u64,min:u64,max:u64)->Result<u64>{
+    let units=genesis_usd(sol,price)?;
+    require!(min>0&&min<=units&&units<=max,StoreError::InvalidItem);
+    Ok(units)
+}
+fn genesis_principal_quote(sol:u64,usdi:u64,cost:u64,bps:u16)->Result<(u64,u64,u64)>{
+    require!(bps>0&&bps<=10000,StoreError::InvalidItem);
+    let scale=|v:u64|->u64{(u128::from(v)*u128::from(bps)/10000) as u64};
+    let (a,b)=(scale(sol),scale(usdi));
+    require!(a>0||b>0,StoreError::InvalidItem);
+    let c=if a==sol&&b==usdi{cost}else{((u128::from(cost)*u128::from(bps)+9999)/10000) as u64};
+    Ok((a,b,c))
+}
+#[cfg(test)]
+mod genesis_principal_tests{
+    use super::*;
+    #[test]fn exact_full_and_partial(){
+        let (a,b,c)=genesis_principal_quote(2_000_000_000,252_153_190,504_306_380,5000).unwrap();
+        assert_eq!((a,b,c),(1_000_000_000,126_076_595,252_153_190));
+        assert_eq!(genesis_principal_quote(2_000_000_000-a,252_153_190-b,504_306_380-c,10000).unwrap(),(a,b,c));
+        assert_eq!(genesis_principal_quote(u64::MAX,u64::MAX,u64::MAX,10000).unwrap(),(u64::MAX,u64::MAX,u64::MAX));
+        assert!(genesis_principal_quote(1,1,1,1).is_err());assert!(genesis_principal_quote(100,100,100,10001).is_err());
+    }
+    #[test]fn quote_changes_within_signed_bounds(){
+        assert_eq!(genesis_bounded_pair(1_000_000_000,150_010_000,149_000_000,151_000_000).unwrap(),150_010_000);
+        assert!(genesis_bounded_pair(1_000_000_000,151_000_001,149_000_000,151_000_000).is_err());
+        assert!(genesis_bounded_pair(1_000_000_000,148_999_999,149_000_000,151_000_000).is_err());
+    }
 }
 #[account]
 pub struct GenesisMission{pub enabled:bool,pub total_sol:u64,pub total_usd:u64,pub contributors:u64}
