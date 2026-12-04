@@ -2031,6 +2031,8 @@ body.addEventListener('click',async e=>{
  if(btn.hasAttribute('data-genesis-refresh')){void genesisRefresh(true);return;}if(busy||btn.disabled)return;
  const out=document.getElementById(btn.hasAttribute('data-genesis-admin')?'genesisAdminStatus':'genesisStatus');if(!out)return;
  const requestedSol=document.getElementById('genesisAmount')?.value,requestedUsdi=document.getElementById('genesisUsdiAmount')?.value,requestedPct=document.getElementById('genesisWithdrawAmount')?.value;
+ const resultOut=btn.hasAttribute('data-genesis-admin')?out:document.getElementById('genesisOperationResult')||out;
+ resultOut.textContent='Preparando operação…';
  beginBusy('Operação Gênesis');btn.disabled=true;
  try{
   const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
@@ -2058,11 +2060,15 @@ body.addEventListener('click',async e=>{
    const ixs=[];
    if(deposit){
     const sol=dexUnits(requestedSol.trim().replace(',','.'),9),price=await dexSolUsd(c),usdi=genesisRequiredUsdi(sol,price);
-    if(requestedUsdi!==amount(usdi))throw Error('Cotação mudou. Confira o novo valor e tente novamente.');
+    // Requote before confirmation: the wallet has not signed and no deposit has been sent.
+    // Never submit an old quote or relax the contract's exact 50/50 check.
+    const quoteChanged=requestedUsdi!==amount(usdi);
+    const shownUsdi=document.getElementById('genesisUsdiAmount'),shownTotal=document.getElementById('genesisDepositTotal');
+    if(shownUsdi)shownUsdi.value=amount(usdi);if(shownTotal)shownTotal.textContent='US$ '+genesisUsdText(usdi*2n);
     const shares=genesisDepositShares(sol,usdi,price,reserves,fresh.mission);
     const funds=await genesisFundingBalances(c,p);
     if(funds[0]<sol||funds[1]<usdi)throw Error('Saldo SOL ou USDI insuficiente no jogo.');
-    if(!confirm('DEVNET: aplicar '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI (US$ '+genesisUsdText(usdi*2n)+') do saldo do jogo? A retirada é proporcional aos ativos do pool, sem garantia de valor original. Taxas de rede e eventual aluguel adicionais.'))throw Error('Cancelado.');
+    if(!confirm((quoteChanged?'Cotação atualizada. Confira os novos valores.\n\n':'')+'DEVNET: aplicar '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI (US$ '+genesisUsdText(usdi*2n)+') do saldo do jogo? A retirada é proporcional aos ativos do pool, sem garantia de valor original. Taxas de rede e eventual aluguel adicionais.'))throw Error('Cancelado.');
     if(!fresh.position)ixs.push(await dexIx(c,'initialize_genesis_position',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(key),meta(genesisPositionKey(c),false,true),meta(sys())]));
     ixs.push(await dexIx(c,'deposit_genesis_internal',genesisInternalKeys(c,p,lab),[...dexU64(sol),...dexU64(usdi),...dexU64(shares)]));
    }else{
@@ -2073,8 +2079,9 @@ body.addEventListener('click',async e=>{
    }
    signature=await dexTx(c,ixs);
   }
-  out.textContent='Transação confirmada: '+signature;toast('Operação Gênesis confirmada na Devnet.');
- }catch(err){out.textContent=String(err.message||err);toast('Confira o status antes de repetir.');}
+  resultOut.textContent='Transação confirmada: '+signature;toast('Operação Gênesis confirmada na Devnet.');
+  if(btn.hasAttribute('data-genesis-contribute')){const field=document.getElementById('genesisAmount');if(field&&field.value===requestedSol)field.value='';}
+ }catch(err){resultOut.textContent=String(err.message||err);toast('Confira o status antes de repetir.');}
  finally{busy=false;btn.disabled=false;genesisReserves=null;genesisPaintPair();genesisPaintWithdrawal();void genesisRefresh(true);}
 });
 setInterval(()=>void genesisRefresh(),1000);

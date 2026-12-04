@@ -58,3 +58,25 @@ els.genesisAmount.value='0,1';check(ready,/Aporte disponível/,false);assert.equ
 pctx.busy=true;check(ready,/Outra operação/);pctx.busy=false;
 check({...ready,address:'other'},/Consultando missão/);
 console.log('Genesis contribution gate: 13 cases approved.');
+
+// Existing position must accept further deposits without creating a second position.
+// Fixtures use a constant oracle quote and no swaps between deposits.
+const price2=150000000n,sol2=100000000n,usdi2=15000000n;
+let reserves2=[4000000000n,10000000000n],mission2={community:0n,total:0n},position2=0n;
+for(let i=0;i<3;i++){
+ const shares2=ctx.genesisDepositShares(sol2,usdi2,price2,reserves2,mission2);
+ assert.equal(shares2,30000000n);
+ const nav2=reserves2[0]*price2/1000000000n+reserves2[1];
+ mission2={community:mission2.community+shares2,total:(mission2.community===0n?nav2:mission2.total)+shares2};
+ position2+=shares2;reserves2=[reserves2[0]+sol2,reserves2[1]+usdi2];
+}
+assert.equal(position2,90000000n);
+assert.equal(mission2.community,90000000n);
+assert.deepEqual(Array.from(ctx.genesisWithdrawQuote(position2,mission2.total,...reserves2)),[position2*reserves2[0]/mission2.total,position2*reserves2[1]/mission2.total]);
+const handler=s.slice(s.indexOf("const genesisAdmin=data.admin"),s.indexOf("setInterval(()=>void genesisRefresh()",s.indexOf("const genesisAdmin=data.admin")));
+assert.match(handler,/if\(!fresh\.position\)ixs\.push/);
+assert.match(handler,/quoteChanged\?'Cotação atualizada/);
+assert.match(handler,/resultOut\.textContent=String\(err\.message\|\|err\)/);
+assert.doesNotMatch(handler,/if\(requestedUsdi!==amount\(usdi\)\)throw/);
+assert.match(handler,/if\(field&&field\.value===requestedSol\)field\.value=''/);
+console.log('Genesis repeated deposits, requote confirmation and persistent operation status checks passed.');
