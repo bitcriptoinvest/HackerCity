@@ -2159,7 +2159,6 @@ act=function(a){
 ccTeamDock.addEventListener('toggle',()=>{if(ccTeamDock.open)ccTeamRender(true);});
 setInterval(()=>{if(!document.hidden&&ccTeamDock.open)ccTeamRender();},1000);
 
-})();
 
 const characterAdminPanel=data.admin[1];
 data.admin[1]=()=>characterAdminPanel()+(isCreator()?'<section class="hc-menu-card"><h2>CyberPunks · lote inicial</h2><p>1.200 identidades exclusivas. Personagens anteriores são preservados.</p><button class="action" data-character-registry="init">INICIALIZAR REGISTRO</button><button class="action" data-character-registry="read">Consultar estoque</button><p id="characterRegistryStatus" role="status">Inicialize uma vez após o upgrade.</p></section>':'');
@@ -2178,3 +2177,5 @@ body.addEventListener('click',async e=>{
   out.textContent=stock?'Disponíveis: '+stock.available+' · Reservados: '+stock.pending+' · Emitidos: '+stock.used:'Registro não inicializado. Faça o upgrade antes de inicializar.';
  }catch(e){out.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}
 });
+
+})();

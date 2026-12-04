@@ -21,3 +21,20 @@ assert.match(rs,/identity\.mana=mana/);
 assert.match(rs,/reserve_character\(&mut ctx\.accounts\.character_registry\)/);
 assert.match(rs,/request\.to_account_info\(\)\.data_len\(\)==105/);
 console.log('1200 immutable HP/attack/defense/mana tuples match the on-chain table.');
+
+// The character admin extension must share the private chain client scope.
+const client=readFileSync(new URL('../chain.js',import.meta.url),'utf8');
+const adminStart=client.indexOf('const characterAdminPanel=data.admin[1];');
+const clientEnd=client.lastIndexOf('})();');
+assert.ok(adminStart>0&&adminStart<clientEnd);
+assert.equal(client.slice(clientEnd).trim(),'})();');
+assert.doesNotMatch(client.slice(0,adminStart),/^\}\)\(\);$/m);
+const adminData={admin:['Admin',()=>'<p>Painel original</p>']};
+let creator=true,click;
+new Function('data','isCreator','body',client.slice(adminStart,clientEnd))(adminData,()=>creator,{addEventListener:(event,fn)=>{if(event==='click')click=fn;}});
+assert.match(adminData.admin[1](),/Painel original/);
+assert.match(adminData.admin[1](),/INICIALIZAR REGISTRO/);
+assert.equal(typeof click,'function');
+creator=false;
+assert.doesNotMatch(adminData.admin[1](),/INICIALIZAR REGISTRO/);
+console.log('CyberPunk admin scope and creator-only rendering verified.');
