@@ -51,3 +51,9 @@ Multiplayer: login e presença integrados; chat global informado funcional pelo 
 ## Upgrade consolidado informado pelo responsável
 - Assinatura fornecida: 4ADACaaVaKvLoxppwYpqzpt34mTXXiNyKvcZjAAh3J3HsTnK2V5Fk2khDXBSJ33v6srfcadmfLKRphFk6BEsPUC8. Painel informou confirmação na Devnet. Verificação independente on-chain ainda pendente.
 - Interface candidata integrada ao main, mantendo o ZIP autorizado. Inicializar registro global dos personagens antes de comprar novas caixas. Manter economia pausada até confirmação da publicação e inicialização.
+
+
+## Upgrade Gênesis — candidato auditado (04/12/2026)
+- Build 1e4224a84de8b3990a3b0f1a63d3ed56f8550350; 36 testes Rust, zero falhas, ELF SBPFv3 aprovado: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47300194339
+- ZIP oficial para Devnet: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47300194339/artifacts/15823831802; 356717 bytes; SHA256 e82ce490278f4b767cea6a8e62fc1ebc3232953a642653e0b23f52f6ae1dc5b6.
+- Painel autorizado com pré-condições de economia pausada, aportes desativados, posição auditada inalterada e saldo do pool suficiente. Novos aportes bloqueados na interface enquanto a migração não for concluída. Interface V3 e contrato-fonte permanecem na branch fix/genesis-protected-principal até confirmação do upgrade on-chain. A migração precisa de assinatura específica após upgrade; nenhuma moeda foi movimentada pelo build.
