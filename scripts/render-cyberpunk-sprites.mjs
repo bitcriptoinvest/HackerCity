@@ -34,7 +34,22 @@ const bases=await Promise.all(Array.from({length:3},(_,base)=>Promise.all(Array.
  // Find the head and shoulder anchors independently in each original pose.
  const span=(lo,hi)=>{let l=w,r=-1;for(let y=Math.max(0,lo);y<=Math.min(h-1,hi);y++)for(let x=0;x<w;x++)if(data[(y*w+x)*4+3]>64){l=Math.min(l,x);r=Math.max(r,x);}return r>=l?[l,r]:[x0,x1];};
  const height=y1-y0,headBottom=y0+Math.round(height*.155),[hl,hr]=span(y0,headBottom),[tl,tr]=span(y0+Math.round(height*.21),y0+Math.round(height*.34));
- return {data,w,h,x0,x1,y0,y1,hl,hr,headBottom,tc:(tl+tr)/2,tw:Math.max(3,(tr-tl)/2)};
+ const tc=(tl+tr)/2,tw=Math.max(3,(tr-tl)/2);
+ // Eleven small two-pixel garment panels, arranged on the existing torso.
+ // Select opaque source pixels once per pose. Each pattern is stable per ID,
+ // including when a helmet or armour obscures the other design layers.
+ const available=[];
+ for(let y=y0+Math.round(height*.24);y<=y0+Math.round(height*.47);y++)for(let x=Math.max(0,Math.floor(tc-tw*.85));x<=Math.min(w-1,Math.ceil(tc+tw*.85));x++){
+  const p=y*w+x;if(data[p*4+3]>190)available.push({x,y,p});
+ }
+ assert.ok(available.length>=22,'Insufficient opaque garment area');
+ const used=new Set(),panels=[];
+ for(let bit=0;bit<11;bit++){
+  const tx=tc+((bit%3)-1)*tw*.55,ty=y0+height*(.26+Math.floor(bit/3)*.06);
+  const cells=available.filter(c=>!used.has(c.p)).sort((a,b)=>(a.x-tx)**2+(a.y-ty)**2-((b.x-tx)**2+(b.y-ty)**2)||a.p-b.p).slice(0,2);
+  assert.equal(cells.length,2);cells.forEach(c=>used.add(c.p));panels.push(cells.map(c=>c.p));
+ }
+ return {data,w,h,x0,x1,y0,y1,hl,hr,headBottom,tc,tw,panels};
 }))));
 const cloth=[[36,65,84],[77,39,65],[68,76,45],[104,63,38],[42,78,77],[76,76,92],[38,45,95],[90,44,40],[91,89,80],[45,82,54]];
 const hair=[[28,21,24],[89,51,29],[148,112,65],[55,42,90],[112,44,52],[41,98,107],[161,155,148],[40,52,68],[114,84,53],[88,37,105]];
@@ -164,21 +179,34 @@ function recolor(base,design){
  for(let p=3;p<out.length;p+=4)assert.equal(out[p],data[p],'Original alpha silhouette changed');
  return out;
 }
-const unique=new Set(),structure=new Set(),pieceCounts=new Map();let frames=0;
+function garmentPattern(base,raw,shape,number){
+ assert.ok(Number.isInteger(number)&&number>=0&&number<1200);
+ for(let bit=0;bit<11;bit++){
+  const on=(number>>>bit)&1;
+  for(const p of base.panels[bit]){
+   // Two subtle contrasting materials, deliberately independent of the
+   // overlaid accessory colours so identical results cannot slip through.
+   const rgb=on?[116,135,150]:[32,44,55];
+   for(let k=0;k<3;k++)raw[p*4+k]=rgb[k];
+   shape[p]=on?71:70;
+   assert.equal(raw[p*4+3],base.data[p*4+3]);
+  }
+ }
+}
+const unique=new Map(),structure=new Set(),unpatternedStructure=new Set(),pieceCounts=new Map();let frames=0;
 async function generate(i){
  const profile=catalogue.characters[i],design=profile.appearance.visual,model=design.model;
- const signature=createHash('sha256'),shapeHash=createHash('sha256');
+ const signature=createHash('sha256'),shapeHash=createHash('sha256'),plainHash=createHash('sha256');
  for(let frame=0;frame<8;frame++){
   const base=bases[model][frame],raw=recolor(base,design);
-  signature.update(raw);
-  const shape=Buffer.alloc(base.w*base.h);for(let y=0;y<base.h;y++)for(let x=0;x<base.w;x++){const i=y*base.w+x;if(base.data[i*4+3]>32){const layer=modularPixel(base,design,x,y);if(layer){shape[i]=layer.shape;pieceCounts.set(layer.shape,(pieceCounts.get(layer.shape)||0)+1);}}}shapeHash.update(shape);
+  const shape=Buffer.alloc(base.w*base.h);for(let y=0;y<base.h;y++)for(let x=0;x<base.w;x++){const i=y*base.w+x;if(base.data[i*4+3]>32){const layer=modularPixel(base,design,x,y);if(layer){shape[i]=layer.shape;pieceCounts.set(layer.shape,(pieceCounts.get(layer.shape)||0)+1);}}}plainHash.update(shape);garmentPattern(base,raw,shape,i);signature.update(raw);shapeHash.update(shape);
   await sharp(raw,{raw:{width:base.w,height:base.h,channels:4}}).png({compressionLevel:5}).toFile(dir+'/'+profile.id+'-'+frame+'.png');
   frames++;
  }
- const key=signature.digest('hex');assert.ok(!unique.has(key),'Duplicate visual '+profile.id);unique.add(key);structure.add(shapeHash.digest('hex'));
+ const key=signature.digest('hex');assert.ok(!unique.has(key),'Duplicate visual '+profile.id+' and '+unique.get(key));unique.set(key,profile.id);structure.add(shapeHash.digest('hex'));unpatternedStructure.add(plainHash.digest('hex'));
 }
 let next=0;
 await Promise.all(Array.from({length:8},async()=>{while(next<1200){const i=next++;await generate(i);}}));
 assert.equal(unique.size,1200);assert.equal(frames,9600);
-assert.ok(structure.size>=900,'Insufficient structural diversity: '+structure.size);assert.ok(pieceCounts.size>=35,'Missing modular layers');
-console.log('CyberCity modular sprites: 1200 unique visual sets, 9600 frames; '+structure.size+' distinct geometric mask sets; '+pieceCounts.size+' rendered piece types; identical source dimensions and alpha masks verified.');
+assert.equal(structure.size,1200,'Distinct modular garment patterns required');assert.ok(pieceCounts.size>=35,'Missing modular layers');
+console.log('CyberCity modular sprites: 1200 unique visual sets, 9600 frames; '+structure.size+' distinct geometric mask sets; '+pieceCounts.size+' rendered piece types; '+unpatternedStructure.size+' distinct geometric mask sets before garment patterns; identical source dimensions and alpha masks verified.');
