@@ -45,13 +45,31 @@ async function readLaboratories(c){
 }
 async function load(c){const a=await c.r.getAccountInfo(c.player);if(!a)return null;const d=a.data;if(!a.owner.equals(c.program)||d.length!==180||!equal(d.slice(0,8),await disc('account:Player'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Conta de jogador inválida.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength),labs=await boxDeadline(readLaboratories(c),10000,'Consulta de laboratórios demorou.'),state=labs?await boxDeadline(readMiningState(c),10000,'Consulta de bônus demorou.'):{};return {last:v.getBigInt64(72,true),remainder:v.getBigUint64(96,true),hc:v.getBigUint64(88,true),pending:v.getBigUint64(80,true),equipment:[...Array.from({length:16},(_,i)=>({active:d[104+i*3]===1,hacker:d[105+i*3],laptop:d[106+i*3]})),...(labs?.extra||[])],premium:Array.from({length:7},(_,i)=>v.getUint32(152+i*4,true)),labs:labs?.labs??null,capacity:labs?4+4*labs.labs:null,...state};}
 async function laboratoryMode(c,name='check_laboratories_v1',log='CheckLaboratoriesV1'){
- const latest=await boxDeadline(c.r.getLatestBlockhash('confirmed'),15000,'Devnet indisponível.');
- const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(await dexIx(c,name,[meta(c.config)]));
- const sim=await boxDeadline(c.r.simulateTransaction(tx),15000,'Não foi possível verificar a versão do contrato.');
- const logs=sim.value.logs||[];
- if(!sim.value.err&&logs.some(l=>l.includes('Instruction: '+log)))return true;
- if(sim.value.err&&logs.some(l=>l.includes('InstructionFallbackNotFound')||l.includes('Fallback functions are not supported')))return false;
- throw Error('Não foi possível confirmar a versão do contrato. Nenhuma operação enviada.');
+ // These probes are read-only. Never sign, broadcast or infer a legacy version from a transport error.
+ const ix=await dexIx(c,name,[meta(c.config)]);
+ let failure='Resposta inconclusiva do RPC.';
+ for(let attempt=0;attempt<3;attempt++){
+  try{
+   if(connected!==c.owner.toString()||walletProvider()?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
+   const latest=await boxDeadline(c.r.getLatestBlockhash('finalized'),10000,'Consulta de blockhash expirou.');
+   const message=new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions:[ix]}).compileToV0Message();
+   const tx=new solanaWeb3.VersionedTransaction(message);
+   // Server-side replacement avoids a stale hash when the public RPC routes to another node.
+   const sim=await boxDeadline(c.r.simulateTransaction(tx,{commitment:'confirmed',sigVerify:false,replaceRecentBlockhash:true}),12000,'Simulação da versão demorou.');
+   if(connected!==c.owner.toString()||walletProvider()?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
+   const value=sim?.value,logs=value?.logs||[];
+   if(value&&!value.err&&logs.some(l=>l.includes('Program log: Instruction: '+log)))return true;
+   if(value?.err&&logs.some(l=>l.includes('InstructionFallbackNotFound')||l.includes('Fallback functions are not supported')))return false;
+   failure=value?.err?JSON.stringify(value.err)+(logs.length?' · '+logs.slice(-3).join(' '):''):'Simulação sem confirmação da instrução.';
+   // Deterministic account failures need action, not repeated traffic.
+   if(['AccountNotFound','InsufficientFundsForFee','InvalidAccountForFee'].includes(value?.err))break;
+  }catch(err){
+   if(connected!==c.owner.toString()||walletProvider()?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou. Nenhuma operação enviada nesta consulta.');
+   failure=String(err?.message||err);
+  }
+  if(attempt<2)await new Promise(resolve=>setTimeout(resolve,350*(attempt+1)));
+ }
+ throw Error('Não foi possível confirmar a versão do contrato. Nenhuma operação enviada nesta consulta. Motivo: '+failure.slice(0,350)+' Verifique a conexão e o saldo SOL na Devnet.');
 }
 const bonusKey=c=>dexP(c,enc('mining-bonuses'),c.player.toBytes());
 const cycleKey=c=>dexP(c,enc('mining-cycle'),c.player.toBytes());
