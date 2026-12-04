@@ -9,6 +9,7 @@ execFileSync(process.execPath,['tests/traffic-performance.mjs'],{stdio:'inherit'
 execFileSync(process.execPath,['tests/login-wallets.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/idlehub.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/team-panel.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['tests/mining-collection.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/genesis-progress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/economy-stress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/cyberpunk-catalog.mjs'],{stdio:'inherit'});

@@ -1,11 +1,10 @@
-# CyberCity — Devnet (03/12/2026)
+# CyberCity — Devnet (04/12/2026)
 
 ## Evidências verificadas
-- Candidato do contrato: commit 5706a496eccaac2e877b936f4049952bfbf75291, branch fix/mining-collect-personal-hc. Builds #66 e #67 concluídos com sucesso (compilação SBF e testes Rust): https://github.com/bitcriptoinvest/HackerCity/actions/runs/47240796923
-- ZIP autorizado para upgrade: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47240796923/artifacts/15791522441 — 334493 bytes; SHA-256 5747e4df3ac541e946ef9fc30f3fd3823c5d7e0b73b748494b4505b8f5d8dcf9. Hash do ZIP, não do ELF; usar o arquivo original sem recomprimir.
-- Painel administrativo: commit 5d75915d52f1efc46b921737705ac8bb211337c5 atualiza a validação do ZIP e remove o bloqueio anterior. Publicação Production/Ready confirmada pela captura da Vercel apresentada pelo responsável.
-- Programa Devnet declarado: 7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP. Upgrade informado em andamento pelo responsável; assinatura e confirmação on-chain ainda não fornecidas.
-- A interface de coleta única e o contrato candidato estão na branch de correção; ainda não integrados ao main. Não promover a preview antes de integrar a validação atual do ZIP e confirmar o upgrade. A ocultação do campo de HC antigo quando zerado ainda é pendente.
+- Candidato instalado: fa72debb8d195902a3f52ad11e770fbf6bdd8f45. Compilação SBF, verificação ELF SBPFv3 e testes Rust aprovados: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47262960404
+- ZIP autorizado: https://github.com/bitcriptoinvest/HackerCity/actions/runs/47262960404/artifacts/15807048335 — 321308 bytes; SHA-256 05c8dd0062dc432f024600e298d76f85f8121c5facff7b180a31b3026d1e9c1c.
+- Programa Devnet declarado: 7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP. Painel informou upgrade confirmado; assinatura fornecida pelo responsável: 59uVRidHWGj26PRe12RW1dcc4raiE6YYLSoNWTzexNV96wwbGo2YqvjLf17KEWEK2hFSyET2Do3iBjshQpgcrfw4. Verificação independente on-chain pendente.
+- Painel autorizado e versão de 24 slots publicados na Vercel. Integração da coleta única ao main, código Rust correspondente e teste de regressão incluídos nesta revisão; build de produção e teste real pendentes.
 
 ## Escopo
 Mineração: collect_hc transfere da reserva ao cofre pessoal (saldo principal), cobra 2% sobre a nova produção e incorpora internal_hc já tributado. A operação é atômica no código; testes reais de saldo e falha continuam obrigatórios. Saque externo permanece no Exchange.
@@ -16,7 +15,7 @@ Multiplayer: login e presença integrados; chat global informado funcional pelo 
 - [x] Compilar candidato da coleta HC e executar testes Rust.
 - [x] Autorizar ZIP correto no painel administrativo.
 - [ ] Confirmar upgrade por assinatura na Devnet e verificar versão/autoridade.
-- [ ] Integrar contrato e interface de coleta ao main preservando a autorização atual do ZIP; ocultar HC antigo quando zero; incluir teste de regressão da coleta no build.
+- [x] Integrar código do contrato e interface de coleta ao main, preservar autorização do ZIP, ocultar HC antigo quando zero e incluir teste de regressão no build (publicação e validação real pendentes).
 - [ ] Testar coleta com saldo antigo e com conta nova; conferir diferença do cofre pessoal e taxa, falta de reserva, cancelamento e tentativa duplicada; confirmar persistência após F5.
 - [ ] Retestar equipamentos antigos, 24 slots, ferramentas/servidor, VIP, energia, consumíveis e manutenção.
 - [ ] Retestar caixas CyberPunk/notebook, ORAO, retomada de sorteios, inventário, afiliados e comissões.

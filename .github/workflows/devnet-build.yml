@@ -18,15 +18,22 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install Solana CLI
         run: |
-          sh -c "$(curl -sSfL https://release.anza.xyz/v2.3.13/install)"
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.3.0/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Install standalone SBF compiler
+        run: cargo install cargo-build-sbf --version 4.2.0 --locked --force
       - name: Toolchain diagnostics
         run: |
           rustc --version
           cargo --version
           cargo build-sbf --version
       - name: Compile SBF
-        run: cargo build-sbf --tools-version v1.57 --manifest-path programs/hc_store/Cargo.toml
+        run: cargo build-sbf --arch v3 --tools-version v1.57 --manifest-path programs/hc_store/Cargo.toml
+      - name: Require SBPFv3 ELF and record checksum
+        run: |
+          readelf -h target/deploy/hc_store.so
+          python3 -c "import struct; from pathlib import Path; b=Path('target/deploy/hc_store.so').read_bytes(); assert b[:6]==b'\\x7fELF\\x02\\x01'; assert struct.unpack_from('<I', b, 48)[0]==3, 'Expected SBPFv3 ELF flags'"
+          sha256sum target/deploy/hc_store.so
       - name: Rust tests
         run: cargo test --workspace
       - uses: actions/upload-artifact@v4
