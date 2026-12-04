@@ -80,3 +80,18 @@ assert.match(handler,/resultOut\.textContent=String\(err\.message\|\|err\)/);
 assert.doesNotMatch(handler,/if\(requestedUsdi!==amount\(usdi\)\)throw/);
 assert.match(handler,/if\(field&&field\.value===requestedSol\)field\.value=''/);
 console.log('Genesis repeated deposits, requote confirmation and persistent operation status checks passed.');
+
+// Internal redemption must use canonical player vaults, with no external ATA instruction.
+const internal=r.slice(r.indexOf('pub fn withdraw_genesis_internal('),r.indexOf('// Administrative withdrawals',r.indexOf('pub fn withdraw_genesis_internal(')));
+assert.match(internal,/Context<DepositGenesisInternal>/);
+assert.match(internal,/let personal_sol=ctx\.accounts\.personal_sol\.to_account_info\(\)/);
+assert.match(internal,/\*\*personal_sol\.try_borrow_mut_lamports\(\)\?=after/);
+assert.match(internal,/to:ctx\.accounts\.personal_usdi\.to_account_info\(\)/);
+assert.doesNotMatch(internal,/ctx\.accounts\.destination|ctx\.accounts\.owner\.to_account_info/);
+assert.match(internal,/out_sol>=min_sol&&out_usdi>=min_usdi/);
+assert.doesNotMatch(internal,/read_sol_usd|mission\.enabled|config\.paused/);
+assert.match(s,/dexIx\(c,'withdraw_genesis_internal',genesisInternalKeys\(c,p,lab\)/);
+assert.doesNotMatch(s,/dexIx\(c,'withdraw_genesis_liquidity'/);
+assert.match(r,/seeds=\[b"personal-sol",player\.key\(\)\.as_ref\(\)\],bump\)\] pub personal_sol/);
+assert.match(r,/seeds=\[b"personal-usdi",player\.key\(\)\.as_ref\(\)\],bump,token::mint=mint,token::authority=config\)\] pub personal_usdi/);
+console.log('Genesis internal redemption destinations and safeguards checked.');

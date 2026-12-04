@@ -36,3 +36,6 @@ Multiplayer: login e presença integrados; chat global informado funcional pelo 
 - IdleHub: aguardar aprovação externa e validar webhook assinado, proteção contra repetição e recompensa.
 - PvP: adiado; não bloqueia a conclusão do escopo atual de Devnet.
 - Não ativar Mainnet antes de atender MAINNET-CHECKLIST.md.
+
+## Candidato — resgate Gênesis interno
+- Nova instrução withdraw_genesis_internal reutiliza as contas canônicas de aporte: personal-sol e personal-usdi. Preserva cotas existentes e resgate proporcional sem depender de oráculo ou pausa. ABI legada externa preservada para compatibilidade; interface candidata utiliza apenas resgate interno. Aguardando compilação SBF, upgrade autorizado e teste real antes de promover interface ao main. Resgates externos já executados não são revertidos; jogador pode depositar pelo Exchange.

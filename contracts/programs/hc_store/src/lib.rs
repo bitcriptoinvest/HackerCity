@@ -584,6 +584,40 @@ pub mod hc_store {
         }
         Ok(())
     }
+    // Redeem into the same validated personal vaults used for the deposit.
+    // Existing positions and legacy withdrawal ABI remain compatible.
+    pub fn withdraw_genesis_internal(ctx:Context<DepositGenesisInternal>,shares:u64,min_sol:u64,min_usdi:u64)->Result<()> {
+        require!(shares>0,StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let pool=ctx.accounts.pool.to_account_info();
+        let personal_sol=ctx.accounts.personal_sol.to_account_info();
+        let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
+        let m=&mut ctx.accounts.mission;let pos=&mut ctx.accounts.position;
+        require!(shares<=pos.shares&&pos.shares<=m.community_shares&&m.community_shares<=m.total_shares,StoreError::InvalidItem);
+        let out_sol=genesis_share_amount(sol,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
+        let out_usdi=genesis_share_amount(ctx.accounts.token_pool.amount,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
+        require!((out_sol>0||out_usdi>0)&&out_sol>=min_sol&&out_usdi>=min_usdi,StoreError::InsufficientReserve);
+        let cost=genesis_redeemed_cost(pos.active_usd,shares,pos.shares).ok_or(StoreError::InvalidItem)?;
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp,m.reward_start)?;
+        pos.shares=pos.shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        pos.active_usd=pos.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        m.community_shares=m.community_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        m.total_shares=m.total_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        m.active_usd=m.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        if pos.shares==0 {m.contributors=m.contributors.checked_sub(1).ok_or(StoreError::Overflow)?;}
+        if m.community_shares==0 {require!(m.active_usd==0&&m.contributors==0,StoreError::InvalidItem);m.total_shares=0;}
+        genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
+        let remaining=pool.lamports().checked_sub(out_sol).ok_or(StoreError::InsufficientReserve)?;
+        let after=personal_sol.lamports().checked_add(out_sol).ok_or(StoreError::Overflow)?;
+        **pool.try_borrow_mut_lamports()?=remaining;
+        **personal_sol.try_borrow_mut_lamports()?=after;
+        if out_usdi>0 {
+            let bump=[ctx.bumps.config];
+            let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.token_pool.to_account_info(),to:ctx.accounts.personal_usdi.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),out_usdi,6)?;
+        }
+        Ok(())
+    }
     // Administrative withdrawals cannot deplete community-backed USDI/SOL liquidity.
     pub fn withdraw_pool_liquidity(ctx: Context<WithdrawPoolLiquidity>, currency:u8, sol:u64, units:u64) -> Result<()> {
         require!(ctx.accounts.config.paused && currency < 2, StoreError::InvalidItem);

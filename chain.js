@@ -2051,7 +2051,7 @@ body.addEventListener('click',async e=>{
    }
   }else{
    if(!mission)throw Error('Missão não inicializada.');
-   const deposit=btn.hasAttribute('data-genesis-contribute'),p=await dexPool(c,1),a=genesisAta(c,p);
+   const deposit=btn.hasAttribute('data-genesis-contribute'),p=await dexPool(c,1);
    if(deposit&&(!mission.enabled||c.paused))throw Error('Aportes desativados.');
    // Require the existing player and mining accounts for withdrawals; never ask for new accounts to redeem.
    const lab=deposit?await ensureLaboratories(c):laboratoryKey(c);
@@ -2074,8 +2074,8 @@ body.addEventListener('click',async e=>{
    }else{
     if(!fresh.position?.shares)throw Error('Nenhuma posição ativa.');
     const shares=genesisPercentShares(requestedPct,fresh.position.shares),[sol,usdi]=genesisWithdrawQuote(shares,fresh.mission.total,...reserves);
-    if(!confirm('DEVNET: retirar '+requestedPct+'% da posição, no mínimo '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para sua carteira? O bônus individual será recalculado.'))throw Error('Cancelado.');
-    ixs.push(genesisAtaIx(c,p,a),await dexIx(c,'withdraw_genesis_liquidity',genesisChangeKeys(c,p,a,lab),[...dexU64(shares),...dexU64(sol),...dexU64(usdi)]));
+    if(!confirm('DEVNET: retirar '+requestedPct+'% da posição, no mínimo '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para o saldo interno do jogo? O bônus individual será recalculado.'))throw Error('Cancelado.');
+    ixs.push(await dexIx(c,'withdraw_genesis_internal',genesisInternalKeys(c,p,lab),[...dexU64(shares),...dexU64(sol),...dexU64(usdi)]));
    }
    signature=await dexTx(c,ixs);
   }
