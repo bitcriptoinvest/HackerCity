@@ -715,6 +715,24 @@ pub mod hc_store {
         p.internal_hc = p.internal_hc.checked_add(p.pending_hc - game_fee(p.pending_hc)).ok_or(StoreError::Overflow)?;
         p.pending_hc = 0; Ok(())
     }
+    // Credit the canonical spendable game vault; migrate already-taxed legacy rewards once.
+    pub fn collect_hc(ctx: Context<CollectHc>) -> Result<()> {
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
+        require!(!ctx.accounts.config.paused, StoreError::Paused);
+        let p=&mut ctx.accounts.player;
+        settle_cycle(p,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp,reward_start)?;
+        let amount=p.internal_hc.checked_add(p.pending_hc-game_fee(p.pending_hc)).ok_or(StoreError::Overflow)?;
+        require!(amount>0 && ctx.accounts.reserve.amount>=amount,StoreError::InsufficientReserve);
+        let bump=[ctx.bumps.config];
+        let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked {
+            from:ctx.accounts.reserve.to_account_info(),mint:ctx.accounts.mint.to_account_info(),
+            to:ctx.accounts.personal.to_account_info(),authority:ctx.accounts.config.to_account_info(),
+        },&[seeds]),amount,6)?;
+        p.internal_hc=0;
+        p.pending_hc=0;
+        Ok(())
+    }
     // Permissionless funding uses a standard SPL transfer into the canonical vault.
     pub fn initialize_reserve(ctx: Context<InitializeReserve>) -> Result<()> {
         require!(ctx.accounts.config.paused, StoreError::Paused);
@@ -1070,6 +1088,19 @@ pub struct InitializeReserve<'info> {
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
     pub rent: Sysvar<'info, Rent>,
+}
+#[derive(Accounts)]
+pub struct CollectHc<'info> {
+    pub owner: Signer<'info>,
+    #[account(seeds=[b"config", OFFICIAL_CREATOR.as_ref()], bump, has_one=mint)] pub config: Account<'info, Config>,
+    #[account(mut, has_one=owner, has_one=config, seeds=[b"player", config.key().as_ref(), owner.key().as_ref()], bump)] pub player: Account<'info, Player>,
+    #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
+    #[account(mut, seeds=[b"reserve", config.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub reserve: Account<'info, TokenAccount>,
+    #[account(mut, seeds=[b"personal", player.key().as_ref()], bump, token::mint=mint, token::authority=config)] pub personal: Account<'info, TokenAccount>,
+    pub token_program: Program<'info, Token>,
+    #[account(seeds=[b"laboratories", player.key().as_ref()], bump)] pub laboratories: Account<'info, MiningLaboratories>,
+    #[account(seeds=[b"mining-bonuses", player.key().as_ref()], bump)] pub bonuses: Account<'info, MiningBonuses>,
+    #[account(mut, seeds=[b"mining-cycle", player.key().as_ref()], bump)] pub cycle: Account<'info, MiningCycle>,
 }
 #[derive(Accounts)]
 pub struct ClaimTokens<'info> {
