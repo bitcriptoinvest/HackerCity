@@ -48,6 +48,7 @@ check(null,/Consultando missão/);
 check({...ready,mission:null},/não inicializada/);
 check({...ready,paused:true},/Economia pausada/);
 check({...ready,mission:{enabled:false}},/Aportes desativados/);
+check({...ready,upgradePending:true,canDeposit:false},/Novos aportes temporariamente indisponíveis/);
 check({...ready,price:null,priceError:'Oráculo desatualizado'},/Oráculo desatualizado/);
 check({...ready,balances:null,balanceError:'Cofre SOL inválido'},/Cofre SOL inválido/);
 check({...ready,balances:[0n,0n]},/Falta no saldo interno/);
@@ -57,7 +58,7 @@ els.genesisAmount.value='-1';check(ready,/Quantidade inválida/);
 els.genesisAmount.value='0,1';check(ready,/Aporte disponível/,false);assert.equal(els.genesisUsdiAmount.value,'15000000');
 pctx.busy=true;check(ready,/Outra operação/);pctx.busy=false;
 check({...ready,address:'other'},/Consultando missão/);
-console.log('Genesis contribution gate: 13 cases approved.');
+console.log('Genesis contribution gate: 14 cases approved, including upgrade lock.');
 
 // Existing position must accept further deposits without creating a second position.
 // Fixtures use a constant oracle quote and no swaps between deposits.
@@ -104,3 +105,9 @@ assert.match(handler,/btn\.disabled=true;await genesisRefresh\(true\);void syncW
 assert.match(handler,/const latestPrice=await dexSolUsd\(c\);if\(genesisRequiredUsdi\(sol,latestPrice\)!==usdi\)throw/);
 assert.equal(ctx.genesisRequiredUsdi(100000000n,150010000n),15001000n);
 console.log('Genesis post-operation refresh, stale-response invalidation and pre-sign quote guard verified.');
+
+assert.match(s,/upgradePending:true,canDeposit:false/);
+assert.match(handler,/if\(deposit\)throw Error\('Novos aportes temporariamente bloqueados/);
+assert.match(s,/zip\.size!==356717/);
+assert.match(s,/e82ce490278f4b767cea6a8e62fc1ebc3232953a642653e0b23f52f6ae1dc5b6/);
+console.log('Audited upgrade ZIP and temporary deposit lock verified.');

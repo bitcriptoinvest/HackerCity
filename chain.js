@@ -2046,7 +2046,7 @@ function genesisPaintPair(){
  if(!s.mission)return say('Missão ainda não inicializada.');
  if(s.paused)return say('Economia pausada. Despause no painel administrativo.');
  if(!s.mission.enabled)return say('Aportes desativados. Ative no painel administrativo.');
- if(s.mission.enabled)return say('Novos aportes temporariamente indisponíveis até o upgrade e a migração Gênesis.');
+ if(s.upgradePending)return say('Novos aportes temporariamente indisponíveis até o upgrade e a migração Gênesis.');
  if(!s.price)return say('Cotação SOL/USD indisponível: '+(s.priceError||'aguarde e atualize a missão.'));
  if(!funds)return say('Não foi possível validar o saldo interno. '+(s.balanceError||'Atualize a missão.'));
  if(!input.value.trim())return say('Informe a quantidade de SOL para calcular o USDI correspondente.');
@@ -2090,7 +2090,7 @@ async function genesisRefresh(force=false){
     show('genesisRewardInfo',start===0?'A recompensa começa na primeira conquista da meta.':now<end?'Bônus comunitário de mineração de HC ativo para todos os jogadores.':'O período único de 30 dias terminou.');
   }
   let price=null,balances=null,priceError='',balanceError='';try{price=await dexSolUsd(c);}catch(e){priceError=String(e.message||e);}try{balances=await genesisFundingBalances(c,pool);}catch(e){balanceError=String(e.message||e);}if(!valid())return;
-  genesisReserves={address,price,reserves,mission,position,balances,paused:c.paused,priceError,balanceError,canDeposit:!!(mission?.enabled&&!c.paused&&price)};
+  genesisReserves={address,price,reserves,mission,position,balances,paused:c.paused,priceError,balanceError,upgradePending:true,canDeposit:false};
   const withdrawal=document.getElementById('genesisWithdrawAmount');if(withdrawal)withdrawal.disabled=!position?.shares;
   genesisPaintPair();genesisPaintWithdrawal();
   out.textContent=!mission?'Aguardando inicialização da missão após upgrade.':c.paused?'Economia pausada. Resgates continuam disponíveis.':!mission.enabled?'Aportes desativados. Resgates continuam disponíveis.':!price?'Cotação Pyth indisponível. Resgates continuam disponíveis.':'Devnet · aporte conjunto SOL + USDI. Confirme a cotação e os valores antes de assinar.';
