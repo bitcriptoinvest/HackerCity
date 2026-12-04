@@ -1833,10 +1833,10 @@ function ccTeamChoose(equipment, preferred){
  return active.includes(preferred)?preferred:(active[0]??-1);
 }
 function ccTeamSkin(value){return Number.isInteger(value)&&value>=0&&value<=2?value:0;}
-let ccTeamOwner=null,ccTeamPrefs={leader:-1,skins:{}},ccTeamFocus=-1,ccTeamPage=0,ccTeamSignature='';
+let ccTeamOwner=null,ccTeamPrefs={leader:-1,skins:{}},ccTeamFocus=-1,ccTeamSignature='';
 function ccTeamRead(owner){
  if(owner===ccTeamOwner)return;
- ccTeamOwner=owner;ccTeamPrefs={leader:-1,skins:{}};ccTeamFocus=-1;ccTeamPage=0;ccTeamSignature='';
+ ccTeamOwner=owner;ccTeamPrefs={leader:-1,skins:{}};ccTeamFocus=-1;ccTeamSignature='';
  if(!owner)return;
  try{const saved=JSON.parse(localStorage.getItem('cc.team.v1:'+owner)||'null');if(saved&&typeof saved==='object'){ccTeamPrefs.leader=Number.isInteger(saved.leader)?saved.leader:-1;for(let i=0;i<24;i++)if(Number.isInteger(saved.skins?.[i]))ccTeamPrefs.skins[i]=ccTeamSkin(saved.skins[i]);}}catch{}
 }
@@ -1872,19 +1872,18 @@ function ccTeamRender(force=false){
  const lead=ccTeamLeader(p),cap=p.capacity??16,active=p.equipment.filter(e=>e.active).length;
  const projection=miningProjection(p);
  if(ccTeamFocus<0||ccTeamFocus>=p.equipment.length)ccTeamFocus=lead>=0?lead:0;
- ccTeamPage=Math.min(ccTeamPage,Math.max(0,Math.ceil(cap/16)-1));
  const slot=ccTeamFocus,e=p.equipment[slot],v=projection.slots.find(x=>x.i===slot);
- const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,ccTeamPage,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready]);
+ const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready]);
  if(!force&&sig===ccTeamSignature&&root.dataset.ready==='1')return;
  root.dataset.ready='1';ccTeamSignature=sig;
  const rate=Number(projection.rate)/1000000;
- const grid=Array.from({length:16},(_,j)=>{
-  const i=ccTeamPage*16+j,item=p.equipment[i],locked=i>=cap||!item,occupied=!locked&&item.active;
+ const grid=Array.from({length:24},(_,i)=>{
+  const item=p.equipment[i],locked=i>=cap||!item,occupied=!locked&&item.active;
   const rarity=occupied?rarityNames[item.hacker]:'',color=occupied?ccTeamColors[item.hacker]:'#a9c5d7';
   return '<button type="button" class="cc-team-slot '+(i===lead?'is-leader':'')+'" data-cc-team-slot="'+i+'" aria-pressed="'+(i===slot)+'" aria-label="Slot '+(i+1)+' '+(locked?'bloqueado':occupied?rarity:'livre')+'" '+(locked?'disabled':'')+' style="--rarity:'+color+'"><span class="cc-slot-num">'+String(i+1).padStart(2,'0')+'</span>'+(i===lead?'<span class="cc-leader-crown" aria-hidden="true">♛</span>':'')+(occupied?'<img src="assets/sprites/walk'+ccTeamAppearance(i)+'-0.png" alt="" width="38" height="42"><span class="cc-slot-label">'+rarity+'</span>':'<span class="cc-slot-mark">'+(locked?'▣':'+')+'</span><span class="cc-slot-label">'+(locked?'Bloqueado':'Livre')+'</span>')+'</button>';
  }).join('');
  const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p><p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
- root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+(cap>16?'<div class="cc-team-page"><button type="button" data-cc-team-page="-1" '+(ccTeamPage===0?'disabled':'')+'>‹ Anterior</button><span>Página '+(ccTeamPage+1)+' de 2</span><button type="button" data-cc-team-page="1" '+(ccTeamPage===1?'disabled':'')+'>Próxima ›</button></div>':'')+'<div class="cc-team-detail">'+detail+'</div><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
+ root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+'<div class="cc-team-detail">'+detail+'</div><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
 }
 const ccTeamDock=document.getElementById('ccTeamDock');
 const ccTeamLoadingGrid=document.getElementById('ccTeamRoot').innerHTML;
@@ -2066,10 +2065,9 @@ body.addEventListener('click',e=>{
  ccTeamOpenSlot();
 });
 ccTeamDock.addEventListener('click',e=>{
- const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-page],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
+ const b=e.target.closest('[data-cc-team-slot],[data-cc-team-leader],[data-cc-team-manage]');if(!b||!connected||cityChainOwner!==connected||!cityChainPlayer)return;
  const p=cityChainPlayer,cap=p.capacity??16;
  if(b.hasAttribute('data-cc-team-slot')){const i=Number(b.dataset.ccTeamSlot);if(!Number.isInteger(i)||i<0||i>=cap||!p.equipment[i])return;ccTeamFocus=i;ccTeamRender(true);if(!p.equipment[i].active){ccTeamOpenOriginal('mercenaryBox');return;}}
- else if(b.hasAttribute('data-cc-team-page')){ccTeamPage=Math.max(0,Math.min(Math.ceil(cap/16)-1,ccTeamPage+Number(b.dataset.ccTeamPage)));ccTeamFocus=ccTeamPage*16;}
  else if(b.hasAttribute('data-cc-team-manage')){if(busy){toast('Conclua a operação atual primeiro.');return;}ccTeamOpenSlot();return;}
  else if(b.hasAttribute('data-cc-team-leader')&&p.equipment[ccTeamFocus]?.active){
   ccTeamPrefs.leader=ccTeamFocus;
