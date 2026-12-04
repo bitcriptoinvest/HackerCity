@@ -1,23 +1,50 @@
-name: Read-only production frontend diagnostic
+name: Read-only Devnet transaction and reserve verification
 on:
   push:
     branches: ['diagnostics/devnet-pool-balances']
 permissions:
   contents: read
 jobs:
-  production:
+  diagnostic:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Verify live public site files
+      - name: Query public Solana Devnet RPC (no signing)
         run: |
           python3 - <<'PY'
-          import urllib.request,re,time
-          for path in ['/?verify=505','/chain.js?v=505','/chain.js?v=504']:
-              try:
-                  req=urllib.request.Request('https://hackercity.vercel.app'+path,headers={'Cache-Control':'no-cache','User-Agent':'Mozilla/5.0'})
-                  with urllib.request.urlopen(req,timeout=15) as r:
-                      s=r.read().decode()
-                      print('LIVE',path,r.status,r.geturl(),'script',re.findall(r'chain\.js\?v=\d+',s),'new_button','INICIAR NOVO UPGRADE (NOVO BUFFER)' in s,'bytes',len(s),'cache',r.headers.get('x-vercel-cache'))
-              except Exception as e: print('LIVE_ERROR',path,str(e))
+          import urllib.request,json,time
+          url='https://api.devnet.solana.com'
+          creator='434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt'
+          program='7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'
+          config='6jCXDTTviBHyAoj1BWNRUuXyumVAf9m7yoTN81KQLmwp'
+          def rpc(method,params=[]):
+              req=urllib.request.Request(url,data=json.dumps(dict(jsonrpc='2.0',id=1,method=method,params=params)).encode(),headers={'Content-Type':'application/json'})
+              for i in range(2):
+                  try:
+                      with urllib.request.urlopen(req,timeout=12) as res: result=json.load(res)
+                      if 'error' in result: raise RuntimeError(str(result['error']))
+                      return result.get('result')
+                  except Exception as e:
+                      if i: print('RPC_ERROR',method,str(e));return None
+                      time.sleep(2)
+          def tx(sig):
+              t=rpc('getTransaction',[sig,{'encoding':'jsonParsed','commitment':'confirmed','maxSupportedTransactionVersion':0}])
+              if not t:return
+              m=t['meta']
+              logs=[l for l in m.get('logMessages',[]) if 'Instruction:' in l]
+              print('TX',json.dumps({'signature':sig,'slot':t['slot'],'err':m['err'],'fee':m['fee'],'instructions':logs}))
+              if any('Genesis' in l for l in logs):
+                  keys=t['transaction']['message']['accountKeys']
+                  print('GENESIS_BALANCE_CHANGES',json.dumps([{'account':k['pubkey'],'lamports_delta':b-a} for k,a,b in zip(keys,m['preBalances'],m['postBalances']) if a!=b]))
+                  print('GENESIS_TOKEN_BALANCES',json.dumps({'pre':m.get('preTokenBalances',[]),'post':m.get('postTokenBalances',[])}))
+          print('GENESIS_HASH',rpc('getGenesisHash'))
+          for sig in ['8s1M33FkCS5KeJ3EEepz9B1wfK3EUCHSsFKaXTjkwsKj4oZoVir2beK8m5Hr9WFqTKyw9JmkB9wkoTnhbAYBFoC','5UDRfYFfnf2mbLXZnYHnEKRm9zgshJLWHcvKVGBvMcEbZtjRRWHS9E5wSS9Kt4XS9EoGjMCa9JivhKX6ARpGtwxk']:
+              tx(sig)
+          for key in [program,config]:
+              a=rpc('getAccountInfo',[key,{'encoding':'base64','commitment':'confirmed'}])
+              if a and a.get('value'):
+                  v=a['value'];print('ACCOUNT',key,v['owner'],v['executable'],v['lamports'])
+          recent=rpc('getSignaturesForAddress',[creator,{'limit':15,'commitment':'confirmed'}]) or []
+          for row in recent:
+              if not row['err']:tx(row['signature'])
           PY
