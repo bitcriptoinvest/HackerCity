@@ -300,6 +300,7 @@ pub mod hc_store {
         require!(!ctx.accounts.config.paused, StoreError::Paused);
         require!(currency < 2 && ctx.accounts.config.mint == anchor_lang::solana_program::pubkey!("J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua"), StoreError::InvalidMint);
         let price = box_price(kind, currency)?;
+        if kind==0 { reserve_character(&mut ctx.accounts.character_registry)?; }
         let config_key = ctx.accounts.config.key();
         let owner_key = ctx.accounts.owner.key();
         let (referral_key, _) = Pubkey::find_program_address(&[b"referral", config_key.as_ref(), owner_key.as_ref()], ctx.program_id);
@@ -381,12 +382,39 @@ pub mod hc_store {
         let receipt=&mut ctx.accounts.box_receipt;
         require!(!receipt.opened,StoreError::InvalidItem);
         let request=&ctx.accounts.orao_request;
+        require!(receipt.kind!=0 || request.to_account_info().data_len()==104,StoreError::InvalidItem);
         let info=ctx.accounts.randomness.to_account_info();
         require_keys_eq!(*info.owner,ORAO_ID,StoreError::InvalidItem);
         require_keys_eq!(orao_address(&request.seed),info.key(),StoreError::InvalidItem);
         let rarity=orao_rarity(&info.try_borrow_data()?,ctx.accounts.owner.key(),&request.seed)?;
         let item=&mut ctx.accounts.item;
         item.owner=receipt.owner;item.kind=receipt.kind;item.rarity=rarity;item.equipped=false;receipt.opened=true;
+        Ok(())
+    }
+
+    pub fn initialize_character_registry(ctx:Context<InitializeCharacterRegistry>)->Result<()> {
+        ctx.accounts.registry.issued=[0;150];
+        ctx.accounts.registry.pending=0;
+        Ok(())
+    }
+    pub fn reveal_character_orao(ctx:Context<RevealCharacterOrao>)->Result<()> {
+        let receipt=&mut ctx.accounts.box_receipt;
+        require!(!receipt.opened && receipt.kind==0,StoreError::InvalidItem);
+        let request=&ctx.accounts.orao_request;
+        require!(request.to_account_info().data_len()==105,StoreError::InvalidItem);
+        let info=ctx.accounts.randomness.to_account_info();
+        require_keys_eq!(*info.owner,ORAO_ID,StoreError::InvalidItem);
+        require_keys_eq!(orao_address(&request.seed),info.key(),StoreError::InvalidItem);
+        let data=info.try_borrow_data()?;
+        require!(data.len()>=137 && data[..8]==[139,239,184,215,227,86,191,226] && data[8]==1,StoreError::InvalidItem);
+        require!(data[9..41]==ctx.accounts.owner.key().to_bytes() && data[41..73]==request.seed[..],StoreError::InvalidItem);
+        let (id,rarity)=issue_character(&mut ctx.accounts.registry,&data[73..137])?;
+        let item=&mut ctx.accounts.item;
+        item.owner=receipt.owner;item.kind=0;item.rarity=rarity;item.equipped=false;
+        let [hp,attack,defense,mana]=CHARACTER_STATS[id as usize-1];
+        let identity=&mut ctx.accounts.identity;
+        identity.item=item.key();identity.id=id;identity.hp=hp;identity.attack=attack;identity.defense=defense;identity.mana=mana;
+        receipt.opened=true;
         Ok(())
     }
     // Personal custody is isolated from mining rewards.
@@ -581,6 +609,40 @@ pub mod hc_store {
             let bump=[ctx.bumps.config];
             let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
             token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.token_pool.to_account_info(),to:ctx.accounts.destination.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),out_usdi,6)?;
+        }
+        Ok(())
+    }
+    // Redeem into the same validated personal vaults used for the deposit.
+    // Existing positions and legacy withdrawal ABI remain compatible.
+    pub fn withdraw_genesis_internal(ctx:Context<DepositGenesisInternal>,shares:u64,min_sol:u64,min_usdi:u64)->Result<()> {
+        require!(shares>0,StoreError::InvalidItem);
+        require_keys_eq!(ctx.accounts.pool.owner,OFFICIAL_CREATOR,StoreError::InvalidDestinations);
+        let pool=ctx.accounts.pool.to_account_info();
+        let personal_sol=ctx.accounts.personal_sol.to_account_info();
+        let sol=pool.lamports().checked_sub(Rent::get()?.minimum_balance(pool.data_len())).ok_or(StoreError::InsufficientReserve)?;
+        let m=&mut ctx.accounts.mission;let pos=&mut ctx.accounts.position;
+        require!(shares<=pos.shares&&pos.shares<=m.community_shares&&m.community_shares<=m.total_shares,StoreError::InvalidItem);
+        let out_sol=genesis_share_amount(sol,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
+        let out_usdi=genesis_share_amount(ctx.accounts.token_pool.amount,shares,m.total_shares).ok_or(StoreError::InvalidItem)?;
+        require!((out_sol>0||out_usdi>0)&&out_sol>=min_sol&&out_usdi>=min_usdi,StoreError::InsufficientReserve);
+        let cost=genesis_redeemed_cost(pos.active_usd,shares,pos.shares).ok_or(StoreError::InvalidItem)?;
+        settle_cycle(&mut ctx.accounts.player,&ctx.accounts.laboratories,&ctx.accounts.bonuses,&mut ctx.accounts.cycle,Clock::get()?.unix_timestamp,m.reward_start)?;
+        pos.shares=pos.shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        pos.active_usd=pos.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        m.community_shares=m.community_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        m.total_shares=m.total_shares.checked_sub(shares).ok_or(StoreError::Overflow)?;
+        m.active_usd=m.active_usd.checked_sub(cost).ok_or(StoreError::Overflow)?;
+        if pos.shares==0 {m.contributors=m.contributors.checked_sub(1).ok_or(StoreError::Overflow)?;}
+        if m.community_shares==0 {require!(m.active_usd==0&&m.contributors==0,StoreError::InvalidItem);m.total_shares=0;}
+        genesis_set_tier(&mut ctx.accounts.bonuses,pos.active_usd);
+        let remaining=pool.lamports().checked_sub(out_sol).ok_or(StoreError::InsufficientReserve)?;
+        let after=personal_sol.lamports().checked_add(out_sol).ok_or(StoreError::Overflow)?;
+        **pool.try_borrow_mut_lamports()?=remaining;
+        **personal_sol.try_borrow_mut_lamports()?=after;
+        if out_usdi>0 {
+            let bump=[ctx.bumps.config];
+            let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+            token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{from:ctx.accounts.token_pool.to_account_info(),to:ctx.accounts.personal_usdi.to_account_info(),mint:ctx.accounts.mint.to_account_info(),authority:ctx.accounts.config.to_account_info()},&[seeds]),out_usdi,6)?;
         }
         Ok(())
     }
@@ -1937,9 +1999,10 @@ pub struct BuyBoxOrao<'info> {
     #[account(mut)] pub randomness:UncheckedAccount<'info>,
     /// CHECK: pinned ORAO executable.
     #[account(address=ORAO_ID,executable)] pub orao_program:UncheckedAccount<'info>,
-    #[account(init,payer=owner,space=104,seeds=[b"box-orao",box_receipt.key().as_ref()],bump)] pub orao_request:Account<'info,BoxOraoRequest>,
+    #[account(init,payer=owner,space=105,seeds=[b"box-orao",box_receipt.key().as_ref()],bump)] pub orao_request:Account<'info,BoxOraoRequest>,
     pub token_program: Program<'info, Token>,
     pub system_program: Program<'info, System>,
+    #[account(mut,seeds=[b"character-registry-v1",config.key().as_ref()],bump)] pub character_registry: Box<Account<'info,CharacterRegistry>>,
 }
 
 
@@ -2324,6 +2387,110 @@ pub struct RevealBoxOrao<'info>{
     #[account(seeds=[b"box-orao",box_receipt.key().as_ref()],bump,has_one=randomness,constraint=orao_request.receipt==box_receipt.key() @ StoreError::InvalidItem)] pub orao_request:Account<'info,BoxOraoRequest>,
     #[account(init,payer=owner,space=43,seeds=[b"item",box_receipt.key().as_ref()],bump)] pub item:Account<'info,InventoryItem>,
     pub system_program:Program<'info,System>,
+}
+
+include!("character_stats.rs");
+#[account]
+pub struct CharacterRegistry {pub issued:[u8;150],pub pending:u16}
+#[account]
+pub struct CharacterIdentity {pub item:Pubkey,pub id:u16,pub hp:u16,pub attack:u16,pub defense:u16,pub mana:u16}
+#[derive(Accounts)]
+pub struct InitializeCharacterRegistry<'info>{
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(init,payer=admin,space=160,seeds=[b"character-registry-v1",config.key().as_ref()],bump)] pub registry:Box<Account<'info,CharacterRegistry>>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct RevealCharacterOrao<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(mut,has_one=owner,seeds=[b"box",config.key().as_ref(),owner.key().as_ref(),&box_receipt.order.to_le_bytes()],bump)] pub box_receipt:Account<'info,BoxReceipt>,
+    /// CHECK: verified ORAO owner, PDA and fulfilled account ABI.
+    pub randomness:UncheckedAccount<'info>,
+    #[account(seeds=[b"box-orao",box_receipt.key().as_ref()],bump,has_one=randomness,constraint=orao_request.receipt==box_receipt.key() @ StoreError::InvalidItem)] pub orao_request:Account<'info,BoxOraoRequest>,
+    #[account(init,payer=owner,space=43,seeds=[b"item",box_receipt.key().as_ref()],bump)] pub item:Account<'info,InventoryItem>,
+    pub system_program:Program<'info,System>,
+    #[account(mut,seeds=[b"character-registry-v1",config.key().as_ref()],bump)] pub registry:Box<Account<'info,CharacterRegistry>>,
+    #[account(init,payer=owner,space=50,seeds=[b"character-identity-v1",item.key().as_ref()],bump)] pub identity:Account<'info,CharacterIdentity>,
+}
+
+const CHARACTER_ENDS:[usize;6]=[0,500,850,1050,1150,1200];
+const CHARACTER_WEIGHTS:[u16;5]=[55,28,12,4,1];
+fn character_taken(reg:&CharacterRegistry,i:usize)->bool {reg.issued[i/8]&(1u8<<(i%8))!=0}
+fn character_remaining(reg:&CharacterRegistry)->u16 {1200-reg.issued.iter().map(|b|b.count_ones() as u16).sum::<u16>()}
+fn reserve_character(reg:&mut CharacterRegistry)->Result<()> {
+    require!(reg.pending<character_remaining(reg),StoreError::InvalidItem);
+    reg.pending=reg.pending.checked_add(1).ok_or(StoreError::Overflow)?;
+    Ok(())
+}
+fn character_roll(bytes:&[u8],n:u16)->Result<u16>{
+    require!(n>0,StoreError::InvalidItem);
+    let bound=65536u32/u32::from(n)*u32::from(n);
+    for chunk in bytes.chunks_exact(2) {
+        let x=u32::from(u16::from_le_bytes([chunk[0],chunk[1]]));
+        if x<bound {return Ok((x%u32::from(n)) as u16);}
+    }
+    Err(error!(StoreError::InvalidItem))
+}
+fn issue_character(reg:&mut CharacterRegistry,entropy:&[u8])->Result<(u16,u8)>{
+    require!(entropy.len()==64&&reg.pending>0&&reg.pending<=character_remaining(reg),StoreError::InvalidItem);
+    let mut counts=[0u16;5];let mut weights=0u16;
+    for t in 0..5{
+        for i in CHARACTER_ENDS[t]..CHARACTER_ENDS[t+1]{if !character_taken(reg,i){counts[t]+=1;}}
+        if counts[t]>0 {weights+=CHARACTER_WEIGHTS[t];}
+    }
+    let mut rank=character_roll(&entropy[..32],weights)?;
+    let mut tier=0usize;
+    for t in 0..5{
+        if counts[t]==0 {continue;}
+        if rank<CHARACTER_WEIGHTS[t]{tier=t;break;}
+        rank-=CHARACTER_WEIGHTS[t];
+    }
+    let mut target=character_roll(&entropy[32..],counts[tier])?;
+    for i in CHARACTER_ENDS[tier]..CHARACTER_ENDS[tier+1]{
+        if character_taken(reg,i){continue;}
+        if target==0{
+            reg.issued[i/8]|=1u8<<(i%8);reg.pending-=1;
+            return Ok(((i+1) as u16,tier as u8));
+        }
+        target-=1;
+    }
+    Err(error!(StoreError::InvalidItem))
+}
+#[cfg(test)]
+mod character_registry_tests {
+    use super::*;
+    #[test] fn all_1200_unique_and_reservations_cannot_oversell(){
+        let mut r=CharacterRegistry{issued:[0;150],pending:0};
+        for _ in 0..1200{reserve_character(&mut r).unwrap();}
+        assert!(reserve_character(&mut r).is_err());
+        let mut seen=[false;1200];
+        let mut counts=[0u16;5];
+        for _ in 0..1200{
+            let (id,tier)=issue_character(&mut r,&[0;64]).unwrap();
+            assert!(!seen[id as usize-1]);seen[id as usize-1]=true;counts[tier as usize]+=1;
+        }
+        assert_eq!(counts,[500,350,200,100,50]);assert_eq!(r.pending,0);assert_eq!(character_remaining(&r),0);
+        assert!(reserve_character(&mut r).is_err());assert!(issue_character(&mut r,&[0;64]).is_err());
+    }
+    #[test] fn exact_initial_weights_and_identity_ranges(){
+        let mut counts=[0u16;5];
+        for n in 0..100u16{
+            let mut r=CharacterRegistry{issued:[0;150],pending:1};
+            let mut bytes=[0u8;64];bytes[..2].copy_from_slice(&n.to_le_bytes());
+            let (id,tier)=issue_character(&mut r,&bytes).unwrap();
+            assert!((id as usize)>CHARACTER_ENDS[tier as usize]&&(id as usize)<=CHARACTER_ENDS[tier as usize+1]);
+            counts[tier as usize]+=1;
+        }
+        assert_eq!(counts,[55,28,12,4,1]);
+        assert_eq!(character_roll(&[255,255,42,0],100).unwrap(),42);
+        assert!(character_roll(&[255,255],100).is_err());
+    }
+    #[test] fn combat_attributes_positive_and_unique(){
+        let mut seen=std::collections::BTreeSet::new();
+        for row in CHARACTER_STATS.iter(){assert!(row.iter().all(|n|*n>0));assert!(seen.insert(*row));}
+    }
 }
 fn orao_address(seed:&[u8;32])->Pubkey{Pubkey::find_program_address(&[b"orao-vrf-randomness-request",seed],&ORAO_ID).0}
 fn request_orao<'info>(payer:&AccountInfo<'info>,network:&AccountInfo<'info>,treasury:&AccountInfo<'info>,randomness:&AccountInfo<'info>,system:&AccountInfo<'info>,program:&AccountInfo<'info>,seed:[u8;32])->Result<()>{

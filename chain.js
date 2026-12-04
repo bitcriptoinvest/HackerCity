@@ -734,9 +734,12 @@ body.addEventListener('click',async e=>{
  const accounts=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:43},{memcmp:{offset:8,bytes:c.owner.toBase58()}}]});
  if(connected!==c.owner.toBase58()||!out.isConnected)return;
  const items=accounts.filter(x=>equal(x.account.data.slice(0,8),discriminator)&&x.account.data[40]<2&&x.account.data[41]<5&&x.account.data[42]<2);
+ const identities=await characterIdentities(c,items.filter(x=>x.account.data[40]===0).map(x=>x.pubkey));
+ if(connected!==c.owner.toBase58()||!out.isConnected)return;
+ for(const x of items){const profile=identities.get(x.pubkey.toBase58());if(profile&&profile.rarity!==x.account.data[41])throw Error('Raridade da identidade inconsistente.');}
  out.replaceChildren();
  if(!items.length&&fixedSlot===null){out.textContent='Nenhum equipamento individual adquirido. O equipamento inicial permanece no painel de mineração.';return;}
- if(fixedSlot===null)for(const [i,x] of items.entries()){const d=x.account.data,row=document.createElement('div');row.className='item';const name=document.createElement('span');name.textContent=(d[40]===0?'CyberPunk':'Notebook')+' #'+(i+1)+' · '+rarityNames[d[41]];name.style.color=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'][d[41]];const state=document.createElement('strong');state.textContent=d[42]?'Equipado':'Disponível';row.append(name,state);row.title=x.pubkey.toBase58();out.appendChild(row);}
+ if(fixedSlot===null)for(const [i,x] of items.entries()){const d=x.account.data,row=document.createElement('div');row.className='item';const name=document.createElement('span');const profile=identities.get(x.pubkey.toBase58());name.textContent=(profile?profile.name+' · '+profile.id:(d[40]===0?'CyberPunk legado':'Notebook')+' #'+(i+1))+' · '+rarityNames[d[41]];name.style.color=['#b7c8d6','#65b5ff','#c597ff','#ffcf76','#ff829b'][d[41]];const state=document.createElement('strong');state.textContent=d[42]?'Equipado':'Disponível';row.append(name,state);if(profile){const attrs=document.createElement('small');attrs.textContent='HP '+profile.stats.vida+' · ATQ '+profile.stats.ataque+' · DEF '+profile.stats.defesa+' · MANA '+profile.stats.mana;row.append(attrs);}row.title=x.pubkey.toBase58();out.appendChild(row);}
  const free=items.filter(x=>!x.account.data[42]);
  const h=free.filter(x=>x.account.data[40]===0),l=free.filter(x=>x.account.data[40]===1);
  const p=await load(c);if(!p||!out.isConnected)return;const upgraded=await laboratoryMode(c);if(!out.isConnected||connected!==c.owner.toString())return;
@@ -780,7 +783,7 @@ body.addEventListener('click',async e=>{
  if(upgraded&&p.labs===null){const activate=document.createElement('button');activate.className='action';activate.textContent='Ativar laboratório gratuito';activate.onclick=()=>openPanel('chain');out.append(activate);return;}
  const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}
  const hs=document.createElement('select'),ls=document.createElement('select');
- for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();opt.textContent=rarityNames[x.account.data[41]]+' · Item '+(items.indexOf(x)+1);select.appendChild(opt);}
+ for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();const profile=identities.get(x.pubkey.toBase58());opt.textContent=(profile?profile.name+' · '+profile.id+' · ':'')+rarityNames[x.account.data[41]]+' · Item '+(items.indexOf(x)+1);select.appendChild(opt);}
  const position=document.createElement('select');position.setAttribute('aria-label','Posição da equipe');position.id='ccTeamEquipPosition';for(const i of freeSlots){const opt=document.createElement('option');opt.value=String(i);opt.textContent='Slot '+(i+1);position.append(opt);}position.value=String(slot);
  const button=document.createElement('button');button.type='button';button.className='action';button.textContent='EQUIPAR CYBERPUNK · SLOT '+(slot+1);position.onchange=()=>{slot=Number(position.value);button.textContent='EQUIPAR CYBERPUNK · SLOT '+(slot+1);};
  if(fixedSlot!==null)position.disabled=true;
@@ -1179,10 +1182,37 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  const sig=await boxDeadline(c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3}),30000,uncertain);onSubmitted?.(sig);status('Enviada: '+sig);
  const result=await boxDeadline(c.r.confirmTransaction({...latest,signature:sig},'confirmed'),65000,uncertain+' Transação: '+sig);if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
 }
+
+const characterRegistryKey=c=>dexP(c,enc('character-registry-v1'),c.config.toBytes());
+const characterIdentityKey=(c,item)=>dexP(c,enc('character-identity-v1'),item.toBytes());
+async function characterRegistryRead(c){
+ const a=await c.r.getAccountInfo(characterRegistryKey(c),'confirmed');
+ if(!a)return null;
+ const d=a.data;if(!a.owner.equals(c.program)||d.length!==160||!equal(d.slice(0,8),await disc('account:CharacterRegistry')))throw Error('Registro de CyberPunks inválido.');
+ let used=0;for(const byte of d.slice(8,158))for(let bit=0;bit<8;bit++)used+=(byte>>bit)&1;
+ const pending=new DataView(d.buffer,d.byteOffset,d.byteLength).getUint16(158,true);
+ if(used+pending>1200)throw Error('Estoque de CyberPunks inconsistente.');
+ return {used,pending,available:1200-used-pending};
+}
+async function characterIdentities(c,items){
+ const map=new Map(),d=await disc('account:CharacterIdentity');
+ for(let i=0;i<items.length;i+=100){
+  const batch=items.slice(i,i+100),rows=await c.r.getMultipleAccountsInfo(batch.map(item=>characterIdentityKey(c,item)),'confirmed');
+  rows.forEach((a,j)=>{if(!a)return;const x=a.data,item=batch[j];
+   if(!a.owner.equals(c.program)||x.length!==50||!equal(x.slice(0,8),d)||!pk(x.slice(8,40)).equals(item))throw Error('Identidade CyberPunk inválida.');
+   const v=new DataView(x.buffer,x.byteOffset,x.byteLength),id=v.getUint16(40,true),profile=globalThis.CCCharacterCatalog?.get('CP-'+String(id).padStart(4,'0'));
+   if(!profile||id<1||id>1200||v.getUint16(42,true)!==profile.stats.vida||v.getUint16(44,true)!==profile.stats.ataque||v.getUint16(46,true)!==profile.stats.defesa||v.getUint16(48,true)!==profile.stats.mana)throw Error('Identidade ou atributos fora do catálogo.');
+   map.set(item.toBase58(),profile);
+  });
+ }
+ return map;
+}
 async function readBoxReward(c,item,kind){
  const received=await c.r.getAccountInfo(item,'confirmed');
  if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Abertura registrada; consulte inventário.');
- const rarity=received.data[41];
+ const rarity=received.data[41],profile=kind===0?(await characterIdentities(c,[item])).get(item.toBase58()):null;
+ if(profile&&profile.rarity!==rarity)throw Error('Raridade da identidade inconsistente.');
+ if(profile)return {rarity,name:profile.name+' · '+profile.id,profile};
  return {rarity,name:(kind===0?'CyberPunk':'Notebook')+' '+['Comum','Raro','Épico','Lendário','Mítico'][rarity]};
 }
 // The lid contour follows the seam in the Hacker and Notebook crate artwork.
@@ -1370,14 +1400,15 @@ async function prepareBoxOpening(receipt,oldKey,kind,scene){
   await sbBoxTx(c,[migrate],[],undefined,scene.onSigning);
   ra=await c.r.getAccountInfo(request,'confirmed');
  }
- if(!ra||!ra.owner.equals(c.program)||ra.data.length!==104||!equal(ra.data.slice(0,8),await disc('account:BoxOraoRequest'))||!pk(ra.data.slice(8,40)).equals(receipt))throw Error('Pedido ORAO inválido; consulte Minhas caixas.');
+ if(!ra||!ra.owner.equals(c.program)||![104,105].includes(ra.data.length)||!equal(ra.data.slice(0,8),await disc('account:BoxOraoRequest'))||!pk(ra.data.slice(8,40)).equals(receipt))throw Error('Pedido ORAO inválido; consulte Minhas caixas.');
  const seed=ra.data.slice(40,72),randomness=pk(ra.data.slice(72,104));
  if(!randomness.equals(oraoP(enc('orao-vrf-randomness-request'),seed)))throw Error('Conta ORAO inválida.');
  scene.setStatus('Aguardando confirmação do sorteio ORAO…');
  const fulfilled=await waitOraoResult(c,randomness,seed);
  if(!fulfilled)throw Error('Sorteio ainda pendente. Abra a mesma caixa novamente, sem pagar outra compra.');
  scene.setStatus('Sorteio confirmado. Preparando entrega do item…');
- return {c,item,ixs:[await dexIx(c,'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys())])]};
+ const unique=kind===0&&ra.data.length===105;
+ return {c,item,ixs:[await dexIx(c,unique?'reveal_character_orao':'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys()),...(unique?[meta(characterRegistryKey(c),false,true),meta(characterIdentityKey(c,item),false,true)]:[])])]};
 
 }
 let boxShelfVersion=0;
@@ -1430,10 +1461,11 @@ body.addEventListener('click',async e=>{
  const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order),item=pda(enc('item'),receipt.toBytes());
  const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
  if(!confirm('Comprar e abrir caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ const stock=await characterRegistryRead(c);if(!stock)throw Error('Registro dos CyberPunks ainda não inicializado pelo administrador. Nenhuma compra enviada.');if(kind===0&&stock.available===0)throw Error('Lote inicial esgotado. Nenhuma compra enviada.');
  const o=await oraoSetup(c,receipt);
  const ixs=[];
  for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
- const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys())],[kind,currency,...order,...o.seed]);
+ const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys()),meta(characterRegistryKey(c),false,true)],[kind,currency,...order,...o.seed]);
  progress('Registrando sua compra…');signature=await sbBoxTx(c,[...ixs,purchase],[],progress);
  progress('Compra confirmada. Abrindo sua caixa…');
  if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
@@ -2052,7 +2084,7 @@ body.addEventListener('click',async e=>{
    }
   }else{
    if(!mission)throw Error('Missão não inicializada.');
-   const deposit=btn.hasAttribute('data-genesis-contribute'),p=await dexPool(c,1),a=genesisAta(c,p);
+   const deposit=btn.hasAttribute('data-genesis-contribute'),p=await dexPool(c,1);
    if(deposit&&(!mission.enabled||c.paused))throw Error('Aportes desativados.');
    // Require the existing player and mining accounts for withdrawals; never ask for new accounts to redeem.
    const lab=deposit?await ensureLaboratories(c):laboratoryKey(c);
@@ -2075,8 +2107,8 @@ body.addEventListener('click',async e=>{
    }else{
     if(!fresh.position?.shares)throw Error('Nenhuma posição ativa.');
     const shares=genesisPercentShares(requestedPct,fresh.position.shares),[sol,usdi]=genesisWithdrawQuote(shares,fresh.mission.total,...reserves);
-    if(!confirm('DEVNET: retirar '+requestedPct+'% da posição, no mínimo '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para sua carteira? O bônus individual será recalculado.'))throw Error('Cancelado.');
-    ixs.push(genesisAtaIx(c,p,a),await dexIx(c,'withdraw_genesis_liquidity',genesisChangeKeys(c,p,a,lab),[...dexU64(shares),...dexU64(sol),...dexU64(usdi)]));
+    if(!confirm('DEVNET: retirar '+requestedPct+'% da posição, no mínimo '+dexFmt(sol,2)+' SOL + '+amount(usdi)+' USDI para o saldo interno do jogo? O bônus individual será recalculado.'))throw Error('Cancelado.');
+    ixs.push(await dexIx(c,'withdraw_genesis_internal',genesisInternalKeys(c,p,lab),[...dexU64(shares),...dexU64(sol),...dexU64(usdi)]));
    }
    signature=await dexTx(c,ixs);
   }
@@ -2128,3 +2160,21 @@ ccTeamDock.addEventListener('toggle',()=>{if(ccTeamDock.open)ccTeamRender(true);
 setInterval(()=>{if(!document.hidden&&ccTeamDock.open)ccTeamRender();},1000);
 
 })();
+
+const characterAdminPanel=data.admin[1];
+data.admin[1]=()=>characterAdminPanel()+(isCreator()?'<section class="hc-menu-card"><h2>CyberPunks · lote inicial</h2><p>1.200 identidades exclusivas. Personagens anteriores são preservados.</p><button class="action" data-character-registry="init">INICIALIZAR REGISTRO</button><button class="action" data-character-registry="read">Consultar estoque</button><p id="characterRegistryStatus" role="status">Inicialize uma vez após o upgrade.</p></section>':'');
+body.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-character-registry]');if(!b||busy)return;
+ const out=document.getElementById('characterRegistryStatus');if(!out)return;
+ beginBusy('Registro de CyberPunks');b.disabled=true;
+ try{
+  const c=await context();if(!isCreator()||!c.owner.equals(c.admin)||!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente administração Devnet.');
+  let stock=await characterRegistryRead(c);
+  if(!stock&&b.dataset.characterRegistry==='init'){
+   if(!confirm('Inicializar o registro global dos 1.200 CyberPunks? Custo de rede e aluguel em SOL Devnet.'))return;
+   await dexTx(c,[await dexIx(c,'initialize_character_registry',[meta(c.owner,true,true),meta(c.config),meta(characterRegistryKey(c),false,true),meta(sys())])]);
+   stock=await characterRegistryRead(c);
+  }
+  out.textContent=stock?'Disponíveis: '+stock.available+' · Reservados: '+stock.pending+' · Emitidos: '+stock.used:'Registro não inicializado. Faça o upgrade antes de inicializar.';
+ }catch(e){out.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}
+});

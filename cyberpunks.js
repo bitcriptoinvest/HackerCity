@@ -20,12 +20,12 @@
   for(let attempt=0;;attempt++){
    const h=hash(seed+attempt*7919),delta=k=>hash(h+k*2654435761);
    const v=[720+tier*190+delta(1)%150,65+tier*18+delta(2)%18,45+tier*15+delta(3)%14,70+tier*5+delta(4)%20,5+tier*2+delta(5)%6,4+tier+delta(6)%5].map((x,k)=>Math.max(1,x+role.mod[k]));
-   const key=v.join(':');if(!seen.has(key)){seen.add(key);stats=Object.freeze(Object.fromEntries(statsKeys.map((k,n)=>[k,v[n]])));break;}
+   const key=v.join(':');if(!seen.has(key)){seen.add(key);stats=Object.freeze({...Object.fromEntries(statsKeys.map((k,n)=>[k,v[n]])),mana:160+tier*65+hash(seed+12345)%81+([15,0,20,30,50,10][seed%roles.length])});break;}
    if(attempt>1000)throw Error('Catalogue stat collision');
   }
   const appearance=Object.freeze({face:faces[variant%12],hair:hair[Math.floor(variant/12)%10],outfit:outfits[Math.floor(variant/120)%10],implant:implants[hash(seed+3)%implants.length],palette:palettes[hash(seed+4)%palettes.length],body:hash(seed+5)%4,hue:hash(seed+6)%360});
   characters.push(Object.freeze({id:'CP-'+String(i+1).padStart(4,'0'),name:given[i%40]+' '+surnames[Math.floor(i/40)],rarity:tier,role:role.name,stats,appearance}));
  }
- const api=Object.freeze({version:'1.0-design',tiers,characters:Object.freeze(characters),get:id=>characters.find(c=>c.id===id)||null,filter:(tier,query='')=>{const q=String(query).trim().toLowerCase();return characters.filter(c=>(tier===null||c.rarity===tier)&&(!q||(c.id+' '+c.name+' '+c.role).toLowerCase().includes(q)));}});
+ const api=Object.freeze({version:'1.1-combat',tiers,characters:Object.freeze(characters),get:id=>characters.find(c=>c.id===id)||null,filter:(tier,query='')=>{const q=String(query).trim().toLowerCase();return characters.filter(c=>(tier===null||c.rarity===tier)&&(!q||(c.id+' '+c.name+' '+c.role).toLowerCase().includes(q)));}});
  root.CCCharacterCatalog=api;
 })(globalThis);
