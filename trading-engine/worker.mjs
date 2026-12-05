@@ -1,3 +1,4 @@
+import {startCrossChainMonitor} from './cross-chain.mjs';
 import {bases,volatileBases,markets,policy,simulationSize,validateQuote,evaluate,assertPaperMode,atomic,validMint,validSymbol} from './core.mjs';
 import {writeFile,rename,readFile,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -174,6 +175,7 @@ async function scan(){
  state.lastError=healthy?null:'No valid quote pair; check API access, venue labels and rate limits';
  await save();
 }
+const crossChain=startCrossChainMonitor();
 const page=await readFile(new URL('./public.html',import.meta.url));
 const server=createServer((req,res)=>{
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
@@ -182,10 +184,10 @@ const server=createServer((req,res)=>{
  if(req.url==='/health'){res.writeHead(healthy?200:503,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:healthy,lastScan:state.lastScan,mode:'paper'}));return;}
  if(req.url==='/api/public'){res.writeHead(200,{'Content-Type':'application/json'});const now=Date.now();
   const opportunities=[...activeOpportunities.values()].filter(entry=>entry.expiresAt>now);
-  res.end(JSON.stringify({...state,healthy:now-lastValidQuoteAt<=120000,opportunities,priorityRoutes:priorityRoutes.size,recentRoutes:[...recentRoutes.values()].reverse(),quoteFailures:Object.fromEntries(quoteFailures),directCatalogueRoutes:directRoutes.length+discoveredRoutes.filter(({base,mint})=>!Object.values(bases).includes(base)&&!Object.values(bases).includes(mint)).length,catalogueRoutes:fixedRoutes.length+directRoutes.length+discoveredRoutes.length}));return;}
+  res.end(JSON.stringify({...state,healthy:now-lastValidQuoteAt<=120000,opportunities,multichain:crossChain.snapshot(),priorityRoutes:priorityRoutes.size,recentRoutes:[...recentRoutes.values()].reverse(),quoteFailures:Object.fromEntries(quoteFailures),directCatalogueRoutes:directRoutes.length+discoveredRoutes.filter(({base,mint})=>!Object.values(bases).includes(base)&&!Object.values(bases).includes(mint)).length,catalogueRoutes:fixedRoutes.length+directRoutes.length+discoveredRoutes.length}));return;}
  if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(page);return;}
  res.writeHead(404);res.end();
 });
 server.listen(port,'0.0.0.0');
-for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{running=false;server.close();});
+for(const sig of ['SIGINT','SIGTERM'])process.on(sig,()=>{running=false;crossChain.stop();server.close();});
 while(running){await scan();if(running)await sleep(Math.min(120000,Math.max(period,failures?5000*2**(failures-1):0)));}
