@@ -1,0 +1,16 @@
+services:
+  trading-monitor:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      TRADING_MODE: paper
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - paper-data:/app/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  paper-data:
