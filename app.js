@@ -131,7 +131,7 @@ data.trading = ['Cyber Trading Center', () => `
           <dl>
             <div><dt>Capital</dt><dd data-demo-capital></dd></div>
             <div><dt>Custos</dt><dd data-demo-costs></dd></div>
-            <div><dt>Lucro de teste</dt><dd data-trading-margin></dd></div>
+            <div><dt>Lucro</dt><dd data-trading-margin></dd></div>
           </dl>
           <small class="cc-trading-coverage" style="font-weight:700">DevNet</small>
         </article>
