@@ -398,4 +398,10 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 
 /* Cyber Trading Center: existing unassigned building next to the boxes; no new road obstacle. */
 .b-trading{left:9.1%;top:26.8%;width:6.1%;height:10%;right:auto;bottom:auto;--silhouette:polygon(9.2% 28.7%,11.2% 26.8%,15.1% 29.0%,15.1% 36.1%,12.9% 36.8%,9.2% 33.6%);--pivot:12.3% 36.8%}
-.cc-trading header{padding:18px;border:1px solid #29677c;background:linear-gradient(135deg,#102439,#1a1834);border-radius:12px}.cc-trading header span{font-size:.72rem;letter-spacing:.13em;color:#6ce4f9}.cc-trading header h2{color:#c6faff;margin:8px 0}.cc-trading-notice{border-left:3px solid #ffca7a;margin:12px 0}.cc-trading-table{overflow:auto}.cc-trading-table table{width:100%;border-collapse:collapse;font-size:.86rem}.cc-trading-table th,.cc-trading-table td{padding:10px;border-bottom:1px solid #274056;white-space:nowrap;text-align:left}.cc-trading-plus{color:#63e4a5}.cc-trading-minus{color:#ff8397}.cc-trading-split{display:flex;height:10px;border-radius:6px;overflow:hidden;gap:2px}.cc-trading-split i:nth-child(1){flex:50;background:#67778c}.cc-trading-split i:nth-child(2){flex:30;background:#35d5b0}.cc-trading-split i:nth-child(3){flex:10;background:#49a9ff}.cc-trading-split i:nth-child(4){flex:10;background:#bc92ff}
+.cc-trading-notice{border-left:3px solid #ffca7a;margin:12px 0}
+.cc-trading-table{overflow:auto}
+.cc-trading-table table{width:100%;border-collapse:collapse;font-size:.86rem}
+.cc-trading-table th,.cc-trading-table td{padding:10px;border-bottom:1px solid #274056;white-space:nowrap;text-align:left}
+.cc-trading-plus,.cc-trading .stat b.cc-trading-plus{color:#63e4a5}
+.cc-trading-minus,.cc-trading .stat b.cc-trading-minus{color:#ff8397}
+.cc-trading-split{display:flex;height:10px;border-radius:6px;overflow:hidden;gap:2px}.cc-trading-split i:nth-child(1){flex:50;background:#67778c}.cc-trading-split i:nth-child(2){flex:30;background:#35d5b0}.cc-trading-split i:nth-child(3){flex:10;background:#49a9ff}.cc-trading-split i:nth-child(4){flex:10;background:#bc92ff}

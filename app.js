@@ -40,13 +40,80 @@ events:['Eventos',()=>`<div class="item">🎁 Primeiro acesso <strong>Disponíve
 settings:['Opções',()=>`<p class="muted">Configurações locais da demonstração.</p><div class="actions"><button class="action" data-action="reset">Reiniciar progresso local</button></div>`]
 };
 data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. Atualize a página (Ctrl + F5) e tente novamente.</p>'];
-// Cyber Trading Center: clearly labelled fictional examples only; never recorded as real trades.
-const tradingExamples=Object.freeze([{route:'Raydium → Orca',input:100,delta:0.31},{route:'Orca → Meteora',input:100,delta:-0.08},{route:'Meteora → Raydium',input:100,delta:0.19},{route:'Raydium → Meteora',input:100,delta:0.24},{route:'Orca → Raydium',input:100,delta:0.11}]);
-const tradingMoney=n=>n.toLocaleString('pt-BR',{style:'currency',currency:'USD'});
-data.trading=['Cyber Trading Center',()=>'<section class="cc-trading"><header><span>CYBERCITY // CENTRAL DE ARBITRAGEM</span><h2>CYBER TRADING CENTER</h2><p>Monitoramento de DEXs, arbitragem atômica e transparência das receitas destinadas ao ecossistema.</p></header><div class="notice cc-trading-notice"><b>SIMULAÇÃO ILUSTRATIVA</b><br>Dados fictícios de demonstração. Nenhuma ordem real, movimentação de carteira ou receita confirmada.</div><div class="stats"><div class="stat"><small>Operações reais</small><b>0</b></div><div class="stat"><small>Lucro real contabilizado</small><b>0 USDC</b></div><div class="stat"><small>Transferido ao jogo</small><b>0 USDC</b></div><div class="stat"><small>Modo</small><b>DEMO</b></div></div><h3>Exemplos de operações simuladas</h3><div class="cc-trading-table"><table><thead><tr><th>DEXs</th><th>Par</th><th>Capital fictício</th><th>Resultado fictício</th></tr></thead><tbody>'+tradingExamples.map(x=>'<tr><td>'+x.route+'</td><td>SOL/USDC</td><td>'+tradingMoney(x.input)+'</td><td class="'+(x.delta>=0?'cc-trading-plus':'cc-trading-minus')+'">'+(x.delta>=0?'+':'')+tradingMoney(x.delta)+'</td></tr>').join('')+'</tbody></table></div><h3>Distribuição planejada de lucro realizado</h3><div class="cc-trading-split" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div class="item">Reinvestimento no bot <strong>50%</strong></div><div class="item">Buyback HC <strong>30%</strong></div><div class="item">Reserva de mineração <strong>10%</strong></div><div class="item">Desenvolvimento <strong>10%</strong></div><p class="muted">O histórico de transações confirmadas, hashes e transferências aparecerá quando houver execução real auditada. Nenhum depósito de jogadores financia o bot.</p></section>'];
-const panelDesign={"trading":["CYBER TRADING CENTER","Arbitragem e receitas da comunidade"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};
+// Use UTC time slots so players see the same fictional feed, even after a refresh.
+const tradingIntervalMs = 10000;
+const tradingRoutes = [
+  'Raydium → Orca', 'Orca → Meteora', 'Meteora → Raydium',
+  'Raydium → Meteora', 'Orca → Raydium', 'Meteora → Orca'
+];
+const tradingDeltas = [31, -8, 19, 24, 11, -17, 6, 42, -21, 15, -5];
+const tradingMoney = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'USD'});
+const tradingTime = new Intl.DateTimeFormat('pt-BR', {
+  hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone:'America/Sao_Paulo'
+});
+let tradingTimer;
+
+data.trading = ['Cyber Trading Center', () => `
+  <section class="cc-trading" aria-label="Simulador do Cyber Trading Center">
+    <div class="notice cc-trading-notice">
+      <b>SIMULAÇÃO AO VIVO</b><br>
+      Valores fictícios. Nenhuma transação ou receita real.
+    </div>
+    <div class="stats">
+      <div class="stat"><small>Capital demonstrativo</small><b>${tradingMoney.format(100)}</b></div>
+      <div class="stat"><small>Resultado das últimas 5 simulações</small><b data-trading-result></b></div>
+      <div class="stat"><small>Operações reais</small><b>0</b></div>
+      <div class="stat"><small>Receita real para o jogo</small><b>${tradingMoney.format(0)}</b></div>
+    </div>
+    <h3>Histórico demonstrativo</h3>
+    <p class="muted">Nova simulação a cada 10 segundos. Última atualização <time data-trading-time></time> (Brasília).</p>
+    <div class="cc-trading-table">
+      <table>
+        <thead><tr><th scope="col">Horário</th><th scope="col">DEXs</th><th scope="col">Par</th><th scope="col">Resultado fictício</th></tr></thead>
+        <tbody data-trading-history></tbody>
+      </table>
+    </div>
+    <h3>Distribuição planejada de lucro realizado</h3>
+    <div class="cc-trading-split" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+    <div class="item">Reinvestimento no bot <strong>50%</strong></div>
+    <div class="item">Buyback HC <strong>30%</strong></div>
+    <div class="item">Reserva de mineração <strong>10%</strong></div>
+    <div class="item">Desenvolvimento <strong>10%</strong></div>
+  </section>`];
+
+function updateTradingPanel(panel) {
+  if (modal.hidden || !panel.isConnected) return;
+
+  const now = Date.now();
+  const slot = Math.floor(now / tradingIntervalMs);
+  const rows = Array.from({length:5}, (_, index) => {
+    const sequence = slot - index;
+    return {
+      at: sequence * tradingIntervalMs,
+      route: tradingRoutes[sequence % tradingRoutes.length],
+      cents: tradingDeltas[sequence % tradingDeltas.length]
+    };
+  });
+  const signedMoney = cents => (cents > 0 ? '+' : '') + tradingMoney.format(cents / 100);
+  const result = rows.reduce((total, row) => total + row.cents, 0);
+  const resultNode = panel.querySelector('[data-trading-result]');
+  resultNode.textContent = signedMoney(result);
+  resultNode.classList.toggle('cc-trading-plus', result > 0);
+  resultNode.classList.toggle('cc-trading-minus', result < 0);
+
+  const updated = panel.querySelector('[data-trading-time]');
+  updated.dateTime = new Date(rows[0].at).toISOString();
+  updated.textContent = tradingTime.format(rows[0].at);
+  panel.querySelector('[data-trading-history]').innerHTML = rows.map(({at, route, cents}) => `
+    <tr><td><time datetime="${new Date(at).toISOString()}">${tradingTime.format(at)}</time></td>
+    <td>${route}</td><td>SOL/USDC</td>
+    <td class="${cents < 0 ? 'cc-trading-minus' : 'cc-trading-plus'}">${signedMoney(cents)}</td></tr>`
+  ).join('');
+  tradingTimer = setTimeout(() => updateTradingPanel(panel), (slot + 1) * tradingIntervalMs - Date.now());
+}
+const panelDesign={"trading":["CYBER TRADING CENTER","Central de arbitragem automatizada"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};
 function panelHeading(key){const info=panelDesign[key];if(!info)return '';return '<header class="terminal-heading"><div><small>CYBERCITY / '+info[0]+'</small><h2>'+info[1]+'</h2></div><span class="terminal-network">● DEVNET</span></header>';}
-function openPanel(key,note=''){settleMining();const d=data[key]||data.city;$('modalTitle').textContent=d[0];body.dataset.panel=key;body.innerHTML=panelHeading(key)+d[1]()+(["market","crypto","servers","shop","properties","energy","evolution","clan","missions","inventory"].includes(key)?`<div class="notice">Economia Devnet: caixas têm taxa de 2% incluída no preço; DEX cobra 2% por pool; saques e colheita têm taxa descontada. Compras premium têm taxa adicional. Nenhum token de teste tem valor garantido.</div>`:"")+`<div class="actions"><button class="action" id="back">Voltar à cidade</button></div>`+(note?`<div class="notice">${note}</div>`:'');modal.hidden=false;body.querySelector('#back').onclick=()=>modal.hidden=true;body.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPanel(b.dataset.open));body.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));}
+function openPanel(key,note=''){clearTimeout(tradingTimer);settleMining();const d=data[key]||data.city;$('modalTitle').textContent=d[0];body.dataset.panel=key;body.innerHTML=panelHeading(key)+d[1]()+(["market","crypto","servers","shop","properties","energy","evolution","clan","missions","inventory"].includes(key)?`<div class="notice">Economia Devnet: caixas têm taxa de 2% incluída no preço; DEX cobra 2% por pool; saques e colheita têm taxa descontada. Compras premium têm taxa adicional. Nenhum token de teste tem valor garantido.</div>`:"")+`<div class="actions"><button class="action" id="back">Voltar à cidade</button></div>`+(note?`<div class="notice">${note}</div>`:'');modal.hidden=false;if(key==='trading')updateTradingPanel(body.querySelector('.cc-trading'));body.querySelector('#back').onclick=()=>modal.hidden=true;body.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPanel(b.dataset.open));body.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));}
 function toast(msg){$('toast').textContent='● '+msg;setTimeout(()=>$('toast').textContent='● SISTEMA CONECTADO · CIDADE ONLINE',2400);}
 // Local demonstration only; never used as evidence of on-chain funds.
 const fee2=n=>n*0.02, total2=n=>n+fee2(n);
