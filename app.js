@@ -93,6 +93,25 @@ data.trading = ['Cyber Trading Center', () => `
     </dl>
   </section>`];
 
+function rankTradingCards(state, started, now) {
+  const quoteGroups = [
+    {kind:'solana', opportunities:state.opportunities},
+    {kind:'multichain', opportunities:state.multichain?.opportunities ?? []}
+  ];
+  const offers = quoteGroups.flatMap(({kind,opportunities}) => opportunities.flatMap(opportunity => {
+    const expiresAt = started + opportunity.remainingMs;
+    const margin = Number(opportunity.estimatedNetAtomic) / Number(opportunity.notionalAtomic);
+    return expiresAt > now && Number.isFinite(margin) && margin > 0
+      ? [{kind,opportunity,expiresAt,margin}] : [];
+  }));
+  offers.sort((a,b)=>b.margin-a.margin);
+  return {
+    solana:offers.some(({kind})=>kind==='solana'),
+    multichain:offers.some(({kind})=>kind==='multichain'),
+    top:offers.slice(0,5)
+  };
+}
+
 function startTradingPanel(panel) {
   const status = panel.querySelector('[data-trading-status]');
   const list = panel.querySelector('.cc-trading-cards');
@@ -118,12 +137,16 @@ function startTradingPanel(panel) {
       progress.value = remaining;
       return true;
     };
+    const hadSolana = cards.length > 0;
+    const hadMultichain = crossCards.length > 0;
     cards = cards.filter(update);
     crossCards = crossCards.filter(update);
+    if (hadSolana && !cards.length && healthy) status.textContent = 'Cotação expirada. Aguardando nova oportunidade.';
+    if (hadMultichain && !crossCards.length) crossStatus.textContent = 'Cotação expirada. Aguardando nova oportunidade.';
     status.hidden = cards.length > 0;
     crossStatus.hidden = crossCards.length > 0;
     if (cards.length || crossCards.length) animation = requestAnimationFrame(display);
-    if (!cards.length && healthy) status.textContent = 'Nenhuma oportunidade válida agora.';
+
   }
 
   async function refresh() {
@@ -140,10 +163,8 @@ function startTradingPanel(panel) {
       healthy = state.healthy;
       coverage.hidden = !state.catalogueRoutes;
       coverage.textContent = tradingMoney.format(state.catalogueRoutes) + ' rotas no catálogo de varredura';
-      const now = performance.now();
-      cards = state.opportunities.flatMap(opportunity => {
-        const expiresAt = started + opportunity.remainingMs;
-        if (expiresAt <= now) return [];
+      const ranked = rankTradingCards(state, started, performance.now());
+      cards = ranked.top.filter(({kind})=>kind==='solana').map(({opportunity,expiresAt}) => {
         const card = template.content.firstElementChild.cloneNode(true);
         card.querySelector('[data-trading-pair]').textContent = opportunity.symbol + '/' + opportunity.currency;
         card.querySelector('[data-trading-buy]').textContent = opportunity.buyDex;
@@ -154,9 +175,7 @@ function startTradingPanel(panel) {
       });
       list.replaceChildren(...cards.map(({card}) => card));
       const multichain = state.multichain;
-      crossCards = (multichain?.opportunities ?? []).flatMap(opportunity => {
-        const expiresAt = started + opportunity.remainingMs;
-        if (expiresAt <= now) return [];
+      crossCards = ranked.top.filter(({kind})=>kind==='multichain').map(({opportunity,expiresAt}) => {
         const card = crossTemplate.content.firstElementChild.cloneNode(true);
         card.querySelector('[data-cross-token]').textContent = 'USDC → ' + opportunity.symbol + ' → USDC';
         card.querySelector('[data-cross-networks]').textContent = opportunity.fromNetwork === opportunity.toNetwork ? opportunity.fromNetwork : opportunity.fromNetwork + ' ↔ ' + opportunity.toNetwork;
@@ -170,9 +189,12 @@ function startTradingPanel(panel) {
         ? tradingMoney.format(multichain.networks) + ' redes no catálogo · ' + tradingMoney.format(multichain.quoted) +
           ' idas e voltas cotadas · ' + tradingMoney.format(multichain.compared) +
           ' combinações entre DEXs · ' + (multichain.rateLimited
-            ? 'Provedor limitou as consultas. Aguardando nova cotação.' : 'Sem margem suficiente agora')
+            ? 'Provedor limitou as consultas. Aguardando nova cotação.' : ranked.multichain
+              ? 'As cinco melhores margens aparecem no painel.' : 'Sem margem suficiente agora')
         : 'Aguardando o catálogo de redes.';
-      status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
+      status.textContent = ranked.solana
+        ? 'O painel destaca até cinco oportunidades.'
+        : healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
     } catch (error) {
       if (!isOpen()) return;
       retryMs = 3000;
