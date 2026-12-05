@@ -40,75 +40,94 @@ events:['Eventos',()=>`<div class="item">🎁 Primeiro acesso <strong>Disponíve
 settings:['Opções',()=>`<p class="muted">Configurações locais da demonstração.</p><div class="actions"><button class="action" data-action="reset">Reiniciar progresso local</button></div>`]
 };
 data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. Atualize a página (Ctrl + F5) e tente novamente.</p>'];
-const tradingIntervalMs = 10000;
-const tradingMoney = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'USD', maximumFractionDigits:6});
-const tradingTime = new Intl.DateTimeFormat('pt-BR', {
-  dateStyle:'short', timeStyle:'medium', timeZone:'America/Sao_Paulo'
-});
+const tradingMoney = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:6});
 let tradingTimer;
 
 data.trading = ['Cyber Trading Center', () => `
   <section class="cc-trading" aria-label="Simulador do Cyber Trading Center">
-    <div class="notice cc-trading-notice">
-      <b>SIMULAÇÃO COM COTAÇÕES REAIS</b><br>
-      Estimativas após slippage e reserva de custos, sem execução na Solana.
+    <header class="cc-trading-hero">
+      <span class="cc-trading-tag">Simulação com cotações reais</span>
+      <h2>Arbitragem em tempo real</h2>
+      <p>USDC <span aria-hidden="true">→</span> SOL <span aria-hidden="true">→</span> USDC</p>
+    </header>
+    <div class="cc-trading-feed">
+      <h3>Oportunidade do momento</h3>
+      <p data-trading-status role="status">Conectando ao monitor…</p>
+      <article class="cc-trading-opportunity" hidden>
+        <div class="cc-trading-route">
+          <strong data-trading-buy></strong><span aria-label="para">→</span><strong data-trading-sell></strong>
+        </div>
+        <dl>
+          <div><dt>Capital simulado</dt><dd data-trading-capital></dd></div>
+          <div><dt>Margem estimada</dt><dd data-trading-margin></dd></div>
+        </dl>
+        <div class="cc-trading-expiry">Validade da cotação<progress max="3000" aria-label="Validade da cotação"></progress></div>
+      </article>
     </div>
-    <div class="stats">
-      <div class="stat"><small>Operações reais</small><b>0</b></div>
-      <div class="stat"><small>Receita real para o jogo</small><b>${tradingMoney.format(0)}</b></div>
-    </div>
-    <h3>Oportunidades observadas</h3>
-    <p class="muted" data-trading-status role="status">Consultando o monitor…</p>
-    <div class="cc-trading-table">
-      <table>
-        <thead><tr><th scope="col">Cotação (Brasília)</th><th scope="col">DEXs</th><th scope="col">Rota</th><th scope="col">Capital simulado</th><th scope="col">Margem estimada</th></tr></thead>
-        <tbody data-trading-history></tbody>
-      </table>
-    </div>
+    <dl class="cc-trading-metrics">
+      <div><dt>Operações reais</dt><dd>0</dd></div>
+      <div><dt>Receita real para o jogo</dt><dd>0 USDC</dd></div>
+    </dl>
   </section>`];
 
-async function updateTradingPanel(panel) {
-  const isOpen = () => !modal.hidden && panel.isConnected;
-  if (!isOpen()) return;
-
+function startTradingPanel(panel) {
   const status = panel.querySelector('[data-trading-status]');
-  const history = panel.querySelector('[data-trading-history]');
-  try {
-    const response = await fetch('/api/trading-status', {
-      cache:'no-store', signal:AbortSignal.timeout(6000)
-    });
-    if (!response.ok) throw new Error('Monitor indisponível');
-    const state = await response.json();
-    if (!isOpen()) return;
-    const scanTime = Date.parse(state.lastScan);
-    const rows = state.history.map(({at,buyDex,sellDex,notionalAtomic,estimatedNetAtomic}) => {
-      const row = document.createElement('tr');
-      const values = [
-        tradingTime.format(new Date(at)), buyDex + ' → ' + sellDex, 'USDC → SOL → USDC',
-        tradingMoney.format(Number(notionalAtomic) / 1e6),
-        '+' + tradingMoney.format(Number(estimatedNetAtomic) / 1e6)
-      ];
-      for (const value of values) row.insertCell().textContent = value;
-      row.lastElementChild.classList.add('cc-trading-plus');
-      return row;
-    });
-    history.replaceChildren(...rows);
-    status.textContent = !state.healthy || Date.now() - scanTime > 120000
-      ? 'Sem cotações recentes. O histórico mostra apenas oportunidades anteriores.'
-      : 'Última consulta em ' + tradingTime.format(scanTime) + (rows.length
-        ? '. As margens mudam com o mercado.'
-        : '. Nenhuma oportunidade passou pelos filtros até agora.');
-  } catch {
-    if (!isOpen()) return;
-    status.textContent = history.rows.length
-      ? 'Monitor indisponível. O histórico mostra apenas oportunidades anteriores.'
-      : 'Aguardando dados do monitor de cotações.';
+  const card = panel.querySelector('.cc-trading-opportunity');
+  const progress = card.querySelector('progress');
+  const isOpen = () => !modal.hidden && panel.isConnected;
+  let animation;
+  let expiresAt = 0;
+  let healthy = false;
+
+  function display(now) {
+    const remaining = expiresAt - now;
+    const visible = isOpen() && remaining > 0;
+    card.hidden = !visible;
+    status.hidden = visible;
+    if (visible) {
+      progress.value = remaining;
+      animation = requestAnimationFrame(display);
+    } else if (isOpen() && healthy) {
+      status.textContent = 'Nenhuma oportunidade válida agora.';
+    }
   }
-  if (isOpen()) tradingTimer = setTimeout(() => updateTradingPanel(panel), tradingIntervalMs);
+
+  async function refresh() {
+    if (!isOpen()) return;
+    const started = performance.now();
+    try {
+      const response = await fetch('/api/trading-status', {
+        cache:'no-store', signal:AbortSignal.timeout(2500)
+      });
+      if (!response.ok) throw new Error('Monitor indisponível');
+      const state = await response.json();
+      if (!isOpen()) return;
+      healthy = state.healthy;
+      const opportunity = state.opportunity;
+      expiresAt = opportunity ? started + opportunity.remainingMs : 0;
+      if (opportunity) {
+        card.querySelector('[data-trading-buy]').textContent = opportunity.buyDex;
+        card.querySelector('[data-trading-sell]').textContent = opportunity.sellDex;
+        card.querySelector('[data-trading-capital]').textContent = tradingMoney.format(Number(opportunity.notionalAtomic) / 1e6) + ' USDC';
+        card.querySelector('[data-trading-margin]').textContent = '+' + tradingMoney.format(Number(opportunity.estimatedNetAtomic) / 1e6) + ' USDC';
+      }
+      status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
+    } catch {
+      if (!isOpen()) return;
+      expiresAt = 0;
+      healthy = false;
+      status.textContent = 'Monitor de cotações indisponível.';
+    }
+    cancelAnimationFrame(animation);
+    display(performance.now());
+    if (isOpen()) tradingTimer = setTimeout(refresh, Math.max(0, 1000 - (performance.now() - started)));
+  }
+
+  refresh();
 }
 const panelDesign={"trading":["CYBER TRADING CENTER","Central de arbitragem automatizada"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};
 function panelHeading(key){const info=panelDesign[key];if(!info)return '';return '<header class="terminal-heading"><div><small>CYBERCITY / '+info[0]+'</small><h2>'+info[1]+'</h2></div><span class="terminal-network">● DEVNET</span></header>';}
-function openPanel(key,note=''){clearTimeout(tradingTimer);settleMining();const d=data[key]||data.city;$('modalTitle').textContent=d[0];body.dataset.panel=key;body.innerHTML=panelHeading(key)+d[1]()+(["market","crypto","servers","shop","properties","energy","evolution","clan","missions","inventory"].includes(key)?`<div class="notice">Economia Devnet: caixas têm taxa de 2% incluída no preço; DEX cobra 2% por pool; saques e colheita têm taxa descontada. Compras premium têm taxa adicional. Nenhum token de teste tem valor garantido.</div>`:"")+`<div class="actions"><button class="action" id="back">Voltar à cidade</button></div>`+(note?`<div class="notice">${note}</div>`:'');modal.hidden=false;if(key==='trading')updateTradingPanel(body.querySelector('.cc-trading'));body.querySelector('#back').onclick=()=>modal.hidden=true;body.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPanel(b.dataset.open));body.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));}
+function openPanel(key,note=''){clearTimeout(tradingTimer);settleMining();const d=data[key]||data.city;$('modalTitle').textContent=d[0];body.dataset.panel=key;body.innerHTML=(key==='trading'?'':panelHeading(key))+d[1]()+(["market","crypto","servers","shop","properties","energy","evolution","clan","missions","inventory"].includes(key)?`<div class="notice">Economia Devnet: caixas têm taxa de 2% incluída no preço; DEX cobra 2% por pool; saques e colheita têm taxa descontada. Compras premium têm taxa adicional. Nenhum token de teste tem valor garantido.</div>`:"")+`<div class="actions"><button class="action" id="back">Voltar à cidade</button></div>`+(note?`<div class="notice">${note}</div>`:'');modal.hidden=false;if(key==='trading')startTradingPanel(body.querySelector('.cc-trading'));body.querySelector('#back').onclick=()=>modal.hidden=true;body.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPanel(b.dataset.open));body.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));}
 function toast(msg){$('toast').textContent='● '+msg;setTimeout(()=>$('toast').textContent='● SISTEMA CONECTADO · CIDADE ONLINE',2400);}
 // Local demonstration only; never used as evidence of on-chain funds.
 const fee2=n=>n*0.02, total2=n=>n+fee2(n);

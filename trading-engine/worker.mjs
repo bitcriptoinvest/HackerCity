@@ -14,10 +14,10 @@ const venues=['Raydium','Whirlpool','Meteora DLMM'];
 const file=resolve(process.env.STATE_PATH||'./data/paper-state.json');
 const port=Number(process.env.PORT||8787);
 if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid port');
-let state={version:1,mode:'paper',cycles:0,validPairs:0,candidates:0,quoteErrors:0,lastScan:null,lastCandidate:null,history:[],lastError:null,realizedProfitAtomic:'0',transfersAtomic:'0',realTrades:0};
+let state={version:1,mode:'paper',cycles:0,validPairs:0,candidates:0,quoteErrors:0,lastScan:null,lastCandidate:null,lastError:null,realizedProfitAtomic:'0',transfersAtomic:'0',realTrades:0};
 await mkdir(dirname(file),{recursive:true});
 try{const old=JSON.parse(await readFile(file,'utf8'));if(old.version!==1||old.mode!=='paper')throw Error('invalid state');for(const k of ['cycles','validPairs','candidates','quoteErrors']){if(!Number.isSafeInteger(old[k])||old[k]<0)throw Error('invalid counter');state[k]=old[k];}state.lastScan=old.lastScan||null;}catch(e){if(e.code!=='ENOENT')throw e;}
-let running=true,healthy=false,failures=0,lastRequest=0;
+let running=true,healthy=false,failures=0,lastRequest=0,activeOpportunity=null;
 async function save(){await writeFile(file+'.tmp',JSON.stringify(state),{mode:0o600});await rename(file+'.tmp',file);}
 async function quote(input,output,quantity,dex){
  await sleep(Math.max(0,1100-(Date.now()-lastRequest)));lastRequest=Date.now();
@@ -40,8 +40,12 @@ async function scan(){
    const result=evaluate({buy,sell,startedAt,now:Date.now()});
    if(result.reason==='stale'){errors++;continue;}
    valid++;
-   if(result.eligible&&(!best||result.net>best.net)){
-    best={...result,buyDex:buy.dex,sellDex:sell.dex,quotedAt:new Date().toISOString()};
+   if(result.eligible){
+    activeOpportunity={
+     buyDex:buy.dex,sellDex:sell.dex,notionalAtomic:String(result.notional),
+     estimatedNetAtomic:String(result.net),expiresAt:startedAt+policy.maxAgeMs
+    };
+    if(!best||result.net>best.net)best={...result,at:new Date().toISOString()};
    }
   }catch{errors++;}
   await sleep(1100);
@@ -50,11 +54,7 @@ async function scan(){
  // At most one overlapping hypothetical opportunity per cycle. Never count as a fill.
  if(best){
   state.candidates++;
-  state.lastCandidate={
-   at:best.quotedAt,buyDex:best.buyDex,sellDex:best.sellDex,
-   notionalAtomic:String(best.notional),estimatedNetAtomic:String(best.net)
-  };
-  state.history=[state.lastCandidate,...state.history].slice(0,5);
+  state.lastCandidate={at:best.at,estimatedNetAtomic:String(best.net)};
  }
  healthy=valid>0;failures=healthy?0:Math.min(failures+1,5);
  state.lastError=healthy?null:'No valid quote pair; check API access, venue labels and rate limits';
@@ -66,7 +66,8 @@ const server=createServer((req,res)=>{
  res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
  if(req.method!=='GET'){res.writeHead(405);res.end();return;}
  if(req.url==='/health'){res.writeHead(healthy?200:503,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:healthy,lastScan:state.lastScan,mode:'paper'}));return;}
- if(req.url==='/api/public'){res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({...state,healthy}));return;}
+ if(req.url==='/api/public'){res.writeHead(200,{'Content-Type':'application/json'});const opportunity=activeOpportunity?.expiresAt>Date.now()?activeOpportunity:null;
+  res.end(JSON.stringify({...state,healthy,opportunity}));return;}
  if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(page);return;}
  res.writeHead(404);res.end();
 });
