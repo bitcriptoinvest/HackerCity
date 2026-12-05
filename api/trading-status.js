@@ -8,8 +8,10 @@ module.exports = async function(req, res) {
     res.setHeader('Allow', 'GET');
     return res.status(405).end();
   }
+  const monitorUrl = process.env.TRADING_MONITOR_URL;
+  if (!monitorUrl) return res.status(503).json({error:'monitor_not_configured'});
   try {
-    const endpoint = new URL(process.env.TRADING_MONITOR_URL);
+    const endpoint = new URL(monitorUrl);
     if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password) throw new Error('Invalid monitor URL');
     const response = await fetch(new URL('/api/public', endpoint), {
       redirect:'error', signal:AbortSignal.timeout(2000)

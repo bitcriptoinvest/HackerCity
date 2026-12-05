@@ -104,12 +104,13 @@ function startTradingPanel(panel) {
   async function refresh() {
     if (!isOpen()) return;
     const started = performance.now();
+    let retryMs = 1000;
     try {
       const response = await fetch('/api/trading-status', {
         cache:'no-store', signal:AbortSignal.timeout(2500)
       });
-      if (!response.ok) throw new Error('Monitor indisponível');
       const state = await response.json();
+      if (!response.ok) throw new Error(state.error);
       if (!isOpen()) return;
       healthy = state.healthy;
       coverage.hidden = !state.catalogueRoutes;
@@ -128,17 +129,20 @@ function startTradingPanel(panel) {
       });
       list.replaceChildren(...cards.map(({card}) => card));
       status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
-    } catch {
+    } catch (error) {
       if (!isOpen()) return;
+      retryMs = 15000;
       cards = [];
       coverage.hidden = true;
       list.replaceChildren();
       healthy = false;
-      status.textContent = 'Monitor de cotações indisponível.';
+      status.textContent = error.message === 'monitor_not_configured'
+        ? 'Aguardando a ativação do monitor de cotações.'
+        : 'Monitor de cotações indisponível. Tentando reconectar…';
     }
     cancelAnimationFrame(animation);
     display(performance.now());
-    if (isOpen()) tradingTimer = setTimeout(refresh, Math.max(0, 1000 - (performance.now() - started)));
+    if (isOpen()) tradingTimer = setTimeout(refresh, Math.max(0, retryMs - (performance.now() - started)));
   }
 
   refresh();
