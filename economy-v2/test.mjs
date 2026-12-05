@@ -15,6 +15,9 @@ assert.deepEqual(sampled,weights.map(x=>x*65));
 assert.throws(()=>notebookTier([255,255]));
 assert.equal(notebookTier([255,255,0,0]),0);
 assert.equal(c.characters.length,1200);
+assert.equal(c.filter(5).length,3);
+assert.equal(c.filter(0).length,778);
+assert.equal(characterOdds(economy.tiers.map(t=>t.stock))[5],0.0025);
 for(let i=0;i<6;i++)assert.equal(c.filter(i).length,economy.tiers[i].stock);
 for(let i=0;i<1200;i++){const x=c.characters[i];assert.equal(x.id,old.characters[i].id);assert.deepEqual(x.appearance,old.characters[i].appearance);assert.equal(x.rarity,characterTier(i+1));}
 assert.equal(new Set(c.characters.flatMap(x=>Array.from({length:8},(_,f)=>c.sprite(x.id,f)))).size,9600);
