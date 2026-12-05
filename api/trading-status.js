@@ -1,6 +1,6 @@
-const currencies = new Set(['USDC','USDT']);
+const currencies = new Set(['USDC','USDT','SOL','cbBTC','WETH']);
 const venues = new Set(['Raydium', 'Whirlpool', 'Meteora DLMM']);
-const positiveAmount = value => typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value);
+const positiveAmount = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
 
 module.exports = async function(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -23,12 +23,14 @@ module.exports = async function(req, res) {
     const opportunities = state.opportunities
       .flatMap(entry => {
         const {symbol,currency,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,expiresAt} = entry || {};
+        const decimals = entry?.decimals ?? (['USDC','USDT'].includes(currency) ? 6 : null);
         const remainingMs = expiresAt - now;
         const valid = typeof symbol === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/.test(symbol) && currencies.has(currency) &&
+          Number.isInteger(decimals) && decimals >= 0 && decimals <= 12 &&
           Number.isSafeInteger(expiresAt) && remainingMs > 0 && remainingMs <= 3000 &&
           venues.has(buyDex) && venues.has(sellDex) && buyDex !== sellDex &&
           positiveAmount(notionalAtomic) && positiveAmount(estimatedNetAtomic);
-        return valid ? [{symbol,currency,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,remainingMs}] : [];
+        return valid ? [{symbol,currency,decimals,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,remainingMs}] : [];
       });
     opportunities.sort((a,b) => Number(b.estimatedNetAtomic) / Number(b.notionalAtomic) - Number(a.estimatedNetAtomic) / Number(a.notionalAtomic));
     return res.status(200).json({
