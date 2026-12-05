@@ -1,4 +1,4 @@
-import {USDC,markets,policy,validateQuote,evaluate,assertPaperMode,atomic} from './core.mjs';
+import {bases,markets,policy,validateQuote,evaluate,assertPaperMode,atomic,validMint,validSymbol} from './core.mjs';
 import {writeFile,rename,readFile,mkdir} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {resolve,dirname} from 'node:path';
@@ -11,6 +11,14 @@ if(amount<=0n||amount>policy.maxNotional)throw Error('invalid notional');
 const period=Number(process.env.SCAN_INTERVAL_MS||15000);
 if(!Number.isSafeInteger(period)||period<10000)throw Error('interval too short');
 const venues=['Raydium','Whirlpool','Meteora DLMM'];
+const venueRoutes=venues.flatMap(buyDex=>venues.filter(sellDex=>sellDex!==buyDex).map(sellDex=>({buyDex,sellDex})));
+const fixedMints=new Set(Object.values(markets));
+const fixedTokens=Object.entries(markets).map(([symbol,mint])=>({symbol,mint}));
+const buildRoutes=tokens=>tokens.flatMap(({symbol,mint})=>Object.entries(bases)
+ .filter(([,base])=>mint!==base)
+ .flatMap(([currency,base])=>venueRoutes.map(venue=>({symbol,mint,currency,base,...venue}))));
+const fixedRoutes=buildRoutes(fixedTokens);
+let discoveredRoutes=[],fixedCursor=0,discoveryCursor=0,nextDiscovery=0,lastValidQuoteAt=0;
 const file=resolve(process.env.STATE_PATH||'./data/paper-state.json');
 const port=Number(process.env.PORT||8787);
 if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid port');
@@ -20,41 +28,73 @@ try{const old=JSON.parse(await readFile(file,'utf8'));if(old.version!==1||old.mo
 let running=true,healthy=false,failures=0,lastRequest=0;
 const activeOpportunities=new Map();
 async function save(){await writeFile(file+'.tmp',JSON.stringify(state),{mode:0o600});await rename(file+'.tmp',file);}
+async function jupiter(path){
+ await sleep(Math.max(0,1100-(Date.now()-lastRequest)));
+ const started=lastRequest=Date.now();
+ const res=await fetch('https://api.jup.ag'+path,{headers:{'x-api-key':key},signal:AbortSignal.timeout(policy.maxQuoteMs)});
+ if(!res.ok)throw Error('Jupiter HTTP '+res.status);
+ return {raw:await res.json(),started};
+}
+async function refreshCatalogue(){
+ if(Date.now()<nextDiscovery)return;
+ nextDiscovery=Date.now()+60000;
+ try{
+  const {raw}=await jupiter('/tokens/v2/tag?query=verified');
+  if(!Array.isArray(raw))throw Error('invalid token catalogue');
+  const tokens=new Map();
+  for(const token of raw){
+   if(token?.isVerified!==true||!validMint(token.id)||!validSymbol(token.symbol)||
+      fixedMints.has(token.id)||Object.hasOwn(markets,token.symbol)||
+      !Number.isFinite(token.liquidity)||token.liquidity<100000)continue;
+   tokens.set(token.id,{symbol:token.symbol,mint:token.id});
+  }
+  discoveredRoutes=buildRoutes([...tokens.values()].sort((a,b)=>a.mint.localeCompare(b.mint)));
+  nextDiscovery=Date.now()+3600000;
+ }catch(error){
+  console.warn('Token catalogue unavailable:',error.message);
+ }
+}
 async function quote(input,output,quantity,dex){
- await sleep(Math.max(0,1100-(Date.now()-lastRequest)));lastRequest=Date.now();
- const started=Date.now();
  const q=new URLSearchParams({inputMint:input,outputMint:output,amount:String(quantity),taker,slippageBps:String(policy.slippageBps),dexes:dex,wrapAndUnwrapSol:'false',transactionVersion:'0'});
- const res=await fetch('https://api.jup.ag/swap/v2/build?'+q,{headers:{'x-api-key':key},signal:AbortSignal.timeout(policy.maxQuoteMs)});
- if(!res.ok)throw Error('quote HTTP '+res.status);
- const raw=await res.json();if(Date.now()-started>policy.maxQuoteMs)throw Error('quote timeout');
+ const {raw,started}=await jupiter('/swap/v2/build?'+q);
+ if(Date.now()-started>policy.maxQuoteMs)throw Error('quote timeout');
  return {...validateQuote(raw,{input,output,amount:quantity,dex}),requestedAt:started};
 }
 async function scan(){
  let valid=0,errors=0;
- // Rotate tokens for each venue combination and share one API rate limit.
- for(const a of venues)for(const b of venues){
-  if(a===b)continue;
-  for(const [symbol,mint] of Object.entries(markets)){
-   if(!running)return;
-   const route=[symbol,a,b].join('/');
-   activeOpportunities.delete(route);
-   try{
-    const buy=await quote(USDC,mint,amount,a);
-    const sell=await quote(mint,USDC,buy.min,b);
-    const now=Date.now();
-    const result=evaluate({buy,sell,startedAt:buy.requestedAt,now});
-    if(result.reason==='stale'){errors++;continue;}
-    valid++;
-    if(result.eligible){
-     activeOpportunities.set(route,{
-      symbol,buyDex:buy.dex,sellDex:sell.dex,notionalAtomic:String(result.notional),
-      estimatedNetAtomic:String(result.net),expiresAt:buy.requestedAt+policy.maxAgeMs
-     });
-     state.candidates++;
-     state.lastCandidate={at:new Date(now).toISOString(),estimatedNetAtomic:String(result.net)};
-    }
-   }catch{errors++;}
-  }
+ await refreshCatalogue();
+ const now=Date.now();
+ for(const [route,entry] of activeOpportunities){
+  if(entry.expiresAt<=now)activeOpportunities.delete(route);
+ }
+ const batch=Array.from({length:6},()=>{
+  const fixed=fixedRoutes[fixedCursor++%fixedRoutes.length];
+  return discoveredRoutes.length?[fixed,discoveredRoutes[discoveryCursor++%discoveredRoutes.length]]:[fixed];
+ }).flat();
+ if(!discoveredRoutes.length){
+  while(batch.length<12)batch.push(fixedRoutes[fixedCursor++%fixedRoutes.length]);
+ }
+ for(const {symbol,mint,currency,base,buyDex,sellDex} of batch){
+  if(!running)return;
+  const route=[base,mint,buyDex,sellDex].join('/');
+  activeOpportunities.delete(route);
+  try{
+   const buy=await quote(base,mint,amount,buyDex);
+   const sell=await quote(mint,base,buy.min,sellDex);
+   const checkedAt=Date.now();
+   const result=evaluate({buy,sell,base,asset:mint,startedAt:buy.requestedAt,now:checkedAt});
+   if(result.reason==='stale'){errors++;continue;}
+   lastValidQuoteAt=checkedAt;
+   valid++;
+   if(result.eligible){
+    activeOpportunities.set(route,{
+     symbol,currency,buyDex,sellDex,notionalAtomic:String(result.notional),
+     estimatedNetAtomic:String(result.net),expiresAt:buy.requestedAt+policy.maxAgeMs
+    });
+    state.candidates++;
+    state.lastCandidate={at:new Date(checkedAt).toISOString(),estimatedNetAtomic:String(result.net),currency};
+   }
+  }catch{errors++;}
  }
  state.cycles++;state.validPairs+=valid;state.quoteErrors+=errors;state.lastScan=new Date().toISOString();
  healthy=valid>0;failures=healthy?0:Math.min(failures+1,5);
@@ -69,7 +109,7 @@ const server=createServer((req,res)=>{
  if(req.url==='/health'){res.writeHead(healthy?200:503,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:healthy,lastScan:state.lastScan,mode:'paper'}));return;}
  if(req.url==='/api/public'){res.writeHead(200,{'Content-Type':'application/json'});const now=Date.now();
   const opportunities=[...activeOpportunities.values()].filter(entry=>entry.expiresAt>now);
-  res.end(JSON.stringify({...state,healthy,opportunities}));return;}
+  res.end(JSON.stringify({...state,healthy:now-lastValidQuoteAt<=120000,opportunities,catalogueRoutes:fixedRoutes.length+discoveredRoutes.length}));return;}
  if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(page);return;}
  res.writeHead(404);res.end();
 });

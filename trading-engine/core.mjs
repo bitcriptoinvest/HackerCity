@@ -1,10 +1,12 @@
 // CyberCity Trading Engine: conservative read-only opportunity evaluation.
 import pairs from './pairs.json' with {type:'json'};
 
-export const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+export const USDC=pairs.USDC;
 export const WSOL=pairs.SOL;
 export const markets=Object.freeze(pairs);
-const marketMints=new Set(Object.values(markets));
+export const bases=Object.freeze({USDC,USDT:pairs.USDT});
+export const validMint=value=>typeof value==='string'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
+export const validSymbol=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/.test(value);
 export const atomic=x=>{if(typeof x!=='string'||!/^\d{1,20}$/.test(x))throw Error('invalid amount');return BigInt(x)};
 export const policy=Object.freeze({maxNotional:100_000_000n,minMarginBps:30n,costBuffer:150_000n,maxAgeMs:3000,maxQuoteMs:2000,slippageBps:20});
 export function validateQuote(q,{input,output,amount,dex}){
@@ -18,10 +20,10 @@ export function validateQuote(q,{input,output,amount,dex}){
  if(s.label!==dex||s.inputMint!==input||s.outputMint!==output||atomic(s.inAmount)!==amount||atomic(s.outAmount)!==out||!s.ammKey)throw Error('unexpected pool');
  return {input,output,amount,out,min,pool:s.ammKey,dex};
 }
-export function evaluate({buy,sell,startedAt,now,config=policy}){
+export function evaluate({buy,sell,startedAt,now,base=USDC,asset=WSOL,config=policy}){
  const no=reason=>({eligible:false,reason});
  if(!Number.isFinite(now)||!Number.isFinite(startedAt)||now<startedAt||now-startedAt>config.maxAgeMs)return no('stale');
- if(buy.input!==USDC||!marketMints.has(buy.output)||sell.input!==buy.output||sell.output!==USDC||buy.dex===sell.dex||buy.pool===sell.pool)return no('route');
+ if(!Object.values(bases).includes(base)||!validMint(asset)||asset===base||buy.input!==base||buy.output!==asset||sell.input!==asset||sell.output!==base||buy.dex===sell.dex||buy.pool===sell.pool)return no('route');
  if(buy.amount<=0n||buy.amount>config.maxNotional||sell.amount!==buy.min)return no('size');
  const net=sell.min-buy.amount-config.costBuffer;
  if(net<=0n||net*10000n<buy.amount*config.minMarginBps)return no('margin');

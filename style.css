@@ -464,3 +464,5 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 
 .cc-trading-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; }
 .cc-trading-pair { margin:0 0 6px; color:#8df4ca; font:750 .8rem ui-monospace,monospace; }
+
+.cc-trading-coverage { display:block; margin:0 0 10px; color:#b7cbd6; }

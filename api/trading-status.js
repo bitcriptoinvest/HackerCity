@@ -1,7 +1,6 @@
-const markets = require('../trading-engine/pairs.json');
+const currencies = new Set(['USDC','USDT']);
 const venues = new Set(['Raydium', 'Whirlpool', 'Meteora DLMM']);
 const positiveAmount = value => typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value);
-const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 module.exports = async function(req, res) {
   res.setHeader('Cache-Control', 'no-store');
@@ -19,20 +18,20 @@ module.exports = async function(req, res) {
     const state = await response.json();
     if (state.mode !== 'paper' || !Array.isArray(state.opportunities)) throw new Error('Invalid monitor');
     const now = Date.now();
-    const opportunities = state.opportunities.slice(0, Object.keys(markets).length * venues.size * (venues.size - 1))
+    const opportunities = state.opportunities
       .flatMap(entry => {
-        const {symbol,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,expiresAt} = entry || {};
+        const {symbol,currency,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,expiresAt} = entry || {};
         const remainingMs = expiresAt - now;
-        const valid = typeof symbol === 'string' && Object.hasOwn(markets,symbol) &&
+        const valid = typeof symbol === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]{0,15}$/.test(symbol) && currencies.has(currency) &&
           Number.isSafeInteger(expiresAt) && remainingMs > 0 && remainingMs <= 3000 &&
           venues.has(buyDex) && venues.has(sellDex) && buyDex !== sellDex &&
           positiveAmount(notionalAtomic) && positiveAmount(estimatedNetAtomic);
-        return valid ? [{symbol,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,remainingMs}] : [];
+        return valid ? [{symbol,currency,buyDex,sellDex,notionalAtomic,estimatedNetAtomic,remainingMs}] : [];
       });
-    opportunities.sort((a,b) => Number(b.estimatedNetAtomic) - Number(a.estimatedNetAtomic));
-    const lastScan = validTime(state.lastScan) ? state.lastScan : null;
+    opportunities.sort((a,b) => Number(b.estimatedNetAtomic) / Number(b.notionalAtomic) - Number(a.estimatedNetAtomic) / Number(a.notionalAtomic));
     return res.status(200).json({
-      healthy:state.healthy === true && now - Date.parse(lastScan) <= 120000,
+      healthy:state.healthy === true,
+      catalogueRoutes:Number.isSafeInteger(state.catalogueRoutes) && state.catalogueRoutes >= 0 ? state.catalogueRoutes : null,
       opportunities
     });
   } catch {
