@@ -5,6 +5,7 @@ export const atomic=x=>{if(typeof x!=='string'||!/^\d{1,20}$/.test(x))throw Erro
 export const policy=Object.freeze({maxNotional:100_000_000n,minMarginBps:30n,costBuffer:150_000n,maxAgeMs:3000,maxQuoteMs:2000,slippageBps:20});
 export function validateQuote(q,{input,output,amount,dex}){
  if(q.inputMint!==input||q.outputMint!==output||atomic(q.inAmount)!==amount||q.swapMode!=='ExactIn')throw Error('quote mismatch');
+ if(typeof q.priceImpactPct!=='string'||!Number.isFinite(Number(q.priceImpactPct))||Math.abs(Number(q.priceImpactPct))>0.005)throw Error('price impact');
  if(q.slippageBps!==policy.slippageBps)throw Error('slippage mismatch');
  const out=atomic(q.outAmount),min=atomic(q.otherAmountThreshold);
  if(min<=0n||out<min||min*10000n<out*(10000n-BigInt(policy.slippageBps))-10000n)throw Error('invalid minimum');
