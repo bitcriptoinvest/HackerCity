@@ -40,7 +40,7 @@ events:['Eventos',()=>`<div class="item">🎁 Primeiro acesso <strong>Disponíve
 settings:['Opções',()=>`<p class="muted">Configurações locais da demonstração.</p><div class="actions"><button class="action" data-action="reset">Reiniciar progresso local</button></div>`]
 };
 data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. Atualize a página (Ctrl + F5) e tente novamente.</p>'];
-const tradingMoney = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:6});
+const tradingMoney = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:12});
 let tradingTimer;
 
 data.trading = ['Cyber Trading Center', () => `
@@ -48,7 +48,7 @@ data.trading = ['Cyber Trading Center', () => `
     <header class="cc-trading-hero">
       <span class="cc-trading-tag">Simulação com cotações reais</span>
       <h2>Arbitragem em tempo real</h2>
-      <p>USDC e USDT · SOL, cbBTC, WETH e outros ativos</p>
+      <p>Pares diretos em SOL, cbBTC e WETH · USDC e USDT</p>
     </header>
     <div class="cc-trading-feed">
       <h3>Oportunidades do momento</h3>
@@ -123,8 +123,8 @@ function startTradingPanel(panel) {
         card.querySelector('[data-trading-pair]').textContent = opportunity.symbol + '/' + opportunity.currency;
         card.querySelector('[data-trading-buy]').textContent = opportunity.buyDex;
         card.querySelector('[data-trading-sell]').textContent = opportunity.sellDex;
-        card.querySelector('[data-trading-capital]').textContent = tradingMoney.format(Number(opportunity.notionalAtomic) / 1e6) + ' ' + opportunity.currency;
-        card.querySelector('[data-trading-margin]').textContent = '+' + tradingMoney.format(Number(opportunity.estimatedNetAtomic) / 1e6) + ' ' + opportunity.currency;
+        card.querySelector('[data-trading-capital]').textContent = tradingMoney.format(Number(opportunity.notionalAtomic) / 10**(opportunity.decimals ?? 6)) + ' ' + opportunity.currency;
+        card.querySelector('[data-trading-margin]').textContent = '+' + tradingMoney.format(Number(opportunity.estimatedNetAtomic) / 10**(opportunity.decimals ?? 6)) + ' ' + opportunity.currency;
         return [{card,progress:card.querySelector('progress'),expiresAt}];
       });
       list.replaceChildren(...cards.map(({card}) => card));
