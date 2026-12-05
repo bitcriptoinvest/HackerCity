@@ -43,92 +43,15 @@ data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. 
 const tradingMoney = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:12});
 let tradingTimer;
 
-const tradingExamples = [
-  {
-    label:'SOL · Solana → BNB Chain', currency:'USDT', capital:100000, gross:101240,
-    swaps:250, bridge:320, gas:90, slippage:160,
-    steps:['Raydium · Comprar SOL com USDT na Solana',
-      'PancakeSwap Crosschain · Trocar SOL na Solana por USDT na BNB Chain']
-  },
-  {
-    label:'ETH · Ethereum → Base', currency:'USDC', capital:200000, gross:202180,
-    swaps:360, bridge:240, gas:740, slippage:300,
-    steps:['Uniswap · Comprar ETH com USDC na Ethereum',
-      'Ponte · Transferir ETH da Ethereum para a Base',
-      'PancakeSwap · Vender ETH por USDC na Base']
-  },
-  {
-    label:'SOL · Solana', currency:'USDC', capital:100000, gross:100610,
-    swaps:180, bridge:0, gas:50, slippage:130,
-    steps:['Raydium · Comprar SOL com USDC', 'PancakeSwap · Vender SOL por USDC']
-  },
-  {
-    label:'BNB · BNB Chain', currency:'USDT', capital:150000, gross:151080,
-    swaps:280, bridge:0, gas:110, slippage:240,
-    steps:['PancakeSwap · Comprar BNB com USDT', 'Uniswap · Vender BNB por USDT']
-  }
-];
-const formatTradingExample = new Intl.NumberFormat('pt-BR', {
-  minimumFractionDigits:2, maximumFractionDigits:2
-});
-
-function tradingExampleCard({currency,capital,gross,swaps,bridge,gas,slippage,steps}) {
-  const costs = swaps + bridge + gas + slippage;
-  const finalBalance = gross - costs;
-  const result = finalBalance - capital;
-  const amount = cents => formatTradingExample.format(cents / 100) + ' ' + currency;
-  return `
-    <ol class="cc-trading-demo-steps">${steps.map(step => `<li>${step}</li>`).join('')}</ol>
-    <dl class="cc-trading-demo-totals">
-      <div><dt>Capital simulado</dt><dd>${amount(capital)}</dd></div>
-      <div><dt>Custos simulados</dt><dd>${amount(costs)}</dd></div>
-      <div><dt>Saldo final simulado</dt><dd>${amount(finalBalance)}</dd></div>
-      <div><dt>Lucro simulado</dt><dd class="cc-trading-demo-profit">+${amount(result)}</dd></div>
-    </dl>
-    <details class="cc-trading-demo-costs">
-      <summary>Ver custos da rota</summary>
-      <dl>
-        <div><dt>Taxas de DEX</dt><dd>${amount(swaps)}</dd></div>
-        ${bridge ? `<div><dt>Ponte</dt><dd>${amount(bridge)}</dd></div>` : ''}
-        <div><dt>Taxas de rede</dt><dd>${amount(gas)}</dd></div>
-        <div><dt>Reserva de slippage</dt><dd>${amount(slippage)}</dd></div>
-      </dl>
-    </details>`;
-}
-
-function startTradingExamples(panel) {
-  const picker = panel.querySelector('[data-trading-example-picker]');
-  const content = panel.querySelector('[data-trading-example]');
-  let timer;
-  const intervalMs = 30000;
-  const render = () => {
-    content.innerHTML = tradingExampleCard(tradingExamples[Number(picker.value)]);
-  };
-  function rotate() {
-    if (modal.hidden || !panel.isConnected) return;
-    if (!picker.matches(':focus') && !content.matches(':focus-within') &&
-        !content.querySelector('details[open]')) {
-      picker.selectedIndex = Math.floor(Date.now() / intervalMs) % tradingExamples.length;
-      render();
-    }
-    timer = setTimeout(rotate, intervalMs);
-  }
-  picker.addEventListener('change', () => {
-    clearTimeout(timer);
-    render();
-  });
-  rotate();
-}
-
 data.trading = ['Cyber Trading Center', () => `
   <section class="cc-trading" aria-label="Simulador do Cyber Trading Center">
     <header class="cc-trading-hero">
-      <span class="cc-trading-tag">Simulação com cotações reais</span>
+      <span class="cc-trading-tag">Cotações reais · Monitoramento ao vivo</span>
       <h2>Arbitragem em tempo real</h2>
       <p>Pares diretos em SOL, cbBTC e WETH · USDC e USDT</p>
     </header>
     <div class="cc-trading-feed">
-      <h3>Oportunidades do momento</h3>
+      <h3>Oportunidades na Solana</h3>
       <small class="cc-trading-coverage" data-trading-coverage hidden></small>
       <p data-trading-status role="status">Conectando ao monitor…</p>
       <div class="cc-trading-cards"></div>
@@ -164,15 +87,6 @@ data.trading = ['Cyber Trading Center', () => `
         </article>
       </template>
     </section>
-    <section class="cc-trading-demo" aria-labelledby="cc-trading-demo-title">
-      <h3 id="cc-trading-demo-title">Simulações multichain</h3>
-      <p>Exemplos hipotéticos com valores fictícios. Nenhuma troca, ponte ou saque foi executado.</p>
-      <label for="cc-trading-example-picker">Rota simulada</label>
-      <select id="cc-trading-example-picker" data-trading-example-picker>
-        ${tradingExamples.map(({label},index) => `<option value="${index}">${label}</option>`).join('')}
-      </select>
-      <article data-trading-example></article>
-    </section>
     <dl class="cc-trading-metrics">
       <div><dt>Operações reais</dt><dd>0</dd></div>
       <div><dt>Receita real para o jogo</dt><dd>US$ 0,00</dd></div>
@@ -180,7 +94,6 @@ data.trading = ['Cyber Trading Center', () => `
   </section>`];
 
 function startTradingPanel(panel) {
-  startTradingExamples(panel);
   const status = panel.querySelector('[data-trading-status]');
   const list = panel.querySelector('.cc-trading-cards');
   const coverage = panel.querySelector('[data-trading-coverage]');
@@ -255,7 +168,7 @@ function startTradingPanel(panel) {
       crossList.replaceChildren(...crossCards.map(({card}) => card));
       crossStatus.textContent = multichain?.networks
         ? tradingMoney.format(multichain.networks) + ' redes no catálogo · ' + tradingMoney.format(multichain.quoted) +
-          ' idas e voltas cotadas · Sem oportunidade vigente'
+          ' idas e voltas cotadas · Sem rota com margem suficiente agora'
         : 'Aguardando o catálogo de redes.';
       status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
     } catch (error) {
