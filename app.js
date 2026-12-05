@@ -40,76 +40,71 @@ events:['Eventos',()=>`<div class="item">🎁 Primeiro acesso <strong>Disponíve
 settings:['Opções',()=>`<p class="muted">Configurações locais da demonstração.</p><div class="actions"><button class="action" data-action="reset">Reiniciar progresso local</button></div>`]
 };
 data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. Atualize a página (Ctrl + F5) e tente novamente.</p>'];
-// Use UTC time slots so players see the same fictional feed, even after a refresh.
 const tradingIntervalMs = 10000;
-const tradingRoutes = [
-  'Raydium → Orca', 'Orca → Meteora', 'Meteora → Raydium',
-  'Raydium → Meteora', 'Orca → Raydium', 'Meteora → Orca'
-];
-const tradingDeltas = [31, -8, 19, 24, 11, -17, 6, 42, -21, 15, -5];
-const tradingMoney = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'USD'});
+const tradingMoney = new Intl.NumberFormat('pt-BR', {style:'currency', currency:'USD', maximumFractionDigits:6});
 const tradingTime = new Intl.DateTimeFormat('pt-BR', {
-  hour:'2-digit', minute:'2-digit', second:'2-digit', timeZone:'America/Sao_Paulo'
+  dateStyle:'short', timeStyle:'medium', timeZone:'America/Sao_Paulo'
 });
 let tradingTimer;
 
 data.trading = ['Cyber Trading Center', () => `
   <section class="cc-trading" aria-label="Simulador do Cyber Trading Center">
     <div class="notice cc-trading-notice">
-      <b>SIMULAÇÃO AO VIVO</b><br>
-      Valores fictícios. Nenhuma transação ou receita real.
+      <b>SIMULAÇÃO COM COTAÇÕES REAIS</b><br>
+      Estimativas após slippage e reserva de custos, sem execução na Solana.
     </div>
     <div class="stats">
-      <div class="stat"><small>Capital demonstrativo</small><b>${tradingMoney.format(100)}</b></div>
-      <div class="stat"><small>Resultado das últimas 5 simulações</small><b data-trading-result></b></div>
       <div class="stat"><small>Operações reais</small><b>0</b></div>
       <div class="stat"><small>Receita real para o jogo</small><b>${tradingMoney.format(0)}</b></div>
     </div>
-    <h3>Histórico demonstrativo</h3>
-    <p class="muted">Nova simulação a cada 10 segundos. Última atualização <time data-trading-time></time> (Brasília).</p>
+    <h3>Oportunidades observadas</h3>
+    <p class="muted" data-trading-status role="status">Consultando o monitor…</p>
     <div class="cc-trading-table">
       <table>
-        <thead><tr><th scope="col">Horário</th><th scope="col">DEXs</th><th scope="col">Par</th><th scope="col">Resultado fictício</th></tr></thead>
+        <thead><tr><th scope="col">Cotação (Brasília)</th><th scope="col">DEXs</th><th scope="col">Rota</th><th scope="col">Capital simulado</th><th scope="col">Margem estimada</th></tr></thead>
         <tbody data-trading-history></tbody>
       </table>
     </div>
-    <h3>Distribuição planejada de lucro realizado</h3>
-    <div class="cc-trading-split" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-    <div class="item">Reinvestimento no bot <strong>50%</strong></div>
-    <div class="item">Buyback HC <strong>30%</strong></div>
-    <div class="item">Reserva de mineração <strong>10%</strong></div>
-    <div class="item">Desenvolvimento <strong>10%</strong></div>
   </section>`];
 
-function updateTradingPanel(panel) {
-  if (modal.hidden || !panel.isConnected) return;
+async function updateTradingPanel(panel) {
+  const isOpen = () => !modal.hidden && panel.isConnected;
+  if (!isOpen()) return;
 
-  const now = Date.now();
-  const slot = Math.floor(now / tradingIntervalMs);
-  const rows = Array.from({length:5}, (_, index) => {
-    const sequence = slot - index;
-    return {
-      at: sequence * tradingIntervalMs,
-      route: tradingRoutes[sequence % tradingRoutes.length],
-      cents: tradingDeltas[sequence % tradingDeltas.length]
-    };
-  });
-  const signedMoney = cents => (cents > 0 ? '+' : '') + tradingMoney.format(cents / 100);
-  const result = rows.reduce((total, row) => total + row.cents, 0);
-  const resultNode = panel.querySelector('[data-trading-result]');
-  resultNode.textContent = signedMoney(result);
-  resultNode.classList.toggle('cc-trading-plus', result > 0);
-  resultNode.classList.toggle('cc-trading-minus', result < 0);
-
-  const updated = panel.querySelector('[data-trading-time]');
-  updated.dateTime = new Date(rows[0].at).toISOString();
-  updated.textContent = tradingTime.format(rows[0].at);
-  panel.querySelector('[data-trading-history]').innerHTML = rows.map(({at, route, cents}) => `
-    <tr><td><time datetime="${new Date(at).toISOString()}">${tradingTime.format(at)}</time></td>
-    <td>${route}</td><td>SOL/USDC</td>
-    <td class="${cents < 0 ? 'cc-trading-minus' : 'cc-trading-plus'}">${signedMoney(cents)}</td></tr>`
-  ).join('');
-  tradingTimer = setTimeout(() => updateTradingPanel(panel), (slot + 1) * tradingIntervalMs - Date.now());
+  const status = panel.querySelector('[data-trading-status]');
+  const history = panel.querySelector('[data-trading-history]');
+  try {
+    const response = await fetch('/api/trading-status', {
+      cache:'no-store', signal:AbortSignal.timeout(6000)
+    });
+    if (!response.ok) throw new Error('Monitor indisponível');
+    const state = await response.json();
+    if (!isOpen()) return;
+    const scanTime = Date.parse(state.lastScan);
+    const rows = state.history.map(({at,buyDex,sellDex,notionalAtomic,estimatedNetAtomic}) => {
+      const row = document.createElement('tr');
+      const values = [
+        tradingTime.format(new Date(at)), buyDex + ' → ' + sellDex, 'USDC → SOL → USDC',
+        tradingMoney.format(Number(notionalAtomic) / 1e6),
+        '+' + tradingMoney.format(Number(estimatedNetAtomic) / 1e6)
+      ];
+      for (const value of values) row.insertCell().textContent = value;
+      row.lastElementChild.classList.add('cc-trading-plus');
+      return row;
+    });
+    history.replaceChildren(...rows);
+    status.textContent = !state.healthy || Date.now() - scanTime > 120000
+      ? 'Sem cotações recentes. O histórico mostra apenas oportunidades anteriores.'
+      : 'Última consulta em ' + tradingTime.format(scanTime) + (rows.length
+        ? '. As margens mudam com o mercado.'
+        : '. Nenhuma oportunidade passou pelos filtros até agora.');
+  } catch {
+    if (!isOpen()) return;
+    status.textContent = history.rows.length
+      ? 'Monitor indisponível. O histórico mostra apenas oportunidades anteriores.'
+      : 'Aguardando dados do monitor de cotações.';
+  }
+  if (isOpen()) tradingTimer = setTimeout(() => updateTradingPanel(panel), tradingIntervalMs);
 }
 const panelDesign={"trading":["CYBER TRADING CENTER","Central de arbitragem automatizada"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};
 function panelHeading(key){const info=panelDesign[key];if(!info)return '';return '<header class="terminal-heading"><div><small>CYBERCITY / '+info[0]+'</small><h2>'+info[1]+'</h2></div><span class="terminal-network">● DEVNET</span></header>';}

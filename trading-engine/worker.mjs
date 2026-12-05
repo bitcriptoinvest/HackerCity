@@ -14,7 +14,7 @@ const venues=['Raydium','Whirlpool','Meteora DLMM'];
 const file=resolve(process.env.STATE_PATH||'./data/paper-state.json');
 const port=Number(process.env.PORT||8787);
 if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid port');
-let state={version:1,mode:'paper',cycles:0,validPairs:0,candidates:0,quoteErrors:0,lastScan:null,lastCandidate:null,lastError:null,realizedProfitAtomic:'0',transfersAtomic:'0',realTrades:0};
+let state={version:1,mode:'paper',cycles:0,validPairs:0,candidates:0,quoteErrors:0,lastScan:null,lastCandidate:null,history:[],lastError:null,realizedProfitAtomic:'0',transfersAtomic:'0',realTrades:0};
 await mkdir(dirname(file),{recursive:true});
 try{const old=JSON.parse(await readFile(file,'utf8'));if(old.version!==1||old.mode!=='paper')throw Error('invalid state');for(const k of ['cycles','validPairs','candidates','quoteErrors']){if(!Number.isSafeInteger(old[k])||old[k]<0)throw Error('invalid counter');state[k]=old[k];}state.lastScan=old.lastScan||null;}catch(e){if(e.code!=='ENOENT')throw e;}
 let running=true,healthy=false,failures=0,lastRequest=0;
@@ -40,13 +40,22 @@ async function scan(){
    const result=evaluate({buy,sell,startedAt,now:Date.now()});
    if(result.reason==='stale'){errors++;continue;}
    valid++;
-   if(result.eligible&&(!best||result.net>best.net))best=result;
+   if(result.eligible&&(!best||result.net>best.net)){
+    best={...result,buyDex:buy.dex,sellDex:sell.dex,quotedAt:new Date().toISOString()};
+   }
   }catch{errors++;}
   await sleep(1100);
  }
  state.cycles++;state.validPairs+=valid;state.quoteErrors+=errors;state.lastScan=new Date().toISOString();
  // At most one overlapping hypothetical opportunity per cycle. Never count as a fill.
- if(best){state.candidates++;state.lastCandidate={at:state.lastScan,estimatedNetAtomic:String(best.net)};}
+ if(best){
+  state.candidates++;
+  state.lastCandidate={
+   at:best.quotedAt,buyDex:best.buyDex,sellDex:best.sellDex,
+   notionalAtomic:String(best.notional),estimatedNetAtomic:String(best.net)
+  };
+  state.history=[state.lastCandidate,...state.history].slice(0,5);
+ }
  healthy=valid>0;failures=healthy?0:Math.min(failures+1,5);
  state.lastError=healthy?null:'No valid quote pair; check API access, venue labels and rate limits';
  await save();
