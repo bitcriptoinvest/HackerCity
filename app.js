@@ -41,6 +41,38 @@ settings:['Opções',()=>`<p class="muted">Configurações locais da demonstraç
 };
 data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. Atualize a página (Ctrl + F5) e tente novamente.</p>'];
 const tradingMoney = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:12});
+const tradingDemoMoney = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:2,maximumFractionDigits:2});
+const tradingCardLimit = 5;
+const tradingDemoRoutes = [
+  {asset:'SOL',from:'Solana',to:'BNB Chain',buy:'Raydium',sell:'PancakeSwap',currency:'USDT'},
+  {asset:'ETH',from:'Ethereum',to:'Base',buy:'Uniswap',sell:'Aerodrome',currency:'USDC'},
+  {asset:'ETH',from:'Base',to:'Arbitrum',buy:'Aerodrome',sell:'Uniswap',currency:'USDC'},
+  {asset:'SOL',from:'Solana',to:'Base',buy:'Orca',sell:'PancakeSwap',currency:'USDC'},
+  {asset:'WETH',from:'Arbitrum',to:'Optimism',buy:'Camelot',sell:'Velodrome',currency:'USDC'},
+  {asset:'ETH',from:'BNB Chain',to:'Ethereum',buy:'PancakeSwap',sell:'Uniswap',currency:'USDT'},
+  {asset:'cbBTC',from:'Base',to:'Arbitrum',buy:'Uniswap',sell:'Curve',currency:'USDC'},
+  {asset:'ETH',from:'Arbitrum',to:'Base',buy:'SushiSwap',sell:'PancakeSwap',currency:'USDC'}
+];
+
+// Time slots keep the fictional feed consistent across refreshes.
+function tradingDemoRound(slot) {
+  const mix = Math.imul(slot ^ (slot >>> 16), 0x45d9f3b) >>> 0;
+  const route = tradingDemoRoutes[(mix % (tradingDemoRoutes.length / 2)) * 2 + slot % 2];
+  const startsAt = slot * 60000 + (mix % 18000);
+  const endsAt = startsAt + 105000 + ((mix >>> 9) % 121000);
+  const capital = 25000 + (mix % 16) * 5000;
+  const costs = Math.round(capital * (25 + (mix % 61)) / 10000) + 50;
+  const profit = Math.round(capital * (18 + ((mix >>> 11) % 63)) / 10000);
+  return {slot,route,startsAt,endsAt,capital,costs,profit};
+}
+
+function activeTradingDemos(now,limit) {
+  const slot = Math.floor(now / 60000);
+  return Array.from({length:tradingCardLimit},(_,index)=>tradingDemoRound(slot-index))
+    .filter(({startsAt,endsAt})=>startsAt<=now&&now<endsAt)
+    .slice(0,limit);
+}
+
 let tradingTimer;
 
 data.trading = ['Cyber Trading Center', () => `
@@ -87,6 +119,24 @@ data.trading = ['Cyber Trading Center', () => `
         </article>
       </template>
     </section>
+    <section class="cc-trading-feed cc-trading-demo" data-trading-demo-section hidden>
+      <h3>Simulações multichain</h3>
+      <small class="cc-trading-coverage">Valores fictícios · Sem cotação de mercado ou execução de ordens</small>
+      <div class="cc-trading-cards" data-trading-demo-cards></div>
+      <template data-trading-demo-template>
+        <article class="cc-trading-opportunity">
+          <p class="cc-trading-pair" data-demo-pair></p>
+          <strong class="cc-trading-route" data-demo-networks></strong>
+          <div class="cc-trading-expiry" data-demo-dexes></div>
+          <dl>
+            <div><dt>Capital simulado</dt><dd data-demo-capital></dd></div>
+            <div><dt>Custos simulados</dt><dd data-demo-costs></dd></div>
+            <div><dt>Lucro simulado</dt><dd data-trading-margin></dd></div>
+          </dl>
+          <div class="cc-trading-expiry">Tempo em exibição<progress aria-label="Tempo restante do exemplo"></progress></div>
+        </article>
+      </template>
+    </section>
     <dl class="cc-trading-metrics">
       <div><dt>Operações reais</dt><dd>0</dd></div>
       <div><dt>Receita real para o jogo</dt><dd>US$ 0,00</dd></div>
@@ -108,11 +158,53 @@ function rankTradingCards(state, started, now) {
   return {
     solana:offers.some(({kind})=>kind==='solana'),
     multichain:offers.some(({kind})=>kind==='multichain'),
-    top:offers.slice(0,5)
+    top:offers.slice(0,tradingCardLimit)
+  };
+}
+
+function tradingDemoFeed(panel) {
+  const section = panel.querySelector('[data-trading-demo-section]');
+  const list = section.querySelector('[data-trading-demo-cards]');
+  const template = section.querySelector('[data-trading-demo-template]');
+  let displayed = new Map();
+  let lastSecond;
+  let lastLimit;
+
+  return limit => {
+    const now = Date.now();
+    const second = Math.floor(now/1000);
+    if (second === lastSecond && limit === lastLimit) return;
+    lastSecond = second;
+    lastLimit = limit;
+    const active = activeTradingDemos(now,limit);
+    const next = new Map();
+    for (const demo of active) {
+      const {slot,route,startsAt,endsAt,capital,costs,profit} = demo;
+      let card = displayed.get(slot);
+      if (!card) {
+        card = template.content.firstElementChild.cloneNode(true);
+        const amount = cents => tradingDemoMoney.format(cents/100) + ' ' + route.currency;
+        card.querySelector('[data-demo-pair]').textContent = route.currency + ' → ' + route.asset + ' → ' + route.currency;
+        card.querySelector('[data-demo-networks]').textContent = route.from + ' → ' + route.to;
+        card.querySelector('[data-demo-dexes]').textContent = route.buy + ' → ponte → ' + route.sell;
+        card.querySelector('[data-demo-capital]').textContent = amount(capital);
+        card.querySelector('[data-demo-costs]').textContent = amount(costs);
+        card.querySelector('[data-trading-margin]').textContent = '+' + amount(profit);
+        card.querySelector('progress').max = endsAt-startsAt;
+      }
+      card.querySelector('progress').value = endsAt-now;
+      next.set(slot,card);
+    }
+    if (next.size !== displayed.size || [...next.keys()].some(slot=>!displayed.has(slot))) {
+      list.replaceChildren(...next.values());
+    }
+    displayed = next;
+    section.hidden = !next.size;
   };
 }
 
 function startTradingPanel(panel) {
+  const drawDemos = tradingDemoFeed(panel);
   const status = panel.querySelector('[data-trading-status]');
   const list = panel.querySelector('.cc-trading-cards');
   const coverage = panel.querySelector('[data-trading-coverage]');
@@ -145,6 +237,7 @@ function startTradingPanel(panel) {
     if (hadMultichain && !crossCards.length) crossStatus.textContent = 'Cotação expirada. Aguardando nova oportunidade.';
     status.hidden = cards.length > 0;
     crossStatus.hidden = crossCards.length > 0;
+    drawDemos(tradingCardLimit-cards.length-crossCards.length);
     if (cards.length || crossCards.length) animation = requestAnimationFrame(display);
 
   }
@@ -210,6 +303,7 @@ function startTradingPanel(panel) {
     if (isOpen()) tradingTimer = setTimeout(refresh, Math.max(0, retryMs - (performance.now() - started)));
   }
 
+  display(performance.now());
   refresh();
 }
 const panelDesign={"trading":["CYBER TRADING CENTER","Central de arbitragem automatizada"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};

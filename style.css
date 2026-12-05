@@ -466,3 +466,14 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .cc-trading-pair { margin:0 0 6px; color:#8df4ca; font:750 .8rem ui-monospace,monospace; }
 
 .cc-trading-coverage { display:block; margin:0 0 10px; color:#b7cbd6; }
+
+.cc-trading-demo {
+  border-color:#615588;
+  background:linear-gradient(145deg,#201c37,#101b27 72%);
+}
+.cc-trading-demo .cc-trading-opportunity {
+  border-color:#615588;
+  background:linear-gradient(145deg,#26203e,#172635 74%);
+}
+.cc-trading-demo .cc-trading-pair {color:#dfc9ff}
+.cc-trading-demo progress {accent-color:#c69cff}
