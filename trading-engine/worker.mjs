@@ -14,10 +14,10 @@ const venues=['Raydium','Whirlpool','Meteora DLMM'];
 const venueRoutes=venues.flatMap(buyDex=>venues.filter(sellDex=>sellDex!==buyDex).map(sellDex=>({buyDex,sellDex})));
 const fixedMints=new Set(Object.values(markets));
 const fixedTokens=Object.entries(markets).map(([symbol,mint])=>({symbol,mint}));
-const buildRoutes=tokens=>tokens.flatMap(({symbol,mint})=>Object.entries(bases)
+const buildRoutes=(tokens,routes=venueRoutes)=>tokens.flatMap(({symbol,mint})=>Object.entries(bases)
  .filter(([,base])=>mint!==base)
- .flatMap(([currency,base])=>venueRoutes.map(venue=>({symbol,mint,currency,base,...venue}))));
-const fixedRoutes=buildRoutes(fixedTokens);
+ .flatMap(([currency,base])=>routes.map(venue=>({symbol,mint,currency,base,...venue}))));
+const fixedRoutes=venueRoutes.flatMap(venue=>buildRoutes(fixedTokens,[venue]));
 let discoveredRoutes=[],fixedCursor=0,discoveryCursor=0,nextDiscovery=0,lastValidQuoteAt=0;
 const file=resolve(process.env.STATE_PATH||'./data/paper-state.json');
 const port=Number(process.env.PORT||8787);
@@ -27,6 +27,18 @@ await mkdir(dirname(file),{recursive:true});
 try{const old=JSON.parse(await readFile(file,'utf8'));if(old.version!==1||old.mode!=='paper')throw Error('invalid state');for(const k of ['cycles','validPairs','candidates','quoteErrors']){if(!Number.isSafeInteger(old[k])||old[k]<0)throw Error('invalid counter');state[k]=old[k];}state.lastScan=old.lastScan||null;}catch(e){if(e.code!=='ENOENT')throw e;}
 let running=true,healthy=false,failures=0,lastRequest=0;
 const activeOpportunities=new Map();
+const recentRoutes=new Map();
+const quoteFailures=new Map();
+const quoteValidationErrors=new Set([
+ 'quote timeout','invalid amount','quote mismatch','price impact','slippage mismatch',
+ 'invalid minimum','not a single direct pool','unexpected pool'
+]);
+function recordQuoteFailure(error){
+ const message=error?.message;
+ const known=quoteValidationErrors.has(message)||/^Jupiter HTTP [1-5][0-9]{2}$/.test(message);
+ const label=error?.name==='TimeoutError'?'request timeout':known?message:'request or response error';
+ quoteFailures.set(label,(quoteFailures.get(label)||0)+1);
+}
 async function save(){await writeFile(file+'.tmp',JSON.stringify(state),{mode:0o600});await rename(file+'.tmp',file);}
 async function jupiter(path){
  await sleep(Math.max(0,1100-(Date.now()-lastRequest)));
@@ -83,7 +95,13 @@ async function scan(){
    const sell=await quote(mint,base,buy.min,sellDex);
    const checkedAt=Date.now();
    const result=evaluate({buy,sell,base,asset:mint,startedAt:buy.requestedAt,now:checkedAt});
-   if(result.reason==='stale'){errors++;continue;}
+   if(result.reason==='stale'){errors++;recordQuoteFailure(new Error('quote timeout'));continue;}
+   recentRoutes.delete(route);
+   recentRoutes.set(route,{
+    symbol,currency,buyDex,sellDex,checkedAt:new Date(checkedAt).toISOString(),
+    result:result.eligible?'eligible':result.reason
+   });
+   if(recentRoutes.size>24)recentRoutes.delete(recentRoutes.keys().next().value);
    lastValidQuoteAt=checkedAt;
    valid++;
    if(result.eligible){
@@ -94,7 +112,7 @@ async function scan(){
     state.candidates++;
     state.lastCandidate={at:new Date(checkedAt).toISOString(),estimatedNetAtomic:String(result.net),currency};
    }
-  }catch{errors++;}
+  }catch(error){errors++;recordQuoteFailure(error);}
  }
  state.cycles++;state.validPairs+=valid;state.quoteErrors+=errors;state.lastScan=new Date().toISOString();
  healthy=valid>0;failures=healthy?0:Math.min(failures+1,5);
@@ -109,7 +127,7 @@ const server=createServer((req,res)=>{
  if(req.url==='/health'){res.writeHead(healthy?200:503,{'Content-Type':'application/json'});res.end(JSON.stringify({ok:healthy,lastScan:state.lastScan,mode:'paper'}));return;}
  if(req.url==='/api/public'){res.writeHead(200,{'Content-Type':'application/json'});const now=Date.now();
   const opportunities=[...activeOpportunities.values()].filter(entry=>entry.expiresAt>now);
-  res.end(JSON.stringify({...state,healthy:now-lastValidQuoteAt<=120000,opportunities,catalogueRoutes:fixedRoutes.length+discoveredRoutes.length}));return;}
+  res.end(JSON.stringify({...state,healthy:now-lastValidQuoteAt<=120000,opportunities,recentRoutes:[...recentRoutes.values()].reverse(),quoteFailures:Object.fromEntries(quoteFailures),catalogueRoutes:fixedRoutes.length+discoveredRoutes.length}));return;}
  if(req.url==='/'){res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});res.end(page);return;}
  res.writeHead(404);res.end();
 });
