@@ -1699,38 +1699,86 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    const mismatch=!!tools!==b.tools||!!server!==b.server||n!==labs;
    return owned+' | '+(4+4*labs)+' slots ativos | Bônus de infraestrutura: Kit +'+fmt(kit)+'% · Servidor +'+fmt(sv)+'% · Laboratórios +'+fmt(lab)+'% · Total +'+fmt(kit+sv+lab)+'%'+(mismatch?' | Patrimônio e bônus divergentes; consulte a Devnet antes de comprar novamente.':'')+' | '+next;
  }
+ let hcShopReadEpoch=0,hcShopQuote=null;
  body.addEventListener('click',async e=>{
    const b=e.target.closest('[data-hc-shop-buy],[data-hc-shop-load]');if(!b)return;
-   const buying=b.hasAttribute('data-hc-shop-buy');
+   const buying=b.hasAttribute('data-hc-shop-buy'),out=document.getElementById('hcShopStatus');if(!out)return;
    if(busy){if(buying)toast(busyMessage());return;}
-   const out=document.getElementById('hcShopStatus');if(!out)return;beginBusy(buying?"Compra na loja HC":"Consulta de patrimônio");b.disabled=true;
+   const ownerId=connected;
+   if(!ownerId){out.textContent='Conecte a carteira.';return;}
+   const k=buying?Number(b.dataset.hcShopBuy):-1;
+   let quote=null;
+   if(buying){
+     if(!Number.isInteger(k)||k<0||k>=hcShopCatalog.length){out.textContent='Item inválido.';return;}
+     const [name,base]=hcShopCatalog[k];
+     if(k===2){
+       if(hcShopQuote?.owner!==ownerId){out.textContent='Consulte o patrimônio para confirmar o preço da próxima expansão.';return;}
+       if(hcShopQuote.count>=5){out.textContent='Limite de cinco expansões atingido.';return;}
+       quote=base*2n**BigInt(hcShopQuote.count);
+     }else quote=base;
+     if(!confirm('Comprar '+name+' por '+quote.toLocaleString('pt-BR')+' HC? Custos de rede adicionais em SOL.'))return;
+     beginBusy('Compra na loja HC');
+   }
+   const epoch=++hcShopReadEpoch;
+   b.disabled=true;
    let signature=null;
+   const current=()=>epoch===hcShopReadEpoch&&connected===ownerId&&out.isConnected;
+   const progress=message=>{if(current())out.textContent=message;};
+   const read=(promise,label,ms=12000)=>boxDeadline(promise,ms,label+' demorou.');
    try{
-     out.textContent=buying?'Verificando item, saldo e patrimônio…':'Consultando patrimônio e bônus ativos…';
-     const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conta Devnet registrada necessária');
-     let p=await load(c);if(!p)throw Error('Conta Devnet registrada necessária');
-     const shop=dexP(c,enc('shop'),c.player.toBytes());let counts=await hcShopRead(c,shop);const upgraded=await laboratoryMode(c);
-     if(b.hasAttribute('data-hc-shop-buy')){
+     progress(buying?'Conferindo compra autorizada…':'Consultando patrimônio e bônus ativos…');
+     const c=await read(context(),'Conexão com a Devnet',18000),shop=dexP(c,enc('shop'),c.player.toBytes());
+     const [network,initial,inventory]=await Promise.all([
+       read(c.r.getGenesisHash(),'Identificação da rede'),read(load(c),'Consulta de jogador',30000),read(hcShopRead(c,shop),'Consulta de patrimônio')
+     ]);
+     if(!current())return;
+     if(!network.startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')||!initial)throw Error('Conta Devnet registrada necessária');
+     hcWalletAssert(walletProvider(),c.owner);
+     let p=initial,counts=inventory,upgraded=p.labs!=null;
+     hcShopQuote={owner:ownerId,count:counts?.[2]||0};
+     if(buying){
        if(c.paused)throw Error('Economia pausada');
-       const k=Number(b.dataset.hcShopBuy);if(!Number.isInteger(k)||k<0||k>=hcShopCatalog.length)throw Error('Item inválido');
-       if(k===2&&!upgraded)throw Error('Novas expansões disponíveis somente após o upgrade Devnet. Compras anteriores serão preservadas.');const count=counts?.[k]||0;if(k===2&&count>=5)throw Error('Limite de cinco expansões atingido.');if(k<2&&count>0)throw Error('Item já adquirido; bônus não acumulável.');
-       const [name,base]=hcShopCatalog[k],total=k===2?base*(2n**BigInt(count)):base,source=dexP(c,enc('personal'),c.player.toBytes()),reserve=dexP(c,enc('reserve'),c.config.toBytes());
-       const balance=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(balance.value.amount)<total*1000000n)throw Error('Saldo HC interno insuficiente');
+       const count=counts?.[k]||0;
+       if(k===2&&count>=5)throw Error('Limite de cinco expansões atingido.');
+       if(k<2&&count>0)throw Error('Item já adquirido; bônus não acumulável.');
+       const [name,base]=hcShopCatalog[k],total=k===2?base*2n**BigInt(count):base;
+       if(total!==quote)throw Error('Preço atualizado: '+total.toLocaleString('pt-BR')+' HC. Confira e clique em Comprar novamente. Nenhum pagamento enviado.');
+       const source=dexP(c,enc('personal'),c.player.toBytes()),reserve=dexP(c,enc('reserve'),c.config.toBytes());
+       progress('Conferindo saldo HC interno…');
+       const balance=await read(c.r.getTokenAccountBalance(source,'confirmed'),'Consulta de saldo HC');
+       if(BigInt(balance.value.amount)<total*1000000n)throw Error('Saldo HC interno insuficiente: necessário '+total+' HC.');
+       if(!current())return;
        const order=crypto.getRandomValues(new Uint8Array(8)),receipt=dexP(c,enc('shop-receipt'),c.player.toBytes(),order);
-       const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),w=x=>meta(x,false,true),system=meta(sys());
-       const ixs=[];if(!counts)ixs.push(await dexIx(c,'initialize_shop',[owner,config,player,w(shop),system]));
-       if(!confirm('Comprar '+name+' por '+total+' HC no total? Custos de rede adicionais em SOL.')){out.textContent='Compra cancelada. Nenhum pagamento do item enviado. | '+hcShopSummary(counts,p,upgraded);return;}
-       out.textContent='Preparando compra de '+name+'… Confira as solicitações da carteira.';
-       const extra=await laboratoryMetas(c,true,true),expected=new Uint8Array(4);new DataView(expected.buffer).setUint32(0,count,true);
-       ixs.push(await dexIx(c,'purchase_shop',[owner,config,upgraded?w(c.player):player,w(shop),meta(c.mint),w(source),w(reserve),w(receipt),meta(dexToken()),system,...extra],[k,...order,...(upgraded?expected:[])]));
+       const owner=meta(c.owner,true,true),config=meta(c.config),w=x=>meta(x,false,true),system=meta(sys());
+       const ready=p.labs!=null&&!!p.bonuses&&!!p.cycle;
+       let extra;
+       if(ready){
+         if(!!(counts?.[0])!==p.bonuses.tools||!!(counts?.[1])!==p.bonuses.server||(counts?.[2]||0)!==p.labs)throw Error('Patrimônio e bônus divergentes. Nenhuma compra enviada.');
+         extra=[meta(laboratoryKey(c),false,true),meta(bonusKey(c),false,true),meta(cycleKey(c),false,true)];
+       }else{
+         progress('Verificando ativação das contas de mineração…');
+         if(!await cycleMode(c))throw Error('Contrato sem suporte aos bônus de infraestrutura. Nenhuma compra enviada.');
+         extra=await laboratoryMetas(c,true,true);
+         if(extra.length!==3)throw Error('Bônus ainda não ativados. Nenhuma compra do item enviada.');
+       }
+       if(!current())return;
+       hcWalletAssert(walletProvider(),c.owner);
+       const expected=new Uint8Array(4);new DataView(expected.buffer).setUint32(0,count,true);
+       const ixs=[];if(!counts)ixs.push(await dexIx(c,'initialize_shop',[owner,config,meta(c.player),w(shop),system]));
+       ixs.push(await dexIx(c,'purchase_shop',[owner,config,w(c.player),w(shop),meta(c.mint),w(source),w(reserve),w(receipt),meta(dexToken()),system,...extra],[k,...order,...expected]));
+       progress('Preparando assinatura da compra de '+name+'…');
        signature=await dexTx(c,ixs);
-       out.textContent='Transação confirmada: '+signature+' | Verificando propriedade e bônus…';
-       counts=await hcShopRead(c,shop);if(!counts||counts[k]!==count+1)throw Error('Patrimônio ainda não confirmado; consulte o recibo '+receipt.toString()+' antes de repetir.');
-       p=await load(c);if(!p)throw Error('Não foi possível confirmar os bônus do jogador.');
-       out.textContent='Compra confirmada: '+signature+' | ';
-     }else{out.textContent='';}
-     out.textContent+=hcShopSummary(counts,p,upgraded);void syncWalletCity();
-   }catch(err){out.textContent=(signature?'Transação confirmada: '+signature+' | Não repita a compra sem consultar o patrimônio. | ':'')+String(err.message||err);}finally{busy=false;b.disabled=false;}
+       progress('Transação confirmada: '+signature+' | Verificando propriedade e bônus…');
+       [counts,p]=await Promise.all([read(hcShopRead(c,shop),'Consulta de patrimônio após pagamento'),read(load(c),'Consulta de bônus após pagamento',30000)]);
+       if(!current())return;
+       if(!counts||counts[k]!==count+1)throw Error('Patrimônio ainda não confirmado; consulte o recibo '+receipt.toString()+' antes de repetir.');
+       if(!p||!p.bonuses||p.labs==null||(k===0&&!p.bonuses.tools)||(k===1&&!p.bonuses.server)||(k===2&&p.labs!==count+1))throw Error('Bônus do item ainda não confirmado.');
+       upgraded=true;hcShopQuote={owner:ownerId,count:counts[2]};
+     }
+     progress((signature?'Compra confirmada: '+signature+' | ':'')+hcShopSummary(counts,p,upgraded));
+     if(buying)void syncWalletCity();
+   }catch(err){progress((signature?'Transação confirmada: '+signature+' | Não repita a compra sem consultar o patrimônio. | ':'')+String(err.message||err));}
+   finally{if(buying)busy=false;b.disabled=false;}
  });
 
  // Read authoritative premium receipts, including VIP validity from the last purchase.
