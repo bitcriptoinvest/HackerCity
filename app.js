@@ -237,7 +237,7 @@ function startTradingPanel(panel) {
     if (hadMultichain && !crossCards.length) crossStatus.textContent = 'Cotação expirada. Aguardando nova oportunidade.';
     status.hidden = cards.length > 0;
     crossStatus.hidden = crossCards.length > 0;
-    drawDemos(tradingCardLimit-cards.length-crossCards.length);
+    drawDemos(cards.length || crossCards.length ? 0 : tradingCardLimit);
     if (cards.length || crossCards.length) animation = requestAnimationFrame(display);
 
   }
