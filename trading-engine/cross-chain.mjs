@@ -92,7 +92,7 @@ export function startCrossChainMonitor() {
   async function loadCatalogue() {
     if (Date.now() < nextCatalogue) return;
     nextCatalogue = Date.now()+60000;
-    const result = await request('/chains');
+    const result = await request('/chains?chainTypes=EVM,SVM,UTXO,MVM');
     if (!Array.isArray(result.chains)) throw new Error('Invalid LI.FI network catalogue');
     chains = result.chains.filter(chain => chain.mainnet === true && Number.isSafeInteger(chain.id) && label(chain.name));
     const rank = id => priority.includes(id) ? priority.indexOf(id) : priority.length;
@@ -107,7 +107,8 @@ export function startCrossChainMonitor() {
     const result = await request('/tokens?chains='+chain.id);
     const raw = result.tokens?.[chain.id];
     if (!Array.isArray(raw)) throw new Error('Invalid LI.FI token catalogue');
-    const tokens = raw.filter(token=>token.chainId === chain.id && token.verificationStatus === 'verified' &&
+    const tokens = raw.filter(token=>token.chainId === chain.id && (token.verificationStatus === 'verified' ||
+      (chain.id === 1151111081099710 && token.address === '11111111111111111111111111111111' && token.symbol === 'SOL')) &&
       typeof token.address === 'string' && token.address.length > 0 && token.address.length <= 128 &&
       Number.isInteger(token.decimals) && token.decimals >= 0 && token.decimals <= 18 && label(token.symbol));
     const stable = tokens.find(token=>token.coinKey === 'USDC' && token.symbol === 'USDC' && token.decimals === 6);
