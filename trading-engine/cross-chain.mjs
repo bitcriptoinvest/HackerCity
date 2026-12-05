@@ -40,8 +40,9 @@ function verifyRoute(route, from, to, amount) {
   const minimum = atomic(route.toAmountMin);
   if (minimum <= 0n || minimum > atomic(route.toAmount)) throw new Error('missing minimum output');
   const tools = route.steps.flatMap(routeTools);
-  if (!tools.some(step=>step.kind === 'bridge') || !tools.some(step=>step.kind === 'dex')) {
-    throw new Error('route must disclose its DEX and bridge');
+  const hasBridge = tools.some(step=>step.kind === 'bridge');
+  if (hasBridge !== (from.chainId !== to.chainId) || !tools.some(step=>step.kind === 'dex')) {
+    throw new Error('route must disclose its DEX and any required bridge');
   }
   const fees = route.steps.flatMap(step => step.estimate?.feeCosts ?? []);
   const externalFees = fees.reduce((sum,fee) => {
@@ -80,7 +81,9 @@ export function startCrossChainMonitor() {
   let nextCatalogue = 0;
   let quotesCursor = 0;
   let featuredCursor = 0;
+  let sameChainCursor = 0;
   let running = true;
+  let cooldownUntil = 0;
 
   async function request(path, body) {
     const key = process.env.LIFI_API_KEY;
@@ -90,6 +93,12 @@ export function startCrossChainMonitor() {
       body:body?JSON.stringify(body):undefined,
       signal:AbortSignal.timeout(7500)
     });
+    if (response.status === 429) {
+      const header=response.headers.get('retry-after');
+      const seconds=Number(header);
+      const delay=header && Number.isFinite(seconds) ? seconds*1000 : Date.parse(header)-Date.now();
+      cooldownUntil=Date.now()+Math.max(60000,Number.isFinite(delay)?delay:0);
+    }
     if (!response.ok) throw new Error('LI.FI HTTP '+response.status);
     return response.json();
   }
@@ -128,7 +137,7 @@ export function startCrossChainMonitor() {
     const result = await request('/advanced/routes',{
       fromChainId:from.chainId,toChainId:to.chainId,
       fromTokenAddress:from.address,toTokenAddress:to.address,fromAmount:String(amount),
-      options:{slippage:0.003,order:'RECOMMENDED',allowSwitchChain:true,exchanges:{allow:exchanges},bridges:{allow:bridges}}
+      options:{slippage:0.003,order:'RECOMMENDED',allowSwitchChain:true,exchanges:{allow:exchanges},bridges:{allow:from.chainId===to.chainId?['none']:bridges}}
     });
     const routes = Array.isArray(result.routes)?result.routes:[];
     const verified = routes.flatMap(route => {
@@ -151,6 +160,13 @@ export function startCrossChainMonitor() {
 
   function selectNetworks() {
     const next = quotesCursor++;
+    if(next%3===0){
+      const supported=chains.filter(chain=>chain.chainType==='EVM' && chain.id!==1151111081099710);
+      if(supported.length){
+        const candidate=supported[sameChainCursor++%supported.length];
+        return [candidate,candidate,sameChainCursor];
+      }
+    }
     const featured = chains.filter(chain=>priority.includes(chain.id));
     const catalog = next%2===0 && featured.length>1 ? featured : chains;
     const cursor = catalog===featured ? featuredCursor++ : Math.floor(next/2);
@@ -164,7 +180,10 @@ export function startCrossChainMonitor() {
     await loadCatalogue();
     if (chains.length < 2) return;
     const [origin,destination,cursor] = selectNetworks();
-    const [originTokens,destinationTokens] = await Promise.all([loadTokens(origin),loadTokens(destination)]);
+    const originRequest=loadTokens(origin);
+    const [originTokens,destinationTokens] = await Promise.all([
+      originRequest,origin.id===destination.id?originRequest:loadTokens(destination)
+    ]);
     const from = originTokens.stable;
     const volatile = destinationTokens.majors;
     const via = volatile.length ? volatile[Math.floor(cursor/chains.length)%volatile.length] : null;
@@ -208,7 +227,7 @@ export function startCrossChainMonitor() {
         state.lastError = /^LI\.FI HTTP [1-5][0-9]{2}$/.test(error?.message)
           ? error.message : 'Cross-chain quote unavailable for last route';
       }
-      if (running) await sleep(state.lastError === 'LI.FI HTTP 429' ? 60000 : 6000);
+      if (running) await sleep(Math.max(6000,cooldownUntil-Date.now()));
     }
   })();
   return {
