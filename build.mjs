@@ -13,7 +13,10 @@ execFileSync(process.execPath,['tests/mining-collection.mjs'],{stdio:'inherit'})
 execFileSync(process.execPath,['tests/genesis-progress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/economy-stress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/cyberpunk-catalog.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['economy-v2/test.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
+await mkdir('dist/economy-v2',{recursive:true});
+for(const file of ['index.html','model.mjs','catalog.js']) await cp('economy-v2/'+file,'dist/economy-v2/'+file);
 await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
   outfile:'dist/vendor/switchboard.js',bundle:true,format:'esm',platform:'browser',target:'es2022',plugins:[polyfillNode()],logLevel:'info'
