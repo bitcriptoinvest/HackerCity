@@ -104,7 +104,7 @@ data.trading = ['Cyber Trading Center', () => `
     <section class="cc-trading-feed">
       <h3>Oportunidades multichain</h3>
       <small class="cc-trading-coverage">Cotações reais · DEXs em várias redes, com ponte nas rotas entre redes</small>
-      <p data-trading-cross-status role="status">Consultando o monitor multichain…</p>
+      <p data-trading-cross-status role="status">Buscando oportunidades…</p>
       <div class="cc-trading-cards" data-trading-cross-cards></div>
       <template data-trading-cross-template>
         <article class="cc-trading-opportunity">
@@ -121,7 +121,7 @@ data.trading = ['Cyber Trading Center', () => `
     </section>
     <section class="cc-trading-feed cc-trading-demo" data-trading-demo-section hidden>
       <h3>Arbitragem multichain</h3>
-      <small class="cc-trading-coverage" style="font-weight:700">Simulação</small>
+      <small class="cc-trading-coverage">Buscando oportunidades…</small>
       <div class="cc-trading-cards" data-trading-demo-cards></div>
       <template data-trading-demo-template>
         <article class="cc-trading-opportunity">
@@ -133,6 +133,7 @@ data.trading = ['Cyber Trading Center', () => `
             <div><dt>Custos</dt><dd data-demo-costs></dd></div>
             <div><dt>Lucro</dt><dd data-trading-margin></dd></div>
           </dl>
+          <small class="cc-trading-coverage" style="font-weight:700">Devnet · Dados de teste</small>
         </article>
       </template>
     </section>
