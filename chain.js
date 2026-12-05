@@ -1688,11 +1688,27 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    const d=a.data;if(!a.owner.equals(c.program)||d.length!==84||!equal(d.slice(0,8),await disc('account:ShopInventory'))||!pk(d.slice(8,40)).equals(c.owner)||!pk(d.slice(40,72)).equals(c.config))throw Error('Patrimônio inválido');
    const v=new DataView(d.buffer,d.byteOffset,d.byteLength);return [v.getUint32(72,true),v.getUint32(76,true),v.getUint32(80,true)];
  }
+ function hcShopSummary(counts,p,upgraded){
+   const [tools,server,n]=counts||[0,0,0],fmt=x=>x.toLocaleString('pt-BR');
+   const owned='Kit de ferramentas: '+tools+' · Servidor: '+server+' · Laboratório adicional: '+n;
+   const next=n<5?'Próximo laboratório: '+(51000n*2n**BigInt(n)).toLocaleString('pt-BR')+' HC':'Todas as expansões adquiridas';
+   if(!upgraded)return owned+' | Novo sistema de laboratórios aguarda upgrade.';
+   const labs=p?.labs,b=p?.bonuses;
+   if(labs==null||!b)return owned+' | '+(4+4*n)+' slots após ativação | Bônus ativos ainda não verificados | '+next;
+   const kit=b.tools?0.5:0,sv=b.server?1:0,lab=2*labs;
+   const mismatch=!!tools!==b.tools||!!server!==b.server||n!==labs;
+   return owned+' | '+(4+4*labs)+' slots ativos | Bônus de infraestrutura: Kit +'+fmt(kit)+'% · Servidor +'+fmt(sv)+'% · Laboratórios +'+fmt(lab)+'% · Total +'+fmt(kit+sv+lab)+'%'+(mismatch?' | Patrimônio e bônus divergentes; consulte a Devnet antes de comprar novamente.':'')+' | '+next;
+ }
  body.addEventListener('click',async e=>{
-   const b=e.target.closest('[data-hc-shop-buy],[data-hc-shop-load]');if(!b||busy)return;
-   const out=document.getElementById('hcShopStatus');if(!out)return;beginBusy("Loja HC");b.disabled=true;
+   const b=e.target.closest('[data-hc-shop-buy],[data-hc-shop-load]');if(!b)return;
+   const buying=b.hasAttribute('data-hc-shop-buy');
+   if(busy){if(buying)toast(busyMessage());return;}
+   const out=document.getElementById('hcShopStatus');if(!out)return;beginBusy(buying?"Compra na loja HC":"Consulta de patrimônio");b.disabled=true;
+   let signature=null;
    try{
-     const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')||!await load(c))throw Error('Conta Devnet registrada necessária');
+     out.textContent=buying?'Verificando item, saldo e patrimônio…':'Consultando patrimônio e bônus ativos…';
+     const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conta Devnet registrada necessária');
+     let p=await load(c);if(!p)throw Error('Conta Devnet registrada necessária');
      const shop=dexP(c,enc('shop'),c.player.toBytes());let counts=await hcShopRead(c,shop);const upgraded=await laboratoryMode(c);
      if(b.hasAttribute('data-hc-shop-buy')){
        if(c.paused)throw Error('Economia pausada');
@@ -1703,14 +1719,18 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
        const order=crypto.getRandomValues(new Uint8Array(8)),receipt=dexP(c,enc('shop-receipt'),c.player.toBytes(),order);
        const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),w=x=>meta(x,false,true),system=meta(sys());
        const ixs=[];if(!counts)ixs.push(await dexIx(c,'initialize_shop',[owner,config,player,w(shop),system]));
-       if(!confirm('Comprar '+name+' por '+total+' HC no total? Custos de rede adicionais em SOL.'))return;
+       if(!confirm('Comprar '+name+' por '+total+' HC no total? Custos de rede adicionais em SOL.')){out.textContent='Compra cancelada. Nenhum pagamento do item enviado. | '+hcShopSummary(counts,p,upgraded);return;}
+       out.textContent='Preparando compra de '+name+'… Confira as solicitações da carteira.';
        const extra=await laboratoryMetas(c,true,true),expected=new Uint8Array(4);new DataView(expected.buffer).setUint32(0,count,true);
        ixs.push(await dexIx(c,'purchase_shop',[owner,config,upgraded?w(c.player):player,w(shop),meta(c.mint),w(source),w(reserve),w(receipt),meta(dexToken()),system,...extra],[k,...order,...(upgraded?expected:[])]));
-       const sig=await dexTx(c,ixs);counts=await hcShopRead(c,shop);if(!counts)throw Error('Compra enviada; consulte o recibo '+receipt.toString());
-       out.textContent='Compra confirmada: '+sig+' | ';
+       signature=await dexTx(c,ixs);
+       out.textContent='Transação confirmada: '+signature+' | Verificando propriedade e bônus…';
+       counts=await hcShopRead(c,shop);if(!counts||counts[k]!==count+1)throw Error('Patrimônio ainda não confirmado; consulte o recibo '+receipt.toString()+' antes de repetir.');
+       p=await load(c);if(!p)throw Error('Não foi possível confirmar os bônus do jogador.');
+       out.textContent='Compra confirmada: '+signature+' | ';
      }else{out.textContent='';}
-     out.textContent+=hcShopCatalog.map(([name],i)=>name+': '+(counts?.[i]||0)).join(' · ');const n=counts?.[2]||0;out.textContent+=upgraded?' | '+(4+4*n)+' slots após ativação · +'+(2*n)+'% de produção | '+(n<5?'Próximo laboratório: '+(51000n*2n**BigInt(n)).toLocaleString('pt-BR')+' HC':'Todas as expansões adquiridas'):' | Novo sistema de laboratórios aguarda upgrade.';void syncWalletCity();
-   }catch(err){out.textContent=String(err.message||err);}finally{busy=false;b.disabled=false;}
+     out.textContent+=hcShopSummary(counts,p,upgraded);void syncWalletCity();
+   }catch(err){out.textContent=(signature?'Transação confirmada: '+signature+' | Não repita a compra sem consultar o patrimônio. | ':'')+String(err.message||err);}finally{busy=false;b.disabled=false;}
  });
 
  // Read authoritative premium receipts, including VIP validity from the last purchase.
