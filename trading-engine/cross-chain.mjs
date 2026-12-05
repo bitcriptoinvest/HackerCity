@@ -52,11 +52,15 @@ function verifyRoute(route, from, to, amount) {
   return {minimum,tools,cost:usdMicros(route.gasCostUSD)+externalFees};
 }
 
+const distinctDexes = (...quotes) => [...new Set(
+  quotes.flatMap(quote=>quote.tools.filter(step=>step.kind === 'dex').map(step=>step.name))
+)];
+
 export function evaluateCrossChain({outbound, inbound, from, via, expiresAt}) {
   const first = verifyRoute(outbound,from,via,capital);
   const second = verifyRoute(inbound,via,from,first.minimum);
   const tools = [...first.tools,...second.tools];
-  const dexes = [...new Set(tools.filter(step=>step.kind === 'dex').map(step=>step.name))];
+  const dexes = distinctDexes(first,second);
   if (dexes.length < 2) return null;
   const sourcePrice = Number(outbound.fromToken.priceUSD);
   if (!Number.isFinite(sourcePrice) || sourcePrice < 0.98 || sourcePrice > 1.02) return null;
@@ -70,11 +74,12 @@ export function evaluateCrossChain({outbound, inbound, from, via, expiresAt}) {
 }
 
 export function startCrossChainMonitor() {
-  const state = {networks:0,attempts:0,quoted:0,lastQuote:null,lastError:null,opportunities:[]};
+  const state = {networks:0,attempts:0,quoted:0,compared:0,lastQuote:null,lastError:null,opportunities:[]};
   const tokenLists = new Map();
   let chains = [];
   let nextCatalogue = 0;
   let quotesCursor = 0;
+  let featuredCursor = 0;
   let running = true;
 
   async function request(path, body) {
@@ -119,42 +124,79 @@ export function startCrossChainMonitor() {
     return selected;
   }
 
-  async function getQuote(from,to,amount) {
+  async function getQuotes(from,to,amount) {
     const result = await request('/advanced/routes',{
       fromChainId:from.chainId,toChainId:to.chainId,
       fromTokenAddress:from.address,toTokenAddress:to.address,fromAmount:String(amount),
       options:{slippage:0.003,order:'RECOMMENDED',allowSwitchChain:true,exchanges:{allow:exchanges},bridges:{allow:bridges}}
     });
     const routes = Array.isArray(result.routes)?result.routes:[];
-    for (const route of routes) {
-      try { return {route,validated:verifyRoute(route,from,to,amount)}; }
-      catch { /* Opaque or unsupported routes are skipped. */ }
-    }
-    throw new Error('No transparent DEX and bridge route');
+    const verified = routes.flatMap(route => {
+      try { return [{route,validated:verifyRoute(route,from,to,amount)}]; }
+      catch { return []; }
+    });
+    if (!verified.length) throw new Error('No transparent DEX and bridge route');
+    return verified;
+  }
+
+  function outboundChoices(quotes) {
+    const seen = new Set();
+    return quotes.filter(({validated}) => {
+      const key = distinctDexes(validated).sort().join('/');
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    }).slice(0,2);
+  }
+
+  function selectNetworks() {
+    const next = quotesCursor++;
+    const featured = chains.filter(chain=>priority.includes(chain.id));
+    const catalog = next%2===0 && featured.length>1 ? featured : chains;
+    const cursor = catalog===featured ? featuredCursor++ : Math.floor(next/2);
+    const index = cursor%catalog.length;
+    const offset = 1+Math.floor(cursor/catalog.length)%(catalog.length-1);
+    return [catalog[index],catalog[(index+offset)%catalog.length],cursor];
   }
 
   async function scan() {
     state.opportunities = state.opportunities.filter(entry=>entry.expiresAt>Date.now());
     await loadCatalogue();
     if (chains.length < 2) return;
-    const next = quotesCursor++;
-    const offset = 1+Math.floor(next/chains.length)%(chains.length-1);
-    const origin = chains[next%chains.length];
-    const destination = chains[(next%chains.length+offset)%chains.length];
+    const [origin,destination,cursor] = selectNetworks();
     const [originTokens,destinationTokens] = await Promise.all([loadTokens(origin),loadTokens(destination)]);
     const from = originTokens.stable;
     const volatile = destinationTokens.majors;
-    const via = volatile.length ? volatile[Math.floor(next/(chains.length*(chains.length-1)))%volatile.length] : null;
+    const via = volatile.length ? volatile[Math.floor(cursor/chains.length)%volatile.length] : null;
     if (!from || !via) return;
     state.attempts++;
     const expiresAt = Date.now()+quoteWindow;
-    const outbound = await getQuote(from,via,capital);
-    const inbound = await getQuote(via,from,outbound.validated.minimum);
+    const outbound = outboundChoices(await getQuotes(from,via,capital));
+    const returns = new Map();
+    for (const {validated} of outbound) {
+      const amount = validated.minimum;
+      if (!returns.has(amount)) returns.set(amount,getQuotes(via,from,amount));
+    }
+    const alternatives = await Promise.allSettled(outbound.map(async first => ({
+      first,second:await returns.get(first.validated.minimum)
+    })));
+    const completed = alternatives.flatMap(result=>result.status==='fulfilled'?[result.value]:[]);
+    if (!completed.length) throw alternatives[0].reason;
     if (Date.now() >= expiresAt) return;
     state.lastQuote = new Date().toISOString();
     state.quoted++;
-    const opportunity = evaluateCrossChain({outbound:outbound.route,inbound:inbound.route,from,via,expiresAt});
-    if (opportunity) state.opportunities.push(opportunity);
+    let best = null;
+    for (const {first,second} of completed) {
+      for (const inbound of second) {
+        if (distinctDexes(first.validated,inbound.validated).length < 2) continue;
+        state.compared++;
+        const opportunity = evaluateCrossChain({outbound:first.route,inbound:inbound.route,from,via,expiresAt});
+        if (opportunity && (!best || atomic(opportunity.estimatedNetAtomic)>atomic(best.estimatedNetAtomic))) {
+          best=opportunity;
+        }
+      }
+    }
+    if (best) state.opportunities.push(best);
   }
 
   void (async()=>{
@@ -166,7 +208,7 @@ export function startCrossChainMonitor() {
         state.lastError = /^LI\.FI HTTP [1-5][0-9]{2}$/.test(error?.message)
           ? error.message : 'Cross-chain quote unavailable for last route';
       }
-      if (running) await sleep(state.lastError === 'LI.FI HTTP 429' ? 60000 : 9000);
+      if (running) await sleep(state.lastError === 'LI.FI HTTP 429' ? 60000 : 6000);
     }
   })();
   return {
