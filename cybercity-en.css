@@ -80,7 +80,7 @@ dd {margin:2px 0 0;font-size:1.45rem;font-weight:700}
 .faq summary {cursor:pointer;font-weight:700;color:var(--ink)}
 .faq summary::marker {color:var(--cyan)}
 .footer {margin-top:68px;padding-block:23px;border-top:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
-@media(max-width:830px){
+@media(max-width:920px){
   html {scroll-padding-top:8rem}
   .top-inner {display:grid;grid-template-columns:1fr auto;gap:0 12px;padding-block:9px}
   .top-inner nav {grid-column:1/-1;grid-row:2;margin-top:7px;overflow:auto;padding:3px 0;gap:19px}
@@ -102,3 +102,33 @@ dd {margin:2px 0 0;font-size:1.45rem;font-weight:700}
   .chart-content iframe {height:360px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.button{transition:none}}
+
+.source-section h2 {margin-bottom:22px}
+.source-section .two {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.source-section .panel {padding:clamp(16px,3vw,27px);border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.source-section p {color:var(--dim)}
+.source-section .eyebrow,.source-section .cyan {color:var(--cyan)}
+.source-section .accent {color:var(--violet)}
+.source-section .stats {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.source-section .stat {display:grid;padding:12px;background:#0c1426;border-radius:8px}
+.source-section .stat strong {font-size:1.2rem}
+.source-section .stat span {color:var(--dim);font-size:.82rem}
+.source-section .bar {display:flex;height:8px;overflow:hidden;border-radius:99px;background:#233753}
+.source-section .bar span {display:block;background:var(--violet)}
+.source-section .bar span+span {background:var(--cyan)}
+.source-section .timeline {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+.source-section .step {padding-left:13px;border-left:2px solid #755ba4}
+.source-section .step p {margin:8px 0 0}
+.wp-meta {display:flex;flex-wrap:wrap;gap:8px}
+.wp-meta .tag {color:#d7efff;border:1px solid #375171;padding:4px 8px;border-radius:5px;font-size:.75rem}
+.wp-nav {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:16px 0 22px}
+.wp-nav a {white-space:normal;padding:7px 9px;border:1px solid #33445e;border-radius:6px}
+#whitepaper details {border-top:1px solid var(--line);padding:12px 0}
+#whitepaper summary {cursor:pointer;font-weight:700}
+#whitepaper summary::marker {color:var(--cyan)}
+#whitepaper details h3 {margin-top:22px}
+#whitepaper .actions {margin-top:14px}
+@media(max-width:720px) {
+  .wp-nav {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .source-section .timeline,.source-section .two {grid-template-columns:1fr}
+}

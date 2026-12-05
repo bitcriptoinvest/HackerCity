@@ -49,7 +49,7 @@ async function refreshMarket() {
     }
     if (chartPair === market.pair) return;
     const frame = document.createElement('iframe');
-    frame.title = 'CyberCity HC price chart for its Pump.fun market';
+    frame.title = 'CyberCity $CC price chart for its Pump.fun market';
     frame.src = 'https://dexscreener.com/solana/'+market.pair+'?embed=1&theme=dark&info=0';
     frame.loading = 'lazy';
     byId('chart-content').replaceChildren(frame);
@@ -63,3 +63,13 @@ refreshScanner();
 refreshMarket();
 setInterval(()=>{if(!document.hidden) refreshScanner();},30000);
 setInterval(()=>{if(!document.hidden) refreshMarket();},60000);
+
+function openWhitepaperChapter() {
+  const chapter = document.getElementById(location.hash.slice(1));
+  if (chapter instanceof HTMLDetailsElement && chapter.closest('#whitepaper')) {
+    chapter.open = true;
+    chapter.scrollIntoView();
+  }
+}
+openWhitepaperChapter();
+addEventListener('hashchange',openWhitepaperChapter);

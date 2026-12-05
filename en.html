@@ -12,8 +12,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/cybercity-en.css?v=2">
-  <script src="/cybercity-en.js" defer></script>
+  <link rel="stylesheet" href="/cybercity-en.css?v=3">
+  <script src="/cybercity-en.js?v=2" defer></script>
   <title>CyberCity | Solana strategy game</title>
 </head>
 <body>
@@ -27,7 +27,9 @@
       <nav aria-label="Main navigation">
         <a href="#gameplay">Gameplay</a>
         <a href="#trading">Trading</a>
-        <a href="#market">Token chart</a>
+        <a href="#market">Chart</a>
+        <a href="#tokenomics">Tokenomics</a>
+        <a href="#whitepaper">Whitepaper</a>
         <a href="#faq">FAQ</a>
       </nav>
       <a class="button compact" data-play href="https://play.cyber-city.fun/">Play now <span aria-hidden="true">→</span></a>
@@ -54,7 +56,7 @@
         <a href="#gameplay">Recruit CyberPunks <span aria-hidden="true">↓</span></a>
         <a href="#gameplay">Build your lab <span aria-hidden="true">↓</span></a>
         <a href="#trading">Explore DEX routes <span aria-hidden="true">↓</span></a>
-        <a href="#market">Follow HC <span aria-hidden="true">↓</span></a>
+        <a href="#market">Follow $CC <span aria-hidden="true">↓</span></a>
       </div>
     </div>
 
@@ -99,7 +101,7 @@
 
     <section class="wrap section" id="market">
       <div class="section-heading">
-        <div><p class="eyebrow">HC on Solana</p><h2>Token chart.</h2></div>
+        <div><p class="eyebrow">Planned $CC token · Solana</p><h2>Token chart.</h2></div>
         <a class="button outline" id="pump-link" hidden rel="noopener noreferrer" target="_blank">View on Pump.fun <span aria-hidden="true">→</span></a>
       </div>
       <div class="chart-shell">
@@ -112,10 +114,195 @@
           <div class="chart-empty" id="chart-status" role="status">
             <img src="/assets/cybercity-icon.svg" width="52" height="52" alt="">
             <strong>Awaiting Mainnet launch</strong>
-            <p>The chart will appear when the official CyberCity token and its Pump.fun market are available.</p>
+            <p>The chart will appear when the official $CC mint and its Pump.fun market are available.</p>
           </div>
         </div>
       </div>
+    </section>
+
+    <section class="wrap section source-section" id="economy">
+      <p class="eyebrow">Economy</p>
+      <h2>A connected economy</h2>
+      <div class="two">
+        <article class="panel">
+          <h3 class="cyan">$CC • SOL • USDI</h3>
+          <p>The planned economy combines in-game utility, purchases and exchange. The Devnet uses test assets; the official CC mint and liquidity are not yet announced.</p>
+        </article>
+        <article class="panel">
+          <h3>Build, equip, evolve</h3>
+          <p>Production depends on game rules, equipment and available reward budgets. No guaranteed return or real-world income is promised.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section source-section" id="tokenomics">
+      <p class="eyebrow">Tokenomics</p>
+      <h2>$CC <span class="accent">TOKEN</span></h2>
+      <div class="two">
+        <article class="panel">
+          <div class="stats">
+            <div class="stat"><strong>$CC</strong><span>Planned ticker</span>
+            </div>
+            <div class="stat"><strong>Solana</strong><span>Blockchain</span>
+            </div>
+            <div class="stat"><strong>—</strong><span>Supply pending</span>
+            </div>
+            <div class="stat"><strong>—</strong><span>Official mint pending</span>
+            </div>
+          </div>
+          <p>No token sale or official mint is announced on this page.</p>
+        </article>
+        <article class="panel">
+          <h3>Box revenue — Devnet contract</h3>
+          <p>Without referral</p>
+          <div class="bar" aria-hidden="true"><span style="width:78%"></span><span style="width:22%"></span>
+          </div>
+          <p><b class="accent">78%</b> <span>Ecosystem</span> • <b class="cyan">22%</b> <span>Reserve</span></p>
+          <p>With eligible referral</p>
+          <div class="bar" aria-hidden="true"><span style="width:70%"></span><span style="width:20%;background:#32cced"></span><span style="width:10%;background:#ffb340"></span>
+          </div>
+          <p><b class="accent">70%</b> <span>Ecosystem</span> • <b class="cyan">20%</b> <span>Reserve</span> • <b style="color:#ffb340">10%</b> <span>Affiliate</span></p>
+          <p>Includes the 2% price allocation to the reserve. Mainnet rules pending.</p>
+          <h3>Proposed SOL allocation</h3>
+          <div class="bar" aria-hidden="true"><span style="width:80%"></span><span style="width:20%"></span>
+          </div>
+          <p><b class="accent">80%</b> <span>CC buyback</span> • <b class="cyan">20%</b> <span>Treasury</span></p>
+          <p>Proposed revenue flows, not token supply allocation. Fees, commissions and final mechanics remain subject to validation.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section source-section" id="roadmap">
+      <p class="eyebrow">Roadmap</p>
+      <h2>The road ahead</h2>
+      <div class="panel timeline">
+        <div class="step">
+          <h3>Phase 01 — Foundation</h3>
+          <p>Playable Devnet, city, wallet integration and economy testing.</p>
+        </div>
+        <div class="step">
+          <h3 class="accent">Phase 02 — Mainnet preparation</h3>
+          <p>Validate Operation Genesis on Devnet, finalize contracts, economic parameters, security review and official token configuration.</p>
+        </div>
+        <div class="step">
+          <h3>Phase 03 — Controlled launch</h3>
+          <p>Solana Mainnet deployment after validations, liquidity setup and monitoring.</p>
+        </div>
+        <div class="step">
+          <h3>Phase 04 — Expansion</h3>
+          <p>Private vehicles, missions, PVP and new gameplay features. No fixed release dates.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section source-section" id="whitepaper">
+      <p class="eyebrow">Documentation</p>
+      <h2>Whitepaper <span class="cyan">v0.3</span></h2>
+      <article class="panel">
+        <div class="wp-meta"><span class="tag">CYBERCITY • SOLANA</span><span class="tag">DRAFT / DEVNET</span>
+        </div>
+        <p>Technical and economic reference document based on the current code. Launch parameters and deployment verification remain pending.</p>
+        <nav class="wp-nav" aria-label="Whitepaper chapters">
+          <a href="#wp-1">1. Vision and world</a>
+          <a href="#wp-2">2. Getting started</a>
+          <a href="#wp-3">3. Cyberpunks and rarities</a>
+          <a href="#wp-4">4. Notebooks and performance</a>
+          <a href="#wp-5">5. Boxes and ORAO randomness</a>
+          <a href="#wp-6">6. Production, energy and maintenance</a>
+          <a href="#wp-7">7. Bases, laboratories and shop</a>
+          <a href="#wp-8">8. CC token and supply</a>
+          <a href="#wp-9">9. Prices, fees and distribution</a>
+          <a href="#wp-10">10. Exchange, liquidity and custody</a>
+          <a href="#wp-11">11. Referral program</a>
+          <a href="#wp-12">12. Solana architecture and multiplayer</a>
+          <a href="#wp-13">13. Security, audit and release</a>
+          <a href="#wp-14">14. Roadmap, governance and community</a>
+          <a href="#wp-15">15. Risks, eligibility and transparency</a>
+        </nav>
+        <details id="wp-1" open>
+          <summary>1. Vision and world</summary>
+          <p>CyberCity is a strategy and management game set in a cyberpunk metropolis. Players develop a technology operation, recruit Cyberpunks, equip notebooks, manage resources and explore an interactive city. The focus is decision-making, progression and entertainment.</p>
+          <p>The proposal combines an accessible interface with verifiable economic rules on Solana. The experience begins on Devnet; Mainnet transition depends on testing, security and official asset configuration.</p>
+        </details>
+        <details id="wp-2" >
+          <summary>2. Getting started</summary>
+          <p>1. Open the Devnet version and connect a compatible Solana wallet. 2. Register your profile. 3. Check the starter kit when available. 4. Recruit or equip characters. 5. Monitor energy, wear and production. 6. Harvest and manage available resources. Never share your recovery phrase.</p>
+          <p>The current code includes a starter claim for one common pair, subject to contract conditions. This is not a promise of free assets with monetary value on Mainnet.</p>
+        </details>
+        <details id="wp-3" >
+          <summary>3. Cyberpunks and rarities</summary>
+          <p>The five classes have draw weights of 55%, 28%, 12%, 4% and 1%: Common, Rare, Epic, Legendary and Mythic. Devnet production multipliers are 1.00x, 1.05x, 1.10x, 1.20x and 1.30x. Each character contributes to production when paired with an active notebook.</p>
+          <p>Rarity is a game attribute, not a market valuation. An inventory item is not necessarily a tradable NFT.</p>
+        </details>
+        <details id="wp-4" >
+          <summary>4. Notebooks and performance</summary>
+          <p>Notebooks have base rates of 5, 8, 12, 20 and 30 test units per hour by rarity. Their working lifetimes in the code are 168, 336, 504, 720 and 1,080 hours. Pair production combines notebook rate, Cyberpunk multiplier and eligible bonuses.</p>
+          <p>Mechanics example: an Epic notebook producing 12 units/h paired with a Rare Cyberpunk with a 5% bonus yields a base rate of 12.6 units/h before other bonuses, time limits and fees. This is not a dollar-denominated return.</p>
+        </details>
+        <details id="wp-5" >
+          <summary>5. Boxes and ORAO randomness</summary>
+          <p>The current contract architecture includes Cyberpunk and Notebook boxes. Purchase records a receipt, associates an ORAO randomness request and leaves opening pending until a valid oracle response. Reveal checks owner, request and randomness account, records rarity and marks the receipt opened.</p>
+          <p>The observed rule uses weights of 55/28/12/4/1 and rejects bytes outside the accepted interval to reduce bias. Pending request recovery and prevention of duplicate delivery must be tested on the actual deployment. A pending opening alone is not a reason to repurchase.</p>
+        </details>
+        <details id="wp-6" >
+          <summary>6. Production, energy and maintenance</summary>
+          <p>Mining is accounting-based generation of game resources, not Solana consensus mining. Calculation uses recorded time, active equipment and bonuses, limited to eight hours per update window, available energy and remaining wear.</p>
+          <p>Maximum energy in the code corresponds to eight hours. Rest restores two energy units per second, limited to four hours of accounted rest per update. Three consumables restore up to two, four or eight hours without exceeding capacity. Maintenance has its own conditions.</p>
+          <p>Harvest consolidates pending balance with a programmed 2% deduction. Accounting balance, internal balance and wallet balance are distinct; withdrawal depends on rules, available reserves and confirmed transactions.</p>
+        </details>
+        <details id="wp-7" >
+          <summary>7. Bases, laboratories and shop</summary>
+          <p>The contract describes an initial capacity of four active pairs. Each laboratory increases capacity by four, up to five laboratories and 24 pairs, and adds a 2% bonus. Tools and servers add permanent bonuses of 0.5% and 1%, respectively.</p>
+          <p>The premium catalog includes bases, vehicles, garage, customization and VIP access. Actual availability, pricing and benefit duration will be published with Mainnet configuration. PVP and full vehicle driving are not initial launch requirements.</p>
+        </details>
+        <details id="wp-8" >
+          <summary>8. CC token and supply</summary>
+          <p>CC is the planned ticker for the official Solana utility asset. It is intended for progression, purchases and other eligible functions. No Mainnet mint, open sale, guaranteed price or equity rights are announced in this document.</p>
+          <p>Total supply, initial allocation by category, reward reserve, liquidity, vesting, mint authority and freeze policy still require approval. Issuance policy and reserves must support accounting and withdrawals without relying on a continuous influx of new players.</p>
+        </details>
+        <details id="wp-9" >
+          <summary>9. Prices, fees and distribution</summary>
+          <p>The observed Devnet configuration uses a base price of 25,000 test token units or 2.5 test USDI for each box type. In the Mainnet brand, the proposed reference is CC; official prices and denominations must be confirmed.</p>
+          <p>In the ORAO purchase function, the referral commission, when applicable, is 10% of price. The remainder is split 20% to reserve and 80% to ecosystem; a fee of 2% of price is moved from ecosystem to reserve. Without referral, this results in 22% reserve and 78% ecosystem; with referral, 10% affiliate, 20% reserve and 70% ecosystem, excluding minimum-unit rounding.</p>
+          <p>The proposal for SOL premium purchases allocates 80% to the buyback strategy and 20% to treasury. Accounting allocation does not prove a buyback occurred; mechanisms and official addresses require validation.</p>
+        </details>
+        <details id="wp-10" >
+          <summary>10. Exchange, liquidity and custody</summary>
+          <p>The internal exchange includes conversions between SOL, the game token and USDI. Each operation should show input amount, estimated output, fee, slippage tolerance and wallet confirmation when needed. Insufficient reserves or unfavorable conditions may prevent trades.</p>
+          <p>USDI is treated as a purchasing unit/asset in the test environment; this document does not claim a guaranteed dollar peg or bank redemption. Mint, network, backing where applicable and custody policy must be disclosed before real use.</p>
+          <p>Deposits, withdrawals and transfers must be reconciled with on-chain accounts and network confirmations. Mainnet initial liquidity and its responsible parties are not yet publicly defined.</p>
+          <h3>Operation Genesis — Devnet</h3>
+          <p>Only joint SOL and USDI deposits of equal USD value are accepted, using Pyth SOL/USD. The community goal is US$10,000 of active contributed capital valued at entry; withdrawals reduce it. Pool shares redeem proportional SOL and USDI, without a time lock or guaranteed original value. Administrative pool withdrawals are blocked while community shares exist.</p>
+          <p>Individual mining bonuses are 8%, 16%, 24%, 32%, 40% and 48%, at active capital thresholds above US$100, then US$250, 500, 1,000, 2,500 and 5,000. The first achievement of the goal grants every player +10 percentage points of base production for 30 days, without renewal. These bonuses stack additively and require energy and equipment durability. The implementation is a Devnet candidate, not an investment return.</p>
+        </details>
+        <details id="wp-11" >
+          <summary>11. Referral program</summary>
+          <p>The current rule binds a single referral when a new profile registers, with no self-referral or additional levels. The planned commission is 10% on eligible box purchases, not on registration or deposit alone.</p>
+          <p>Referral is not a condition for playing. Eligibility, anti-fraud rules, calculation transparency and legal restrictions must be published before Mainnet.</p>
+        </details>
+        <details id="wp-12" >
+          <summary>12. Solana architecture and multiplayer</summary>
+          <p>The project uses a Rust/Anchor program and program-derived addresses (PDAs) to represent configuration, profile, inventory and receipts. Financial operations depend on contract authority and verified accounts, not browser-displayed values.</p>
+          <p>Multiplayer uses a real-time synchronization layer separate from financial accounting. Signature authentication, replay prevention, channel authorization and wallet compatibility must be validated. The application must never request private keys.</p>
+        </details>
+        <details id="wp-13" >
+          <summary>13. Security, audit and release</summary>
+          <p>Before enabling real value, review admin permissions, official mint, reserves, duplicate delivery protection, account and oracle validation, withdrawal limits, arithmetic, pricing, liquidity and pause procedures. Current code has Devnet-specific configuration that requires Mainnet review.</p>
+          <p>Publishing the landing on Vercel does not imply deployment of the program to Solana Mainnet. Independent review and end-to-end tests, with version and official address documentation, are recommended public release criteria.</p>
+        </details>
+        <details id="wp-14" >
+          <summary>14. Roadmap, governance and community</summary>
+          <p>Phase 1: Devnet, gameplay and wallet infrastructure. Phase 2: economic parameters, testing and security. Phase 3: controlled deployment, liquidity and Mainnet monitoring. Phase 4: missions, mobility, PVP and community expansion. Dates are not guaranteed.</p>
+          <p>Material changes to rules, fees and authorities should be communicated through official channels. There is no promise of decentralized governance or token voting until such mechanisms are defined and implemented.</p>
+        </details>
+        <details id="wp-15" >
+          <summary>15. Risks, eligibility and transparency</summary>
+          <p>Digital assets are subject to losses, volatility, contract failures, liquidity problems, oracle outages and regulatory changes. Random boxes may not be permitted in some regions or age groups; terms, eligibility, probability disclosure and legal review are necessary.</p>
+          <p>This document is a preliminary technical description, not an investment offer, return promise or redemption guarantee. Devnet parameters may change. Use official links only, verify transactions and do not send funds to unpublished addresses.</p>
+        </details>
+        <div class="actions"><a class="button outline" href="#home">Back to top</a>
+        </div>
+      </article>
     </section>
 
     <section class="wrap section faq" id="faq">
@@ -128,7 +315,7 @@
         <details><summary>What is CyberCity?</summary><p>A browser strategy game where you recruit CyberPunks, equip notebooks, manage labs and explore a cyberpunk city.</p></details>
         <details><summary>What do I need to play?</summary><p>Open the game and connect a supported Solana wallet. The game currently runs on Solana Devnet.</p></details>
         <details><summary>Do Trading Center quotes execute trades?</summary><p>The scanner reads live DEX quotes and estimates margins in paper mode. Cross-chain routes involve bridge settlement in multiple steps.</p></details>
-        <details><summary>Where can I find the official HC chart?</summary><p>Return to the Token Chart section when the Mainnet mint and its Pump.fun market are available.</p></details>
+        <details><summary>Where can I find the official $CC chart?</summary><p>Return to the Token Chart section when the Mainnet mint and its Pump.fun market are available.</p></details>
       </div>
     </section>
   </main>
