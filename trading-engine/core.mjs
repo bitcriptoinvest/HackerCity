@@ -1,6 +1,10 @@
 // CyberCity Trading Engine: conservative read-only opportunity evaluation.
+import pairs from './pairs.json' with {type:'json'};
+
 export const USDC='EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
-export const WSOL='So11111111111111111111111111111111111111112';
+export const WSOL=pairs.SOL;
+export const markets=Object.freeze(pairs);
+const marketMints=new Set(Object.values(markets));
 export const atomic=x=>{if(typeof x!=='string'||!/^\d{1,20}$/.test(x))throw Error('invalid amount');return BigInt(x)};
 export const policy=Object.freeze({maxNotional:100_000_000n,minMarginBps:30n,costBuffer:150_000n,maxAgeMs:3000,maxQuoteMs:2000,slippageBps:20});
 export function validateQuote(q,{input,output,amount,dex}){
@@ -17,7 +21,7 @@ export function validateQuote(q,{input,output,amount,dex}){
 export function evaluate({buy,sell,startedAt,now,config=policy}){
  const no=reason=>({eligible:false,reason});
  if(!Number.isFinite(now)||!Number.isFinite(startedAt)||now<startedAt||now-startedAt>config.maxAgeMs)return no('stale');
- if(buy.input!==USDC||buy.output!==WSOL||sell.input!==WSOL||sell.output!==USDC||buy.dex===sell.dex||buy.pool===sell.pool)return no('route');
+ if(buy.input!==USDC||!marketMints.has(buy.output)||sell.input!==buy.output||sell.output!==USDC||buy.dex===sell.dex||buy.pool===sell.pool)return no('route');
  if(buy.amount<=0n||buy.amount>config.maxNotional||sell.amount!==buy.min)return no('size');
  const net=sell.min-buy.amount-config.costBuffer;
  if(net<=0n||net*10000n<buy.amount*config.minMarginBps)return no('margin');

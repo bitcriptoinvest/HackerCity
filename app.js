@@ -48,12 +48,15 @@ data.trading = ['Cyber Trading Center', () => `
     <header class="cc-trading-hero">
       <span class="cc-trading-tag">Simulação com cotações reais</span>
       <h2>Arbitragem em tempo real</h2>
-      <p>USDC <span aria-hidden="true">→</span> SOL <span aria-hidden="true">→</span> USDC</p>
+      <p>Mercados monitorados · SOL/USDC · JUP/USDC · BONK/USDC</p>
     </header>
     <div class="cc-trading-feed">
-      <h3>Oportunidade do momento</h3>
+      <h3>Oportunidades do momento</h3>
       <p data-trading-status role="status">Conectando ao monitor…</p>
-      <article class="cc-trading-opportunity" hidden>
+      <div class="cc-trading-cards"></div>
+      <template>
+      <article class="cc-trading-opportunity">
+        <p class="cc-trading-pair" data-trading-pair></p>
         <div class="cc-trading-route">
           <strong data-trading-buy></strong><span aria-label="para">→</span><strong data-trading-sell></strong>
         </div>
@@ -63,6 +66,7 @@ data.trading = ['Cyber Trading Center', () => `
         </dl>
         <div class="cc-trading-expiry">Validade da cotação<progress max="3000" aria-label="Validade da cotação"></progress></div>
       </article>
+      </template>
     </div>
     <dl class="cc-trading-metrics">
       <div><dt>Operações reais</dt><dd>0</dd></div>
@@ -72,24 +76,27 @@ data.trading = ['Cyber Trading Center', () => `
 
 function startTradingPanel(panel) {
   const status = panel.querySelector('[data-trading-status]');
-  const card = panel.querySelector('.cc-trading-opportunity');
-  const progress = card.querySelector('progress');
+  const list = panel.querySelector('.cc-trading-cards');
+  const template = panel.querySelector('template');
   const isOpen = () => !modal.hidden && panel.isConnected;
   let animation;
-  let expiresAt = 0;
+  let cards = [];
   let healthy = false;
 
   function display(now) {
-    const remaining = expiresAt - now;
-    const visible = isOpen() && remaining > 0;
-    card.hidden = !visible;
-    status.hidden = visible;
-    if (visible) {
+    if (!isOpen()) return;
+    cards = cards.filter(({card,progress,expiresAt}) => {
+      const remaining = expiresAt - now;
+      if (remaining <= 0) {
+        card.remove();
+        return false;
+      }
       progress.value = remaining;
-      animation = requestAnimationFrame(display);
-    } else if (isOpen() && healthy) {
-      status.textContent = 'Nenhuma oportunidade válida agora.';
-    }
+      return true;
+    });
+    status.hidden = cards.length > 0;
+    if (cards.length) animation = requestAnimationFrame(display);
+    else if (healthy) status.textContent = 'Nenhuma oportunidade válida agora.';
   }
 
   async function refresh() {
@@ -103,18 +110,24 @@ function startTradingPanel(panel) {
       const state = await response.json();
       if (!isOpen()) return;
       healthy = state.healthy;
-      const opportunity = state.opportunity;
-      expiresAt = opportunity ? started + opportunity.remainingMs : 0;
-      if (opportunity) {
+      const now = performance.now();
+      cards = state.opportunities.flatMap(opportunity => {
+        const expiresAt = started + opportunity.remainingMs;
+        if (expiresAt <= now) return [];
+        const card = template.content.firstElementChild.cloneNode(true);
+        card.querySelector('[data-trading-pair]').textContent = opportunity.symbol + '/USDC';
         card.querySelector('[data-trading-buy]').textContent = opportunity.buyDex;
         card.querySelector('[data-trading-sell]').textContent = opportunity.sellDex;
         card.querySelector('[data-trading-capital]').textContent = tradingMoney.format(Number(opportunity.notionalAtomic) / 1e6) + ' USDC';
         card.querySelector('[data-trading-margin]').textContent = '+' + tradingMoney.format(Number(opportunity.estimatedNetAtomic) / 1e6) + ' USDC';
-      }
+        return [{card,progress:card.querySelector('progress'),expiresAt}];
+      });
+      list.replaceChildren(...cards.map(({card}) => card));
       status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
     } catch {
       if (!isOpen()) return;
-      expiresAt = 0;
+      cards = [];
+      list.replaceChildren();
       healthy = false;
       status.textContent = 'Monitor de cotações indisponível.';
     }
