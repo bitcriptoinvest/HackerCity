@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {economy,tierForRoll,notebookTier,characterTier,characterOdds,projectedPair,projection,rewardBudget,saleSplit} from './model.mjs';
+import './catalog.js';
+import '../cyberpunks.js';
+const c=globalThis.CCCharacterCatalogV2,old=globalThis.CCCharacterCatalog;
+assert.equal(economy.tiers.reduce((a,t)=>a+t.weight,0),1000);
+assert.equal(economy.tiers.reduce((a,t)=>a+t.stock,0),1200);
+const weights=Array(6).fill(0);
+for(let i=0;i<1000;i++)weights[tierForRoll(i)]++;
+assert.deepEqual(weights,[650,220,90,30,9,1]);
+const sampled=Array(6).fill(0);
+for(let i=0;i<65000;i++)sampled[notebookTier([i>>8,i&255])]++;
+assert.deepEqual(sampled,weights.map(x=>x*65));
+assert.throws(()=>notebookTier([255,255]));
+assert.equal(notebookTier([255,255,0,0]),0);
+assert.equal(c.characters.length,1200);
+for(let i=0;i<6;i++)assert.equal(c.filter(i).length,economy.tiers[i].stock);
+for(let i=0;i<1200;i++){const x=c.characters[i];assert.equal(x.id,old.characters[i].id);assert.deepEqual(x.appearance,old.characters[i].appearance);assert.equal(x.rarity,characterTier(i+1));}
+assert.equal(new Set(c.characters.flatMap(x=>Array.from({length:8},(_,f)=>c.sprite(x.id,f)))).size,9600);
+const rust=readFileSync(new URL('./character_stats_v2.rs',import.meta.url),'utf8');
+const tuples=Array.from(rust.matchAll(/\[(\d+),(\d+),(\d+),(\d+)\],/g),m=>m.slice(1).map(Number));
+assert.equal(tuples.length,1200);assert.equal(new Set(tuples.map(x=>x.join(':'))).size,1200);
+for(let i=0;i<1200;i++)assert.deepEqual(tuples[i],[c.characters[i].stats.vida,c.characters[i].stats.ataque,c.characters[i].stats.defesa,c.characters[i].stats.mana]);
+assert.equal(characterOdds([0,0,0,0,0,1])[5],1);assert.deepEqual(characterOdds([0,0,0,0,0,0]),Array(6).fill(0));
+assert.throws(()=>projection(16,0,[0,0,0,0,0,0]));
+assert.ok(projection().days>14.9&&projection().days<15.2);
+assert.throws(()=>projectedPair(0,0,17));assert.throws(()=>projectedPair(0,0,16,2001));
+assert.equal(rewardBudget({reserve:100n,obligations:20n,operatingBuffer:10n,revenueAllocation:40n,alreadyDistributed:15n}),25n);
+assert.equal(rewardBudget({reserve:100n,obligations:90n,operatingBuffer:20n,revenueAllocation:40n,alreadyDistributed:0n}),0n);
+assert.equal(rewardBudget({reserve:100n,obligations:0n,operatingBuffer:0n,revenueAllocation:0n,alreadyDistributed:0n}),0n);
+for(const ref of [true,false])for(const amount of [0n,1n,999n,25000n]){const s=saleSplit(amount,ref);assert.equal(Object.values(s).reduce((a,b)=>a+b,0n),amount);assert.ok(s.reward>=amount*7n/10n);}
+console.log('Economy V2: 1000 draw outcomes, 65000 unbiased samples, 1200 IDs/stats/visuals, 9600 frame paths, budget and splits approved.');
+console.log(projection());
