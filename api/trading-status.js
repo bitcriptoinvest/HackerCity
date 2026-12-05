@@ -2,6 +2,23 @@ const currencies = new Set(['USDC','USDT','SOL','cbBTC','WETH']);
 const venues = new Set(['Raydium', 'Whirlpool', 'Meteora DLMM']);
 const positiveAmount = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
 
+const crossLabel = value => typeof value === 'string' && !!value && value.length <= 40;
+const counter = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+function crossChainStatus(state,now) {
+  if (!state || !Array.isArray(state.opportunities)) return null;
+  const opportunities = state.opportunities.flatMap(entry => {
+    const {symbol,fromNetwork,toNetwork,dexes,bridges,notionalAtomic,estimatedNetAtomic,expiresAt} = entry || {};
+    const remainingMs = expiresAt-now;
+    if (![symbol,fromNetwork,toNetwork].every(crossLabel) || fromNetwork === toNetwork ||
+        !Array.isArray(dexes) || dexes.length < 2 || !dexes.every(crossLabel) ||
+        !Array.isArray(bridges) || !bridges.length || !bridges.every(crossLabel) ||
+        !positiveAmount(notionalAtomic) || !positiveAmount(estimatedNetAtomic) ||
+        !Number.isSafeInteger(expiresAt) || remainingMs <= 0 || remainingMs > 20000) return [];
+    return [{symbol,fromNetwork,toNetwork,dexes,bridges,notionalAtomic,estimatedNetAtomic,remainingMs}];
+  }).sort((a,b)=>Number(b.estimatedNetAtomic)-Number(a.estimatedNetAtomic));
+  return {networks:counter(state.networks),attempts:counter(state.attempts),quoted:counter(state.quoted),opportunities};
+}
+
 module.exports = async function(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   if (req.method !== 'GET') {
@@ -36,7 +53,8 @@ module.exports = async function(req, res) {
     return res.status(200).json({
       healthy:state.healthy === true,
       catalogueRoutes:Number.isSafeInteger(state.catalogueRoutes) && state.catalogueRoutes >= 0 ? state.catalogueRoutes : null,
-      opportunities
+      opportunities,
+      multichain:crossChainStatus(state.multichain,now)
     });
   } catch {
     return res.status(503).json({error:'monitor_unavailable'});

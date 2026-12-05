@@ -146,6 +146,24 @@ data.trading = ['Cyber Trading Center', () => `
       </article>
       </template>
     </div>
+    <section class="cc-trading-feed">
+      <h3>Oportunidades multichain</h3>
+      <small class="cc-trading-coverage">Cotações reais · Liquidação em etapas, com ponte entre redes</small>
+      <p data-trading-cross-status role="status">Consultando o monitor multichain…</p>
+      <div class="cc-trading-cards" data-trading-cross-cards></div>
+      <template data-trading-cross-template>
+        <article class="cc-trading-opportunity">
+          <p class="cc-trading-pair" data-cross-token></p>
+          <strong class="cc-trading-route" data-cross-networks></strong>
+          <div class="cc-trading-expiry" data-cross-providers></div>
+          <dl>
+            <div><dt>Capital simulado</dt><dd data-cross-capital></dd></div>
+            <div><dt>Margem líquida estimada</dt><dd data-trading-margin></dd></div>
+          </dl>
+          <div class="cc-trading-expiry">Validade da cotação<progress max="20000" aria-label="Validade da cotação multichain"></progress></div>
+        </article>
+      </template>
+    </section>
     <section class="cc-trading-demo" aria-labelledby="cc-trading-demo-title">
       <h3 id="cc-trading-demo-title">Simulações multichain</h3>
       <p>Exemplos hipotéticos com valores fictícios. Nenhuma troca, ponte ou saque foi executado.</p>
@@ -167,14 +185,18 @@ function startTradingPanel(panel) {
   const list = panel.querySelector('.cc-trading-cards');
   const coverage = panel.querySelector('[data-trading-coverage]');
   const template = panel.querySelector('template');
+  const crossStatus = panel.querySelector('[data-trading-cross-status]');
+  const crossList = panel.querySelector('[data-trading-cross-cards]');
+  const crossTemplate = panel.querySelector('[data-trading-cross-template]');
   const isOpen = () => !modal.hidden && panel.isConnected;
   let animation;
   let cards = [];
+  let crossCards = [];
   let healthy = false;
 
   function display(now) {
     if (!isOpen()) return;
-    cards = cards.filter(({card,progress,expiresAt}) => {
+    const update = ({card,progress,expiresAt}) => {
       const remaining = expiresAt - now;
       if (remaining <= 0) {
         card.remove();
@@ -182,10 +204,13 @@ function startTradingPanel(panel) {
       }
       progress.value = remaining;
       return true;
-    });
+    };
+    cards = cards.filter(update);
+    crossCards = crossCards.filter(update);
     status.hidden = cards.length > 0;
-    if (cards.length) animation = requestAnimationFrame(display);
-    else if (healthy) status.textContent = 'Nenhuma oportunidade válida agora.';
+    crossStatus.hidden = crossCards.length > 0;
+    if (cards.length || crossCards.length) animation = requestAnimationFrame(display);
+    if (!cards.length && healthy) status.textContent = 'Nenhuma oportunidade válida agora.';
   }
 
   async function refresh() {
@@ -215,11 +240,31 @@ function startTradingPanel(panel) {
         return [{card,progress:card.querySelector('progress'),expiresAt}];
       });
       list.replaceChildren(...cards.map(({card}) => card));
+      const multichain = state.multichain;
+      crossCards = (multichain?.opportunities ?? []).flatMap(opportunity => {
+        const expiresAt = started + opportunity.remainingMs;
+        if (expiresAt <= now) return [];
+        const card = crossTemplate.content.firstElementChild.cloneNode(true);
+        card.querySelector('[data-cross-token]').textContent = 'USDC → ' + opportunity.symbol + ' → USDC';
+        card.querySelector('[data-cross-networks]').textContent = opportunity.fromNetwork + ' ↔ ' + opportunity.toNetwork;
+        card.querySelector('[data-cross-providers]').textContent = 'DEXs: ' + opportunity.dexes.join(', ') + ' · Pontes: ' + opportunity.bridges.join(', ');
+        card.querySelector('[data-cross-capital]').textContent = tradingMoney.format(Number(opportunity.notionalAtomic)/1e6) + ' USDC';
+        card.querySelector('[data-trading-margin]').textContent = '+' + tradingMoney.format(Number(opportunity.estimatedNetAtomic)/1e6) + ' USDC';
+        return [{card,progress:card.querySelector('progress'),expiresAt}];
+      });
+      crossList.replaceChildren(...crossCards.map(({card}) => card));
+      crossStatus.textContent = multichain?.networks
+        ? tradingMoney.format(multichain.networks) + ' redes no catálogo · ' + tradingMoney.format(multichain.quoted) +
+          ' idas e voltas cotadas · Sem oportunidade vigente'
+        : 'Aguardando o catálogo de redes.';
       status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
     } catch (error) {
       if (!isOpen()) return;
       retryMs = 15000;
       cards = [];
+      crossCards = [];
+      crossList.replaceChildren();
+      crossStatus.textContent = 'Aguardando conexão com o monitor multichain.';
       coverage.hidden = true;
       list.replaceChildren();
       healthy = false;
