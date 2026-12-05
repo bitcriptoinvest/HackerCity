@@ -16,7 +16,7 @@ function crossChainStatus(state,now) {
         !Number.isSafeInteger(expiresAt) || remainingMs <= 0 || remainingMs > 20000) return [];
     return [{symbol,fromNetwork,toNetwork,dexes,bridges,notionalAtomic,estimatedNetAtomic,remainingMs}];
   }).sort((a,b)=>Number(b.estimatedNetAtomic)-Number(a.estimatedNetAtomic));
-  return {networks:counter(state.networks),attempts:counter(state.attempts),quoted:counter(state.quoted),compared:counter(state.compared),opportunities};
+  return {networks:counter(state.networks),attempts:counter(state.attempts),quoted:counter(state.quoted),compared:counter(state.compared),rateLimited:state.lastError === 'LI.FI HTTP 429',opportunities};
 }
 
 module.exports = async function(req, res) {

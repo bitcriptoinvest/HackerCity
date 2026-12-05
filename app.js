@@ -169,7 +169,8 @@ function startTradingPanel(panel) {
       crossStatus.textContent = multichain?.networks
         ? tradingMoney.format(multichain.networks) + ' redes no catálogo · ' + tradingMoney.format(multichain.quoted) +
           ' idas e voltas cotadas · ' + tradingMoney.format(multichain.compared) +
-          ' combinações entre DEXs · Sem margem suficiente agora'
+          ' combinações entre DEXs · ' + (multichain.rateLimited
+            ? 'Provedor limitou as consultas. Aguardando nova cotação.' : 'Sem margem suficiente agora')
         : 'Aguardando o catálogo de redes.';
       status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
     } catch (error) {

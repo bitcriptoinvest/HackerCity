@@ -40,7 +40,7 @@ nav a:hover,.footer>a:last-child:hover {color:var(--cyan)}
 .eyebrow {display:flex;gap:9px;align-items:center;margin:0 0 12px;color:var(--cyan);font-size:.75rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase}
 .eyebrow span {height:8px;width:8px;flex:none;background:var(--cyan);border-radius:50%;box-shadow:0 0 12px #4ce9ff80}
 h1,h2,h3 {font-family:"Barlow Condensed","Arial Narrow",system-ui,sans-serif;line-height:.98;margin:0;font-weight:800}
-h1 {font-size:clamp(4rem,8vw,7.5rem);letter-spacing:-.02em;text-transform:uppercase;max-width:8ch}
+h1 {font-size:clamp(3.6rem,6.3vw,6.3rem);letter-spacing:-.02em;text-transform:uppercase}
 h1 em {display:block;font-style:normal;background:linear-gradient(115deg,#f3dfff 7%,#b8a2ff 38%,#4ae7fa 99%);background-clip:text;color:transparent}
 .hero-copy>p:not(.eyebrow),.terminal p:not(.eyebrow),.faq>div>p {color:var(--dim);max-width:43ch;margin:20px 0}
 .actions {display:flex;gap:9px;flex-wrap:wrap;margin-top:28px}
