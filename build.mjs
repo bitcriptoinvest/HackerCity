@@ -13,6 +13,7 @@ execFileSync(process.execPath,['tests/mining-collection.mjs'],{stdio:'inherit'})
 execFileSync(process.execPath,['tests/genesis-progress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/economy-stress.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/cyberpunk-catalog.mjs'],{stdio:'inherit'});
+execFileSync(process.execPath,['--test','trading-engine/core.test.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
 await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
