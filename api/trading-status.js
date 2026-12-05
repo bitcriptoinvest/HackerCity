@@ -9,9 +9,9 @@ function crossChainStatus(state,now) {
   const opportunities = state.opportunities.flatMap(entry => {
     const {symbol,fromNetwork,toNetwork,dexes,bridges,notionalAtomic,estimatedNetAtomic,expiresAt} = entry || {};
     const remainingMs = expiresAt-now;
-    if (![symbol,fromNetwork,toNetwork].every(crossLabel) || fromNetwork === toNetwork ||
+    if (![symbol,fromNetwork,toNetwork].every(crossLabel) ||
         !Array.isArray(dexes) || dexes.length < 2 || !dexes.every(crossLabel) ||
-        !Array.isArray(bridges) || !bridges.length || !bridges.every(crossLabel) ||
+        !Array.isArray(bridges) || (fromNetwork !== toNetwork) !== (bridges.length > 0) || !bridges.every(crossLabel) ||
         !positiveAmount(notionalAtomic) || !positiveAmount(estimatedNetAtomic) ||
         !Number.isSafeInteger(expiresAt) || remainingMs <= 0 || remainingMs > 20000) return [];
     return [{symbol,fromNetwork,toNetwork,dexes,bridges,notionalAtomic,estimatedNetAtomic,remainingMs}];

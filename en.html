@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080b17">
+  <meta name="description" content="Explore CyberCity, a cyberpunk strategy game on Solana. Recruit your crew, power your labs, and explore the Trading Center.">
+  <meta property="og:title" content="CyberCity | Solana strategy game">
+  <meta property="og:image" content="https://www.cyber-city.fun/assets/cybercity-loading.webp">
+  <link rel="canonical" href="https://www.cyber-city.fun/en">
+  <link rel="icon" href="/assets/cybercity-icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/cybercity-en.css">
+  <script src="/cybercity-en.js" defer></script>
+  <title>CyberCity | Solana strategy game</title>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="top">
+    <div class="wrap top-inner">
+      <a class="brand" href="#home" aria-label="CyberCity home">
+        <img src="/assets/cybercity-icon.svg" alt="" width="38" height="38">
+        <span>CYBER<span>CITY</span></span>
+      </a>
+      <nav aria-label="Main navigation">
+        <a href="#gameplay">Gameplay</a>
+        <a href="#trading">Trading</a>
+        <a href="#market">Token chart</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="button compact" data-play href="https://play.cyber-city.fun/">Play now <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <main id="content">
+    <section class="hero wrap" id="home">
+      <div class="hero-copy">
+        <p class="eyebrow"><span></span> Solana Devnet beta</p>
+        <h1>Build your <em>cyber empire.</em></h1>
+        <p>Recruit CyberPunks, equip your crew and run a mining operation across a neon city built for strategy players.</p>
+        <div class="actions">
+          <a class="button" data-play href="https://play.cyber-city.fun/">Enter CyberCity <span aria-hidden="true">↗</span></a>
+          <a class="button outline" href="#gameplay">Explore gameplay</a>
+        </div>
+      </div>
+      <figure class="hero-art">
+        <img src="/assets/cybercity-loading.webp" alt="CyberCity’s neon skyline, with the CyberCity emblem above the city and reflected lights along the waterfront" width="1672" height="941" fetchpriority="high">
+      </figure>
+    </section>
+
+    <div class="signal">
+      <div class="wrap signal-inner">
+        <a href="#gameplay">Recruit CyberPunks <span aria-hidden="true">↓</span></a>
+        <a href="#gameplay">Build your lab <span aria-hidden="true">↓</span></a>
+        <a href="#trading">Explore DEX routes <span aria-hidden="true">↓</span></a>
+        <a href="#market">Follow HC <span aria-hidden="true">↓</span></a>
+      </div>
+    </div>
+
+    <section class="wrap section" id="gameplay">
+      <h2>Your crew. Your city.</h2>
+      <div class="features">
+        <article class="feature">
+          <div class="feature-art"><img src="/assets/caixa-hacker.webp" alt="CyberPunk crate with the CyberCity emblem" width="300" height="300" loading="lazy"></div>
+          <h3>Recruit CyberPunks</h3>
+          <p>Build a squad and choose who leads your operation.</p>
+        </article>
+        <article class="feature">
+          <div class="feature-art purple"><img src="/assets/caixa-notebook.webp" alt="CyberCity notebook equipment crate" width="300" height="300" loading="lazy"></div>
+          <h3>Equip your lab</h3>
+          <p>Pair CyberPunks with notebooks and expand your in-game production.</p>
+        </article>
+        <article class="feature">
+          <div class="feature-art"><img src="/assets/loja/catalogo.webp" alt="Equipment and infrastructure from the CyberCity shop" width="300" height="300" loading="lazy"></div>
+          <h3>Upgrade your operation</h3>
+          <p>Explore the city, complete missions and discover new equipment.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="wrap section" id="trading">
+      <div class="terminal">
+        <div>
+          <p class="eyebrow">Cyber Trading Center</p>
+          <h2>Track DEX routes.</h2>
+          <p>Follow live quote comparisons on Solana and across networks. The scanner estimates margins after costs in paper mode.</p>
+          <a class="button outline" data-play href="https://play.cyber-city.fun/">Open the game <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="terminal-data">
+          <p class="activity" id="scanner-status" role="status">Checking scanner status…</p>
+          <dl>
+            <div><dt>Networks in the catalogue</dt><dd id="scanner-networks">—</dd></div>
+            <div><dt>DEX combinations compared</dt><dd id="scanner-compared">—</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section" id="market">
+      <div class="section-heading">
+        <div><p class="eyebrow">HC on Solana</p><h2>Token chart.</h2></div>
+        <a class="button outline" id="pump-link" hidden rel="noopener noreferrer" target="_blank">View on Pump.fun <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="chart-shell">
+        <dl class="market-stats">
+          <div><dt>Price</dt><dd id="market-price">—</dd></div>
+          <div><dt>24h volume</dt><dd id="market-volume">—</dd></div>
+          <div><dt>Liquidity</dt><dd id="market-liquidity">—</dd></div>
+        </dl>
+        <div class="chart-content" id="chart-content">
+          <div class="chart-empty" id="chart-status" role="status">
+            <img src="/assets/cybercity-icon.svg" width="52" height="52" alt="">
+            <strong>Awaiting Mainnet launch</strong>
+            <p>The chart will appear when the official CyberCity token and its Pump.fun market are available.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap section faq" id="faq">
+      <div>
+        <h2>Getting started.</h2>
+        <p>Enter the city with a Solana wallet and explore the Devnet beta.</p>
+        <a class="button" data-play href="https://play.cyber-city.fun/">Play now <span aria-hidden="true">↗</span></a>
+      </div>
+      <div>
+        <details><summary>What is CyberCity?</summary><p>A browser strategy game where you recruit CyberPunks, equip notebooks, manage labs and explore a cyberpunk city.</p></details>
+        <details><summary>What do I need to play?</summary><p>Open the game and connect a supported Solana wallet. The game currently runs on Solana Devnet.</p></details>
+        <details><summary>Do Trading Center quotes execute trades?</summary><p>The scanner reads live DEX quotes and estimates margins in paper mode. Cross-chain routes involve bridge settlement in multiple steps.</p></details>
+        <details><summary>Where can I find the official HC chart?</summary><p>Return to the Token Chart section when the Mainnet mint and its Pump.fun market are available.</p></details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer">
+    <a class="brand" href="#home"><img src="/assets/cybercity-icon.svg" alt="" width="32" height="32"> <span>CYBER<span>CITY</span></span></a>
+    <a lang="pt-BR" href="https://www.cyber-city.fun/">Português</a>
+  </footer>
+</body>
+</html>

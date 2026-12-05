@@ -71,7 +71,7 @@ data.trading = ['Cyber Trading Center', () => `
     </div>
     <section class="cc-trading-feed">
       <h3>Oportunidades multichain</h3>
-      <small class="cc-trading-coverage">Cotações reais · Liquidação em etapas, com ponte entre redes</small>
+      <small class="cc-trading-coverage">Cotações reais · DEXs em várias redes, com ponte nas rotas entre redes</small>
       <p data-trading-cross-status role="status">Consultando o monitor multichain…</p>
       <div class="cc-trading-cards" data-trading-cross-cards></div>
       <template data-trading-cross-template>
@@ -159,8 +159,8 @@ function startTradingPanel(panel) {
         if (expiresAt <= now) return [];
         const card = crossTemplate.content.firstElementChild.cloneNode(true);
         card.querySelector('[data-cross-token]').textContent = 'USDC → ' + opportunity.symbol + ' → USDC';
-        card.querySelector('[data-cross-networks]').textContent = opportunity.fromNetwork + ' ↔ ' + opportunity.toNetwork;
-        card.querySelector('[data-cross-providers]').textContent = 'DEXs: ' + opportunity.dexes.join(', ') + ' · Pontes: ' + opportunity.bridges.join(', ');
+        card.querySelector('[data-cross-networks]').textContent = opportunity.fromNetwork === opportunity.toNetwork ? opportunity.fromNetwork : opportunity.fromNetwork + ' ↔ ' + opportunity.toNetwork;
+        card.querySelector('[data-cross-providers]').textContent = 'DEXs: ' + opportunity.dexes.join(', ') + (opportunity.bridges.length ? ' · Pontes: ' + opportunity.bridges.join(', ') : '');
         card.querySelector('[data-cross-capital]').textContent = tradingMoney.format(Number(opportunity.notionalAtomic)/1e6) + ' USDC';
         card.querySelector('[data-trading-margin]').textContent = '+' + tradingMoney.format(Number(opportunity.estimatedNetAtomic)/1e6) + ' USDC';
         return [{card,progress:card.querySelector('progress'),expiresAt}];
@@ -174,13 +174,9 @@ function startTradingPanel(panel) {
       status.textContent = healthy ? 'Nenhuma oportunidade válida agora.' : 'Aguardando cotações válidas.';
     } catch (error) {
       if (!isOpen()) return;
-      retryMs = 15000;
-      cards = [];
-      crossCards = [];
-      crossList.replaceChildren();
+      retryMs = 3000;
       crossStatus.textContent = 'Aguardando conexão com o monitor multichain.';
       coverage.hidden = true;
-      list.replaceChildren();
       healthy = false;
       status.textContent = error.message === 'monitor_not_configured'
         ? 'Aguardando a ativação do monitor de cotações.'
