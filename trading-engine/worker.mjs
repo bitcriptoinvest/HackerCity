@@ -17,9 +17,10 @@ if(!Number.isSafeInteger(port)||port<1||port>65535)throw Error('invalid port');
 let state={version:1,mode:'paper',cycles:0,validPairs:0,candidates:0,quoteErrors:0,lastScan:null,lastCandidate:null,lastError:null,realizedProfitAtomic:'0',transfersAtomic:'0',realTrades:0};
 await mkdir(dirname(file),{recursive:true});
 try{const old=JSON.parse(await readFile(file,'utf8'));if(old.version!==1||old.mode!=='paper')throw Error('invalid state');for(const k of ['cycles','validPairs','candidates','quoteErrors']){if(!Number.isSafeInteger(old[k])||old[k]<0)throw Error('invalid counter');state[k]=old[k];}state.lastScan=old.lastScan||null;}catch(e){if(e.code!=='ENOENT')throw e;}
-let running=true,healthy=false,failures=0;
+let running=true,healthy=false,failures=0,lastRequest=0;
 async function save(){await writeFile(file+'.tmp',JSON.stringify(state),{mode:0o600});await rename(file+'.tmp',file);}
 async function quote(input,output,quantity,dex){
+ await sleep(Math.max(0,1100-(Date.now()-lastRequest)));lastRequest=Date.now();
  const started=Date.now();
  const q=new URLSearchParams({inputMint:input,outputMint:output,amount:String(quantity),taker,slippageBps:String(policy.slippageBps),dexes:dex,wrapAndUnwrapSol:'false',transactionVersion:'0'});
  const res=await fetch('https://api.jup.ag/swap/v2/build?'+q,{headers:{'x-api-key':key},signal:AbortSignal.timeout(policy.maxQuoteMs)});
@@ -41,7 +42,7 @@ async function scan(){
    valid++;
    if(result.eligible&&(!best||result.net>best.net))best=result;
   }catch{errors++;}
-  await sleep(350);
+  await sleep(1100);
  }
  state.cycles++;state.validPairs+=valid;state.quoteErrors+=errors;state.lastScan=new Date().toISOString();
  // At most one overlapping hypothetical opportunity per cycle. Never count as a fill.
