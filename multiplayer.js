@@ -134,7 +134,7 @@ function matchesUser(user,address){
 function hcSiwsMessage(address,uri,nonce,issuedAt,expirationTime){
  const url=new URL(uri);
  if(!validOwner(address)||url.protocol!=='https:'||!/^[A-Za-z0-9]{8,}$/.test(nonce))throw Error('Dados de autenticação inválidos.');
- return [url.host+' wants you to sign in with your Solana account:',address,'','Sign in to HackerCity Devnet. No transaction or transfer is authorized.','','URI: '+url.href,'Version: 1','Nonce: '+nonce,'Issued At: '+issuedAt,'Expiration Time: '+expirationTime].join('\n');
+ return [url.host+' wants you to sign in with your Solana account:',address,'','Sign in to CyberCity Devnet. No transaction or transfer is authorized.','','URI: '+url.href,'Version: 1','Nonce: '+nonce,'Issued At: '+issuedAt,'Expiration Time: '+expirationTime].join('\n');
 }
 async function getClient(){
  if(client)return client;
@@ -173,7 +173,7 @@ async function authorize(interactive=false){
    let response;
    if(activeWalletChoice==='brave'||provider.isBraveWallet){
     // Preserve the already validated Brave flow.
-    response=await c.auth.signInWithWeb3({chain:'solana',wallet,statement:'Autenticar minha carteira no multiplayer HackerCity Devnet. Nenhuma transferencia ou transacao sera autorizada.',options:{url:uri,signInWithSolana:{nonce,expirationTime}}});
+    response=await c.auth.signInWithWeb3({chain:'solana',wallet,statement:'Autenticar minha carteira no multiplayer CyberCity Devnet. Nenhuma transferencia ou transacao sera autorizada.',options:{url:uri,signInWithSolana:{nonce,expirationTime}}});
    }else{
     // Sign canonical SIWS bytes, then let Supabase verify the exact message and signature.
     const message=hcSiwsMessage(p.owner,uri,nonce,issuedAt,expirationTime);
@@ -196,7 +196,7 @@ async function authorize(interactive=false){
   authOwner=p.owner;await c.realtime.setAuth(session.access_token);
   if(local()?.owner!==p.owner){authOwner=null;return;}
   await start(p);
- }catch(e){authError=String(e?.message||e);status('Autenticar multiplayer');console.warn('HackerCity login:',authError);}
+ }catch(e){authError=String(e?.message||e);status('Autenticar multiplayer');console.warn('CyberCity login:',authError);}
  finally{authBusy=false;renderList();}
 }
 async function start(p){
