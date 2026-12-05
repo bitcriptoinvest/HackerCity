@@ -94,7 +94,7 @@ data.trading = ['Cyber Trading Center', () => `
           <strong data-trading-buy></strong><span aria-label="para">→</span><strong data-trading-sell></strong>
         </div>
         <dl>
-          <div><dt>Capital simulado</dt><dd data-trading-capital></dd></div>
+          <div><dt>Capital de referência</dt><dd data-trading-capital></dd></div>
           <div><dt>Margem estimada</dt><dd data-trading-margin></dd></div>
         </dl>
         <div class="cc-trading-expiry">Validade da cotação<progress max="3000" aria-label="Validade da cotação"></progress></div>
@@ -112,7 +112,7 @@ data.trading = ['Cyber Trading Center', () => `
           <strong class="cc-trading-route" data-cross-networks></strong>
           <div class="cc-trading-expiry" data-cross-providers></div>
           <dl>
-            <div><dt>Capital simulado</dt><dd data-cross-capital></dd></div>
+            <div><dt>Capital de referência</dt><dd data-cross-capital></dd></div>
             <div><dt>Margem líquida estimada</dt><dd data-trading-margin></dd></div>
           </dl>
           <div class="cc-trading-expiry">Validade da cotação<progress max="20000" aria-label="Validade da cotação multichain"></progress></div>
@@ -120,8 +120,8 @@ data.trading = ['Cyber Trading Center', () => `
       </template>
     </section>
     <section class="cc-trading-feed cc-trading-demo" data-trading-demo-section hidden>
-      <h3>Simulações multichain</h3>
-      <small class="cc-trading-coverage">Sem cotação de mercado ou execução de ordens</small>
+      <h3>Arbitragem multichain</h3>
+      <small class="cc-trading-coverage">Modo demonstração · Rotas e valores fictícios, sem execução de ordens</small>
       <div class="cc-trading-cards" data-trading-demo-cards></div>
       <template data-trading-demo-template>
         <article class="cc-trading-opportunity">
@@ -129,9 +129,9 @@ data.trading = ['Cyber Trading Center', () => `
           <strong class="cc-trading-route" data-demo-networks></strong>
           <div class="cc-trading-expiry" data-demo-dexes></div>
           <dl>
-            <div><dt>Capital simulado</dt><dd data-demo-capital></dd></div>
-            <div><dt>Custos simulados</dt><dd data-demo-costs></dd></div>
-            <div><dt>Lucro simulado</dt><dd data-trading-margin></dd></div>
+            <div><dt>Capital</dt><dd data-demo-capital></dd></div>
+            <div><dt>Custos</dt><dd data-demo-costs></dd></div>
+            <div><dt>Lucro</dt><dd data-trading-margin></dd></div>
           </dl>
         </article>
       </template>
