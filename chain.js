@@ -1216,28 +1216,51 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  const assertWallet=()=>{if(!provider||walletProvider()!==provider||connected!==owner||provider.publicKey?.toString()!==owner)throw Error('Carteira mudou. Retome com a carteira compradora.');};
  assertWallet();
  const read=p=>boxDeadline(p,20000,'A rede demorou para responder. Consulte Minhas caixas antes de repetir.');
- const latest=await read(c.r.getLatestBlockhash('confirmed'));
+ const fresh=()=>read(c.r.getLatestBlockhashAndContext('finalized'));
  const copy=ix=>new solanaWeb3.TransactionInstruction({programId:pk(ix.programId.toString()),keys:ix.keys.map(k=>meta(pk(k.pubkey.toString()),k.isSigner,k.isWritable)),data:Uint8Array.from(ix.data)});
- // Preserve the validated Brave v0 path. Phantom/Solflare use the same legacy
- // signing format and explicit compute budget as the registration flow.
  const mobile=['phantom','solflare'].includes(hcWalletKind(provider));
  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...(mobile?[solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0})]:[]),...ixs.map(copy)];
- let tx,sim;
- if(mobile&&!signers.length){
-  tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
-  sim=await read(c.r.simulateTransaction(tx));
- }else{
-  const message=new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message();
-  tx=new solanaWeb3.VersionedTransaction(message);if(signers.length)tx.sign(signers);
-  sim=await read(c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}));
+ const build=latest=>{
+  if(mobile&&!signers.length)return new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
+  const tx=new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message());
+  if(signers.length)tx.sign(signers);return tx;
+ };
+ status('Preparando transação na Devnet…');
+ let {context:slot,value:latest}=await fresh(),tx=build(latest);
+ const simulate=()=>mobile&&!signers.length?read(c.r.simulateTransaction(tx)):read(c.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true}));
+ let sim=await simulate();
+ if(sim.value.err==='BlockhashNotFound'){
+  ({context:slot,value:latest}=await fresh());tx=build(latest);sim=await simulate();
  }
  if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
+ // Refresh only the unsigned transaction, preserving instruction bytes and signer format.
+ ({context:slot,value:latest}=await fresh());tx=build(latest);
  assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
- const signed=await hcSignWallet(tx,c.owner,provider);
- onSigning?.(false,label);
- const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar. Não compre novamente.';
- const sig=await boxDeadline(c.r.sendRawTransaction(signed.serialize(),{preflightCommitment:'confirmed',maxRetries:3}),30000,uncertain);onSubmitted?.(sig);status('Enviada: '+sig);
- const result=await boxDeadline(c.r.confirmTransaction({...latest,signature:sig},'confirmed'),65000,uncertain+' Transação: '+sig);if(result.value.err)throw Error('Transação rejeitada: '+sig);return sig;
+ let signed;
+ try{signed=await hcSignWallet(tx,c.owner,provider);}
+ catch(err){
+  if(/blockhash|block hash/i.test(String(err?.message||err)))throw Error('A carteira não validou o blockhash da Devnet. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas antes de tentar novamente.');
+  throw err;
+ }finally{onSigning?.(false,label);}
+ assertWallet();
+ const valid=await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}));
+ if(!valid.value)throw Error('Blockhash expirou durante a assinatura. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas antes de repetir.');
+ const raw=signed.serialize(),sig=loginSignatureId(signed);
+ const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar. Não compre novamente. Transação: '+sig;
+ onSubmitted?.(sig);status('Enviando: '+sig);
+ try{
+  const sent=await boxDeadline(c.r.sendRawTransaction(raw,{preflightCommitment:'confirmed',minContextSlot:slot.slot,maxRetries:3}),30000,uncertain);
+  if(sent!==sig)throw Error('Assinatura de envio divergente.');
+  status('Enviada: '+sig);
+  const result=await boxDeadline(c.r.confirmTransaction({...latest,signature:sig},'confirmed'),65000,uncertain);
+  if(result.value.err)throw Error('Transação rejeitada: '+sig);
+  return sig;
+ }catch(err){
+  let found;try{found=(await boxDeadline(c.r.getSignatureStatuses([sig],{searchTransactionHistory:true}),15000,'Consulta indisponível.')).value[0];}catch{}
+  if(found?.err)throw Error('Transação rejeitada: '+sig+' | '+JSON.stringify(found.err));
+  if(found&&['confirmed','finalized'].includes(found.confirmationStatus))return sig;
+  throw Error(uncertain+' | '+String(err?.message||err));
+ }
 }
 
 const characterRegistryKey=c=>dexP(c,enc('character-registry-v1'),c.config.toBytes());
