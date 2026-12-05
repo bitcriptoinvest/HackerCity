@@ -1005,7 +1005,7 @@ async function dexLeg(c,k,sell,s,t,n){
  if(net<=0n||output<=0n||output>(sell?t:s)||output>18446744073709551615n)throw Error('Liquidez USDI/SOL insuficiente.');
  return output;
 }
-async function dexTx(c,ixs){
+async function dexTx(c,ixs,progress=()=>{}){
  const provider=walletProvider();hcWalletAssert(provider,c.owner);
  // Use a finalized hash across load-balanced Devnet RPC nodes and renew it after simulation.
  const fresh=async()=>boxDeadline(c.r.getLatestBlockhashAndContext('finalized'),15000,'Devnet indisponível ao consultar blockhash.');
@@ -1019,6 +1019,7 @@ async function dexTx(c,ixs){
  if(sim.value.err){const error=Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-5).join(' '));error.dexQuoteMoved=dexQuoteMoved(sim);error.dexReserve=Array.isArray(sim.value.err?.InstructionError)&&sim.value.err.InstructionError[1]?.Custom===6008&&(sim.value.logs||[]).some(l=>/Instruction: Swap(?:Usdi|Sol)Internal\b/.test(l));throw error;}
  // No transaction has been sent yet: refreshing the unsigned message is safe.
  ({context:slot,value:latest}=await fresh());tx.recentBlockhash=latest.blockhash;tx.lastValidBlockHeight=latest.lastValidBlockHeight;
+ progress('Confirme a compra na sua carteira.');
  const signed=await hcSignWallet(tx,c.owner,provider);
  const valid=await boxDeadline(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}),15000,'Não foi possível verificar o blockhash. Nenhuma transação enviada.');
  if(!valid.value)throw Error('Blockhash expirou durante a assinatura. Nenhuma transação enviada. Atualize os dados e tente novamente, assinando logo que a carteira abrir.');
@@ -1026,6 +1027,7 @@ async function dexTx(c,ixs){
  const bytes=signed.signature;if(!bytes||bytes.length!==64)throw Error('Assinatura não recebida.');
  const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';let n=0n;for(const b of bytes)n=(n<<8n)+BigInt(b);let signature='';while(n){signature=alphabet[Number(n%58n)]+signature;n/=58n;}for(const b of bytes){if(b)break;signature='1'+signature;}
  try{
+  progress('Processando transação: '+signature+'…');
   const sent=await c.r.sendRawTransaction(raw,{preflightCommitment:'confirmed',minContextSlot:slot.slot,maxRetries:3});
   if(sent!==signature)throw Error('Assinatura de envio divergente.');
   const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));return signature;
@@ -1726,7 +1728,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    const progress=message=>{if(current())out.textContent=message;};
    const read=(promise,label,ms=12000)=>boxDeadline(promise,ms,label+' demorou.');
    try{
-     progress(buying?'Conferindo compra autorizada…':'Consultando patrimônio e bônus ativos…');
+     progress(buying?'Preparando compra…':'Consultando patrimônio e bônus ativos…');
      const c=await read(context(),'Conexão com a Devnet',18000),shop=dexP(c,enc('shop'),c.player.toBytes());
      const [network,initial,inventory]=await Promise.all([
        read(c.r.getGenesisHash(),'Identificação da rede'),read(load(c),'Consulta de jogador',30000),read(hcShopRead(c,shop),'Consulta de patrimônio')
@@ -1744,9 +1746,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
        const [name,base]=hcShopCatalog[k],total=k===2?base*2n**BigInt(count):base;
        if(total!==quote)throw Error('Preço atualizado: '+total.toLocaleString('pt-BR')+' HC. Confira e clique em Comprar novamente. Nenhum pagamento enviado.');
        const source=dexP(c,enc('personal'),c.player.toBytes()),reserve=dexP(c,enc('reserve'),c.config.toBytes());
-       progress('Conferindo saldo HC interno…');
-       const balance=await read(c.r.getTokenAccountBalance(source,'confirmed'),'Consulta de saldo HC');
-       if(BigInt(balance.value.amount)<total*1000000n)throw Error('Saldo HC interno insuficiente: necessário '+total+' HC.');
+       // Available HC is enforced by purchase_shop and transaction simulation.
        if(!current())return;
        const order=crypto.getRandomValues(new Uint8Array(8)),receipt=dexP(c,enc('shop-receipt'),c.player.toBytes(),order);
        const owner=meta(c.owner,true,true),config=meta(c.config),w=x=>meta(x,false,true),system=meta(sys());
@@ -1767,8 +1767,11 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
        const ixs=[];if(!counts)ixs.push(await dexIx(c,'initialize_shop',[owner,config,meta(c.player),w(shop),system]));
        ixs.push(await dexIx(c,'purchase_shop',[owner,config,w(c.player),w(shop),meta(c.mint),w(source),w(reserve),w(receipt),meta(dexToken()),system,...extra],[k,...order,...expected]));
        progress('Preparando assinatura da compra de '+name+'…');
-       signature=await dexTx(c,ixs);
-       progress('Transação confirmada: '+signature+' | Verificando propriedade e bônus…');
+       try{signature=await dexTx(c,ixs,progress);}catch(err){
+         if(/Simulação:.*(?:InsufficientReserve|"Custom":6008)/i.test(String(err.message||err)))throw Error('Saldo HC interno insuficiente para comprar '+name+'. Nenhum pagamento enviado.');
+         throw err;
+       }
+       progress('Compra confirmada: '+signature+' | Atualizando bônus…');
        [counts,p]=await Promise.all([read(hcShopRead(c,shop),'Consulta de patrimônio após pagamento'),read(load(c),'Consulta de bônus após pagamento',30000)]);
        if(!current())return;
        if(!counts||counts[k]!==count+1)throw Error('Patrimônio ainda não confirmado; consulte o recibo '+receipt.toString()+' antes de repetir.');
