@@ -121,7 +121,7 @@ data.trading = ['Cyber Trading Center', () => `
     </section>
     <section class="cc-trading-feed cc-trading-demo" data-trading-demo-section hidden>
       <h3>Simulações multichain</h3>
-      <small class="cc-trading-coverage">Valores fictícios · Sem cotação de mercado ou execução de ordens</small>
+      <small class="cc-trading-coverage">Sem cotação de mercado ou execução de ordens</small>
       <div class="cc-trading-cards" data-trading-demo-cards></div>
       <template data-trading-demo-template>
         <article class="cc-trading-opportunity">
@@ -133,7 +133,6 @@ data.trading = ['Cyber Trading Center', () => `
             <div><dt>Custos simulados</dt><dd data-demo-costs></dd></div>
             <div><dt>Lucro simulado</dt><dd data-trading-margin></dd></div>
           </dl>
-          <div class="cc-trading-expiry">Tempo em exibição<progress aria-label="Tempo restante do exemplo"></progress></div>
         </article>
       </template>
     </section>
@@ -179,7 +178,7 @@ function tradingDemoFeed(panel) {
     const active = activeTradingDemos(now,limit);
     const next = new Map();
     for (const demo of active) {
-      const {slot,route,startsAt,endsAt,capital,costs,profit} = demo;
+      const {slot,route,capital,costs,profit} = demo;
       let card = displayed.get(slot);
       if (!card) {
         card = template.content.firstElementChild.cloneNode(true);
@@ -190,9 +189,7 @@ function tradingDemoFeed(panel) {
         card.querySelector('[data-demo-capital]').textContent = amount(capital);
         card.querySelector('[data-demo-costs]').textContent = amount(costs);
         card.querySelector('[data-trading-margin]').textContent = '+' + amount(profit);
-        card.querySelector('progress').max = endsAt-startsAt;
       }
-      card.querySelector('progress').value = endsAt-now;
       next.set(slot,card);
     }
     if (next.size !== displayed.size || [...next.keys()].some(slot=>!displayed.has(slot))) {
