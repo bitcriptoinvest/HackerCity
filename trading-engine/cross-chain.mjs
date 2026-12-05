@@ -3,7 +3,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import {atomic} from './core.mjs';
 
 const exchanges = ['jupiter','sushiswap','1inch','paraswap','kyberswap','openocean','aftermath','cetus','liquidswap','soroswap','sdex','sunswap','dodo'];
-const bridges = ['across','arbitrum','gnosis','polygon','allbridge','mayanWH','mayanMCTP','stargateV2','cctp','cctpFast','relaydepository','celer','celercircle','celercirclefast'];
+const bridges = ['across','arbitrum','gnosis','polygon','allbridge','mayanWH','mayanMCTP','stargateV2','cctp','cctpFast','relaydepository','celercircle','celercirclefast'];
 const majors = new Set(['ETH','WETH','SOL','BNB','WBNB','BTC','WBTC','CBBTC','AVAX','WAVAX','POL','WPOL','SUI','TRX','XLM']);
 const priority = [1151111081099710,56,1,8453,42161,10,137,43114];
 const capital = 100000000n;
@@ -18,6 +18,7 @@ function routeTools(step) {
   if (Array.isArray(step?.includedSteps) && step.includedSteps.length) {
     return step.includedSteps.flatMap(routeTools);
   }
+  if (step?.type === 'protocol' && step.tool === 'feeCollection') return [];
   if (step?.type === 'swap' && exchanges.includes(step.tool)) return [{kind:'dex',name:step.tool}];
   if (step?.type === 'cross' && bridges.includes(step.tool)) return [{kind:'bridge',name:step.tool}];
   throw new Error('unverified route provider');
