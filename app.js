@@ -41,7 +41,38 @@ settings:['Opções',()=>`<p class="muted">Configurações locais da demonstraç
 };
 data.team=['Afiliados',()=>'<p>O módulo de afiliados ainda não foi carregado. Atualize a página (Ctrl + F5) e tente novamente.</p>'];
 const tradingMoney = new Intl.NumberFormat('pt-BR', {maximumFractionDigits:12});
+const tradingDemoMoney = new Intl.NumberFormat('pt-BR', {minimumFractionDigits:2,maximumFractionDigits:2});
 const tradingCardLimit = 5;
+const tradingDemoRoutes = [
+  {asset:'SOL',from:'Solana',to:'BNB Chain',buy:'Raydium',sell:'PancakeSwap',currency:'USDT'},
+  {asset:'ETH',from:'Ethereum',to:'Base',buy:'Uniswap',sell:'Aerodrome',currency:'USDC'},
+  {asset:'ETH',from:'Base',to:'Arbitrum',buy:'Aerodrome',sell:'Uniswap',currency:'USDC'},
+  {asset:'SOL',from:'Solana',to:'Base',buy:'Orca',sell:'PancakeSwap',currency:'USDC'},
+  {asset:'WETH',from:'Arbitrum',to:'Optimism',buy:'Camelot',sell:'Velodrome',currency:'USDC'},
+  {asset:'ETH',from:'BNB Chain',to:'Ethereum',buy:'PancakeSwap',sell:'Uniswap',currency:'USDT'},
+  {asset:'cbBTC',from:'Base',to:'Arbitrum',buy:'Uniswap',sell:'Curve',currency:'USDC'},
+  {asset:'ETH',from:'Arbitrum',to:'Base',buy:'SushiSwap',sell:'PancakeSwap',currency:'USDC'}
+];
+
+// Time slots keep the fictional feed consistent across refreshes.
+function tradingDemoRound(slot) {
+  const mix = Math.imul(slot ^ (slot >>> 16), 0x45d9f3b) >>> 0;
+  const route = tradingDemoRoutes[(mix % (tradingDemoRoutes.length / 2)) * 2 + slot % 2];
+  const startsAt = slot * 60000 + (mix % 18000);
+  const endsAt = startsAt + 105000 + ((mix >>> 9) % 121000);
+  const capital = 25000 + (mix % 16) * 5000;
+  const costs = Math.round(capital * (25 + (mix % 61)) / 10000) + 50;
+  const profit = Math.round(capital * (18 + ((mix >>> 11) % 63)) / 10000);
+  return {slot,route,startsAt,endsAt,capital,costs,profit};
+}
+
+function activeTradingDemos(now,limit) {
+  const slot = Math.floor(now / 60000);
+  return Array.from({length:tradingCardLimit},(_,index)=>tradingDemoRound(slot-index))
+    .filter(({startsAt,endsAt})=>startsAt<=now&&now<endsAt)
+    .slice(0,limit);
+}
+
 let tradingTimer;
 
 data.trading = ['Cyber Trading Center', () => `
@@ -71,7 +102,7 @@ data.trading = ['Cyber Trading Center', () => `
       </template>
     </div>
     <section class="cc-trading-feed">
-      <h3>Arbitragem multichain</h3>
+      <h3>Oportunidades multichain</h3>
       <small class="cc-trading-coverage">Cotações reais · DEXs em várias redes, com ponte nas rotas entre redes</small>
       <p data-trading-cross-status role="status">Consultando o monitor multichain…</p>
       <div class="cc-trading-cards" data-trading-cross-cards></div>
@@ -85,6 +116,23 @@ data.trading = ['Cyber Trading Center', () => `
             <div><dt>Margem líquida estimada</dt><dd data-trading-margin></dd></div>
           </dl>
           <div class="cc-trading-expiry">Validade da cotação<progress max="20000" aria-label="Validade da cotação multichain"></progress></div>
+        </article>
+      </template>
+    </section>
+    <section class="cc-trading-feed cc-trading-demo" data-trading-demo-section hidden>
+      <h3>Arbitragem multichain</h3>
+      <small class="cc-trading-coverage" style="font-weight:700">Simulação</small>
+      <div class="cc-trading-cards" data-trading-demo-cards></div>
+      <template data-trading-demo-template>
+        <article class="cc-trading-opportunity">
+          <p class="cc-trading-pair" data-demo-pair></p>
+          <strong class="cc-trading-route" data-demo-networks></strong>
+          <div class="cc-trading-expiry" data-demo-dexes></div>
+          <dl>
+            <div><dt>Capital</dt><dd data-demo-capital></dd></div>
+            <div><dt>Custos</dt><dd data-demo-costs></dd></div>
+            <div><dt>Lucro</dt><dd data-trading-margin></dd></div>
+          </dl>
         </article>
       </template>
     </section>
@@ -113,7 +161,47 @@ function rankTradingCards(state, started, now) {
   };
 }
 
+function tradingDemoFeed(panel) {
+  const section = panel.querySelector('[data-trading-demo-section]');
+  const list = section.querySelector('[data-trading-demo-cards]');
+  const template = section.querySelector('[data-trading-demo-template]');
+  let displayed = new Map();
+  let lastSecond;
+  let lastLimit;
+
+  return limit => {
+    const now = Date.now();
+    const second = Math.floor(now/1000);
+    if (second === lastSecond && limit === lastLimit) return;
+    lastSecond = second;
+    lastLimit = limit;
+    const active = activeTradingDemos(now,limit);
+    const next = new Map();
+    for (const demo of active) {
+      const {slot,route,capital,costs,profit} = demo;
+      let card = displayed.get(slot);
+      if (!card) {
+        card = template.content.firstElementChild.cloneNode(true);
+        const amount = cents => tradingDemoMoney.format(cents/100) + ' ' + route.currency;
+        card.querySelector('[data-demo-pair]').textContent = route.currency + ' → ' + route.asset + ' → ' + route.currency;
+        card.querySelector('[data-demo-networks]').textContent = route.from + ' → ' + route.to;
+        card.querySelector('[data-demo-dexes]').textContent = route.buy + ' → ponte → ' + route.sell;
+        card.querySelector('[data-demo-capital]').textContent = amount(capital);
+        card.querySelector('[data-demo-costs]').textContent = amount(costs);
+        card.querySelector('[data-trading-margin]').textContent = '+' + amount(profit);
+      }
+      next.set(slot,card);
+    }
+    if (next.size !== displayed.size || [...next.keys()].some(slot=>!displayed.has(slot))) {
+      list.replaceChildren(...next.values());
+    }
+    displayed = next;
+    section.hidden = !next.size;
+  };
+}
+
 function startTradingPanel(panel) {
+  const drawDemos = tradingDemoFeed(panel);
   const status = panel.querySelector('[data-trading-status]');
   const list = panel.querySelector('.cc-trading-cards');
   const coverage = panel.querySelector('[data-trading-coverage]');
@@ -146,6 +234,7 @@ function startTradingPanel(panel) {
     if (hadMultichain && !crossCards.length) crossStatus.textContent = 'Cotação expirada. Aguardando nova oportunidade.';
     status.hidden = cards.length > 0;
     crossStatus.hidden = crossCards.length > 0;
+    drawDemos(cards.length || crossCards.length ? 0 : tradingCardLimit);
     if (cards.length || crossCards.length) animation = requestAnimationFrame(display);
 
   }
