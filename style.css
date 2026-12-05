@@ -466,3 +466,29 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .cc-trading-pair { margin:0 0 6px; color:#8df4ca; font:750 .8rem ui-monospace,monospace; }
 
 .cc-trading-coverage { display:block; margin:0 0 10px; color:#b7cbd6; }
+
+.cc-trading-demo {
+  padding:16px;
+  border:1px solid #575180;
+  border-radius:14px;
+  background:linear-gradient(150deg,#242039,#121e2b 75%);
+}
+#modalBody[data-panel="trading"] .cc-trading-demo h3 { margin:0; color:#f1eaff; }
+.cc-trading-demo p { color:#cabfdd; font-size:.84rem; margin:6px 0 0; }
+.cc-trading-demo select { width:100%; }
+.cc-trading-demo-steps { display:grid; gap:7px; margin:12px 0; padding-left:22px; color:#e7deef; }
+.cc-trading-demo-steps li::marker { color:#cdb0ff; font-weight:700; }
+.cc-trading-demo-totals,.cc-trading-demo-costs dl {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(130px,100%),1fr));
+  gap:9px;
+  margin:12px 0 0;
+}
+.cc-trading-demo-totals > div,.cc-trading-demo-costs dl > div {
+  padding:9px;
+  border-radius:9px;
+  background:#121b2b;
+}
+.cc-trading-demo-totals .cc-trading-demo-profit { color:#a5f8cd; }
+.cc-trading-demo-costs { margin-top:12px; color:#ddd0f0; font-size:.82rem; }
+.cc-trading-demo-costs summary { cursor:pointer; }
