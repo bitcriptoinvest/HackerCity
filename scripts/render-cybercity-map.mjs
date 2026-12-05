@@ -21,6 +21,7 @@ const art=await sharp('assets/cybercity-monument.webp').resize(cw,ch,{fit:'fill'
 // Design coordinates refer to the 2045 × 1248 view of the original scene.
 const sx=W/2045,sy=H/1248;
 const signSpecs=[
+ {text:'TRADING',x:200,y:377,width:100,height:21,slope:.35,baseline:16,font:17,textWidth:94,neon:'#41f4b1',core:'#e3fff3',dark:[11,37,35]},
  {text:'AFILIADOS',x:1325,y:361,width:94,height:35,slope:.158,baseline:27,font:23,textWidth:90,neon:'#ee52ff',core:'#fff0ff',dark:[28,14,43]},
  {text:'EQUIPE',x:1736,y:507,width:171,height:46,slope:.214,baseline:34,font:31,textWidth:110,neon:'#32e5ff',core:'#d9ffff',dark:[9,28,42]}
 ];

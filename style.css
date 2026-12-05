@@ -395,3 +395,74 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
 .cc-catalog-filter{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0}.cc-catalog-filter label{display:grid;gap:5px;color:#b6cadd;font-size:12px}.cc-catalog-filter select,.cc-catalog-filter input{min-width:0;width:100%;padding:10px;color:#e5f7ff;background:#0b1528;border:1px solid #335677;border-radius:6px;box-sizing:border-box}.cc-catalog-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:10px}.cc-catalog-card{display:flex;gap:12px;border:1px solid var(--catalog-accent);background:linear-gradient(130deg,#101d31,#090d19);border-radius:8px;padding:12px;min-width:0}.cc-catalog-image{width:62px;flex-shrink:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:6px;color:var(--catalog-accent);font-size:10px}.cc-catalog-image img{width:56px;height:76px;object-fit:contain}.cc-catalog-info{flex:1;min-width:0}.cc-catalog-info>small{color:var(--catalog-accent);font-size:10px}.cc-catalog-info h3{margin:4px 0 8px;font-size:15px}.cc-catalog-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.cc-catalog-stats div{display:grid;background:#050a15;padding:5px;border-radius:4px;text-align:center}.cc-catalog-stats small{font-size:9px;color:#92adc8}.cc-catalog-stats b{font-size:12px}.cc-catalog-info details{margin-top:8px;font-size:11px;color:#a8bed2}.cc-catalog-info details p{font-size:11px;line-height:1.5}.cc-catalog-info summary{cursor:pointer}@media(max-width:500px){.cc-catalog-filter{grid-template-columns:1fr}}
 
 .cc-team-identity{display:grid;gap:3px;margin:9px 0;color:#78f6e2}.cc-team-identity small,.cc-team-identity-note{color:#92afc6;font-size:11px}.cc-team-combat{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0}.cc-team-combat>div{border:1px solid #294660;border-radius:7px;background:#102238;padding:7px}.cc-team-combat small{display:block;color:#9ebbd2;font-size:10px}.cc-team-combat b{display:block;color:#f0f8ff;font-size:15px;margin-top:3px}
+
+/* Cyber Trading Center: existing unassigned building next to the boxes; no new road obstacle. */
+.b-trading{left:9.1%;top:26.8%;width:6.1%;height:10%;right:auto;bottom:auto;--silhouette:polygon(9.2% 28.7%,11.2% 26.8%,15.1% 29.0%,15.1% 36.1%,12.9% 36.8%,9.2% 33.6%);--pivot:12.3% 36.8%}
+.cc-trading {
+  display:grid;
+  gap:14px;
+  color:#e8f4f6;
+}
+.cc-trading [hidden] { display:none; }
+.cc-trading-hero {
+  position:relative;
+  overflow:hidden;
+  padding:clamp(18px,4vw,30px);
+  border:1px solid #327364;
+  border-radius:16px;
+  background:
+    repeating-linear-gradient(110deg,transparent 0 31px,#54e9ba14 32px 33px,transparent 34px 64px) right/45% 100% no-repeat,
+    radial-gradient(ellipse at 100% 0%,#225952,transparent 68%),#101e2a;
+}
+.cc-trading-tag {
+  display:inline-block;
+  padding:5px 9px;
+  border:1px solid #4d826c;
+  border-radius:99px;
+  background:#132e2b;
+  color:#a9f5d3;
+  font-size:.75rem;
+  font-weight:700;
+}
+.cc-trading-hero h2 { margin:10px 0 6px; font-size:clamp(1.4rem,4vw,2.2rem); color:#effffb; }
+.cc-trading-hero p { margin:0; color:#a9ccc9; font:700 .86rem ui-monospace,monospace; letter-spacing:.08em; }
+.cc-trading-hero p span,.cc-trading-route span { color:#75ebbf; }
+.cc-trading-feed {
+  padding:16px;
+  border:1px solid #2a4656;
+  border-radius:14px;
+  background:#101b27;
+}
+#modalBody[data-panel="trading"] .cc-trading-feed h3 { margin:0 0 12px; color:#e7f5f5; font-size:1rem; }
+.cc-trading-feed [data-trading-status] {
+  margin:0;
+  padding:14px;
+  border:1px dashed #345262;
+  border-radius:9px;
+  color:#b7cbd6;
+}
+.cc-trading-opportunity {
+  padding:14px;
+  border:1px solid #397865;
+  border-radius:10px;
+  background:linear-gradient(145deg,#183b36,#142733 70%);
+}
+.cc-trading-route { display:flex; flex-wrap:wrap; gap:8px; align-items:center; color:#e9fff6; }
+.cc-trading-opportunity dl,.cc-trading-metrics {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));
+  gap:8px;
+  margin:12px 0 0;
+}
+.cc-trading-metrics { margin:0; }
+.cc-trading-metrics > div { padding:11px 12px; border:1px solid #2a4656; border-radius:10px; background:#111f2c; }
+.cc-trading dt,.cc-trading-expiry { color:#b7cbd6; font-size:.76rem; }
+.cc-trading dd { margin:5px 0 0; color:#edf8f9; font-weight:750; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.cc-trading dd[data-trading-margin] { color:#7ff2bd; }
+.cc-trading-expiry { display:grid; gap:5px; margin-top:12px; }
+.cc-trading-expiry progress { width:100%; height:6px; accent-color:#76eac0; }
+
+.cc-trading-cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr)); gap:10px; }
+.cc-trading-pair { margin:0 0 6px; color:#8df4ca; font:750 .8rem ui-monospace,monospace; }
+
+.cc-trading-coverage { display:block; margin:0 0 10px; color:#b7cbd6; }
