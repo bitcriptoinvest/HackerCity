@@ -41,6 +41,19 @@ pub mod creator_rewards {
         r.daily_rewards = daily_rewards;
         Ok(())
     }
+    // One-time cleanup of the authorized Devnet owner integration test.
+    // Preserve every original payment receipt; never reset subsequent campaign payments.
+    pub fn reset_creator_devnet_test(ctx: Context<ResetCreatorDevnetTest>) -> Result<()> {
+        let r = &mut ctx.accounts.rewards;
+        require!(r.paid == 1 && r.max_rewards == 40 && r.daily_rewards == 10 && r.day_paid == 1, StoreError::InvalidItem);
+        require!(ctx.accounts.vault.amount == 40 * CREATOR_REWARD_UNITS, StoreError::InsufficientReserve);
+        require!(ctx.accounts.test_receipt.wallet == OFFICIAL_CREATOR && ctx.accounts.test_receipt.amount == CREATOR_REWARD_UNITS, StoreError::InvalidItem);
+        r.paid = 0;
+        r.day = 0;
+        r.day_paid = 0;
+        ctx.accounts.reset_marker.wallet = OFFICIAL_CREATOR;
+        Ok(())
+    }
     pub fn fund_creator_rewards(ctx: Context<FundCreatorRewards>, amount: u64) -> Result<()> {
         require!(amount > 0, StoreError::InvalidItem);
         token::transfer_checked(CpiContext::new(ctx.accounts.token_program.to_account_info(), TransferChecked {
@@ -154,6 +167,15 @@ pub struct InitializeCreatorRewards<'info> {
 pub struct ManageCreatorRewards<'info> {
     #[account(address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
     #[account(mut, seeds=[b"creator-rewards", OFFICIAL_CREATOR.as_ref()], bump)] pub rewards: Account<'info, CreatorRewards>,
+}
+#[derive(Accounts)]
+pub struct ResetCreatorDevnetTest<'info> {
+    #[account(mut, address=OFFICIAL_CREATOR)] pub admin: Signer<'info>,
+    #[account(mut, seeds=[b"creator-rewards", OFFICIAL_CREATOR.as_ref()], bump)] pub rewards: Account<'info, CreatorRewards>,
+    #[account(seeds=[b"creator-vault", rewards.key().as_ref()], bump, constraint=vault.mint == rewards.mint, constraint=vault.owner == rewards.key())] pub vault: Account<'info, TokenAccount>,
+    #[account(seeds=[b"creator-paid-wallet", rewards.key().as_ref(), OFFICIAL_CREATOR.as_ref()], bump)] pub test_receipt: Account<'info, CreatorRewardReceipt>,
+    #[account(init, payer=admin, space=8+32, seeds=[b"creator-devnet-test-reset", rewards.key().as_ref()], bump)] pub reset_marker: Account<'info, CreatorRewardUnique>,
+    pub system_program: Program<'info, System>,
 }
 #[derive(Accounts)]
 pub struct FundCreatorRewards<'info> {
