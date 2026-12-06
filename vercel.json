@@ -33,7 +33,7 @@
   ],
   "functions": {
     "api/creators.js": {
-      "maxDuration": 120
+      "maxDuration": 240
     }
   }
 }
