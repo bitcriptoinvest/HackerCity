@@ -39,13 +39,13 @@ module.exports=async function(req,res){
   try{if(s){const rows=await cmod.db(c,'GET','?wallet=eq.'+s.wallet+'&select='+cmod.fields);result.submission=rows[0]||null}}catch{return fail(503,'database')}
   return res.status(200).json(result)
  }
- if(req.method!=='POST')return fail(405,'method');if(req.headers.origin!==cmod.ORIGIN)return fail(403,'origin');if(!c)return fail(503,'disabled');
+ if(req.method!=='POST')return fail(405,'method');if(![cmod.ORIGIN,'https://cyber-city.fun'].includes(req.headers.origin))return fail(403,'origin');if(!c)return fail(503,'disabled');
  let b;try{b=typeof req.body==='string'?JSON.parse(req.body):req.body;if(!b||JSON.stringify(b).length>26000)throw Error('body')}catch{return fail(400,'request')}
  try{
   if(b.action==='challenge')return res.json(cmod.issue(c,b.wallet));
   if(b.action==='login'){const s=cmod.authenticate(c,b);res.setHeader('Set-Cookie',[cmod.cookie('session',cmod.seal(c,s),1800),cmod.cookie('youtube','',0),cmod.cookie('flow','',0)]);return res.json({wallet:s.wallet})}
   if(b.action==='logout'){res.setHeader('Set-Cookie',['session','youtube','flow'].map(x=>cmod.cookie(x,'',0)));return res.json({ok:true})}
-  const s=cmod.session(c,req);
+  let s;try{s=cmod.session(c,req)}catch{return fail(401,'session_expired')}
   if(b.action==='submit'){if(!enabled)return fail(503,'disabled');const submission=await cmod.submit(c,s,b);const result=await evaluatePending(c,submission.id,autoApprove).catch(()=>null);return res.json({submission:result?.submission||submission})}
   if(b.action==='withdraw'){const rows=await cmod.db(c,'DELETE','?wallet=eq.'+s.wallet+'&status=in.(pending,rejected)&select=id');return res.json({removed:rows.length>0})}
   if(!c.admins.includes(s.wallet))return fail(403,'admin');
@@ -56,5 +56,5 @@ module.exports=async function(req,res){
   if(b.action==='audio_review')return res.json(await evaluatePending(c,b.id,autoApprove));
   if(b.action==='decision'){if(!['approved','rejected'].includes(b.status)||typeof b.note!=='string'||!b.note.trim()||b.note.length>2000)return fail(400,'review_required');let verified={};if(b.status==='approved'){const pending=await cmod.db(c,'GET',q+'&select=wallet,channel_id,video_id');if(pending.length!==1)return fail(409,'not_pending');cmod.contentReview(b);verified={...await cmod.verifyVideo(c,pending[0].wallet,pending[0].video_id),verified_requirements:true};if(pending[0].channel_id&&verified.channel_id!==pending[0].channel_id)return fail(409,'ownership')}const rows=await cmod.db(c,'PATCH',q+'&select='+cmod.fields,{...verified,status:b.status,review_note:b.note.trim(),reviewer_wallet:s.wallet,reviewed_at:new Date().toISOString()});if(rows.length!==1)return fail(409,'not_pending');return res.json({submission:rows[0]})}
   return fail(400,'action');
- }catch(e){const allowed=['wallet','proof','signature','expired','video_url','subscribers','ownership','video_requirements','declarations','duplicate','affiliate_missing','review_required','youtube_unavailable','provider','database','ai_unavailable','ai_provider','ai_invalid','ai_incomplete','review_busy','not_pending'];return fail(400,allowed.includes(e.message)?e.message:'request_failed')}
+ }catch(e){const allowed=['ai_auth','ai_model','ai_quota','ai_bad_request','ai_timeout','session_expired','wallet','proof','signature','expired','video_url','subscribers','ownership','video_requirements','declarations','duplicate','affiliate_missing','review_required','youtube_unavailable','provider','database','ai_unavailable','ai_provider','ai_invalid','ai_incomplete','review_busy','not_pending'];const code=allowed.includes(e.message)?e.message:'request_failed';console.warn('creator action failed',String(b.action||'').slice(0,40),code);return fail(400,code)}
 };
