@@ -12,7 +12,8 @@ async function adminList(){
  for(const r of x.rows){
   const box=elem('article','');box.className='cr-record';const a=elem('a',tr('Watch video','Assistir vídeo')+' '+r.video_id);a.href='https://www.youtube.com/watch?v='+r.video_id;a.target='_blank';a.rel='noopener noreferrer';
   box.append(a,elem('p',r.wallet+' • '+r.status+' • '+r.reward_cc+' CC'),elem('p',r.channel_id&&r.subscriber_count&&r.duration_seconds?tr('Metadata at submission: ','Dados na inscrição: ')+r.subscriber_count+' / '+r.duration_seconds+' s':tr('Metadata will be checked before approval','Dados serão conferidos antes da aprovação')),elem('p','https://play.cyber-city.fun/?ref='+r.wallet));
-  if(r.status==='pending'){
+  if(r.ai_review)box.append(elem('p',tr('Audio review: ','Análise de áudio: ')+r.ai_review.recommendation+' — '+(r.ai_review.reason||'')));if(r.status==='pending'){
+   if(!r.ai_review&&state.aiReady){const ai=elem('button',tr('Analyze audio','Analisar áudio'));ai.onclick=()=>run(async()=>{await post({action:'audio_review',id:r.id});await adminList()});box.append(ai)}
    function field(label,type,value,max){const l=elem('label',label),el=document.createElement(type==='textarea'?'textarea':'input');if(type!=='textarea')el.type=type;if(value!==null)el.value=value;if(max)el.maxLength=max;l.append(el);box.append(l);return el}
    function check(en,pt){const l=elem('label',tr(en,pt)),el=document.createElement('input');el.type='checkbox';l.prepend(el);box.append(l);return el}
    const watched=check('I watched the video.','Assisti ao vídeo.');
@@ -24,4 +25,4 @@ async function adminList(){
   }root.append(box)
  }
 }
-$('crLoad').onclick=()=>run(adminList);$('lang').addEventListener('click',render);refresh().catch(error)})();
+$('crLoad').onclick=()=>run(adminList);$('crAudioTest').onclick=()=>run(async()=>{const r=await post({action:'audio_test'});$('crAudioResult').textContent=tr('Gemini responded: ','Gemini respondeu: ')+r.report.recommendation+' — '+r.report.reason});$('lang').addEventListener('click',render);refresh().catch(error)})();

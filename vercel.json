@@ -30,5 +30,10 @@
       ],
       "destination": "/game.html"
     }
-  ]
+  ],
+  "functions": {
+    "api/creators.js": {
+      "maxDuration": 120
+    }
+  }
 }

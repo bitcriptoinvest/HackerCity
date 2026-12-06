@@ -1,0 +1,3 @@
+alter table public.cybercity_creator_submissions add column if not exists review_method text not null default 'manual';
+alter table public.cybercity_creator_submissions drop constraint creator_approved_verified;
+alter table public.cybercity_creator_submissions add constraint creator_approved_verified check(status <> 'approved' or (verified_requirements is true and channel_id is not null and subscriber_count is not null and duration_seconds is not null and reviewed_at is not null and ((review_method='manual' and reviewer_wallet is not null) or (review_method='gemini_audio' and ai_review is not null and (ai_review->>'recommendation'='candidate_approval') is true)))) not valid;
