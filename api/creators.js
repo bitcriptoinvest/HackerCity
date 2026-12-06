@@ -58,6 +58,18 @@ module.exports=async function(req,res){
   if(b.action==='admin_list')return res.json({rows:await cmod.db(c,'GET','?select='+cmod.fields+',ai_review&order=created_at.desc&limit=100')});
   if(b.action==='admin_diagnose_video'){const id=cmod.videoId(b.video),metadata=await cmod.diagnoseVideo(c,s.wallet,id);let report=null,audioError=null;if(metadata.publicVideo&&metadata.durationSeconds>0){try{report=await videoReview.evaluate(videoReview.config(),id,metadata.durationSeconds,fetch,true)}catch(e){audioError=/^ai_[a-z_]+$/.test(e.message)?e.message:'ai_provider'}}return res.json({diagnostic:true,metadata,report,audioError,eligible:false,diagnosticOnly:true})}
   if(b.action==='admin_simulate_reward'){return res.json(await settlement.simulateCreator(await settlement.resolveConfig(),s.wallet))}
+  // One explicitly authorized Devnet integration test, only the contract owner, only the demonstrated test video.
+  // Never create a campaign submission or mark the video as meeting campaign eligibility.
+  // The actual program enforces single-use wallet/video/channel receipts and the same reserve limits.
+  if(b.action==='admin_real_test_reward'){
+   if(s.wallet!==settlement.OWNER.toBase58()||b.confirm!=='DEVNET_TEST_25000')return fail(403,'admin');
+   const pc=await settlement.resolveConfig();if(!pc?.enabled||pc.program.toBase58()!=='5wvkFxniw8SGspRDzfgU2V691YkqYav6NbZYX6eDuRNJ')throw Error('payments_disabled');
+   const id='pz5hs7GNyRk',metadata=await cmod.diagnoseVideo(c,s.wallet,id);if(!metadata.publicVideo||metadata.durationSeconds!==26)throw Error('video_requirements');
+   const testRow={id:'owner-devnet-test-20261206',wallet:s.wallet,video_id:id,channel_id:metadata.channelId,status:'approved',verified_requirements:true,reward_cc:25000,reviewed_at:'2026-12-06T22:28:00Z',review_method:'admin_devnet_integration_test',review_note:'Explicit administrator Devnet payment test; not a qualified campaign submission.'};
+   const existing=await settlement.receipt(pc,settlement.connection(),testRow);
+   const payment=existing||await settlement.pay(pc,testRow);
+   return res.json({test:true,amountCC:25000,payment,reserve:await settlement.status(pc)});
+  }
   if(b.action==='audio_test'){if(!aiReady)return fail(503,'ai_unavailable');const id='9hE5-98ZeCg',seconds=await cmod.publicVideoDuration(c,id);const report=await videoReview.evaluate(videoReview.config(),id,seconds);return res.json({report})}
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(b.id||''))return fail(400,'id');
   if(b.action==='pay_approved'){const rows=await cmod.db(c,'GET','?id=eq.'+b.id+'&status=eq.approved&select='+cmod.fields);if(rows.length!==1)return fail(409,'not_pending');return res.json({payment:await settleApproved(c,rows[0])})}
