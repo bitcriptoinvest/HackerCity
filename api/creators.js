@@ -49,7 +49,7 @@ module.exports=async function(req,res){
   if(b.action==='submit'){if(!enabled)return fail(503,'disabled');const submission=await cmod.submit(c,s,b);const result=await evaluatePending(c,submission.id,autoApprove).catch(()=>null);const accepted=result?.submission||submission;let payment=null;const pc=settlement.config();if(accepted.status==='approved'&&pc?.enabled){try{payment=await settlement.pay(pc,accepted)}catch(e){console.warn('creator settlement pending',String(e.message).slice(0,60))}}return res.json({submission:accepted,payment})}
   if(b.action==='withdraw'){const rows=await cmod.db(c,'DELETE','?wallet=eq.'+s.wallet+'&status=in.(pending,rejected)&select=id');return res.json({removed:rows.length>0})}
   if(!c.admins.includes(s.wallet))return fail(403,'admin');
-  if(b.action==='deployment_config'){const p=settlement.config(),digest=process.env.CREATOR_REWARDS_ELF_SHA256||'';return res.json({program:p?.program.toBase58()||null,sha256:/^[a-f0-9]{64}$/.test(digest)?digest:null,network:'devnet'})}
+  if(b.action==='deployment_config'){const p=settlement.config(),digest=process.env.CREATOR_REWARDS_ELF_SHA256||'';return res.json({program:p?.program.toBase58()||'5wvkFxniw8SGspRDzfgU2V691YkqYav6NbZYX6eDuRNJ',sha256:/^[a-f0-9]{64}$/.test(digest)?digest:null,network:'devnet'})}
   if(b.action==='reserve_status')return res.json({reserve:await settlement.status()});
   if(b.action==='admin_list')return res.json({rows:await cmod.db(c,'GET','?select='+cmod.fields+',ai_review&order=created_at.desc&limit=100')});
   if(b.action==='audio_test'){if(!aiReady)return fail(503,'ai_unavailable');const report=await videoReview.evaluate(videoReview.config(),'9hE5-98ZeCg',864000);return res.json({report})}

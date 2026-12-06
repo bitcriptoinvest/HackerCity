@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Mint, Token, TokenAccount, TransferChecked};
-// BUILD PLACEHOLDER ONLY. Replace with the public key of the actual deployment keypair.
-declare_id!("ChSmDWij1Ak42YQ7tXfqvu57zUapDAdmj4fcX1bg9ytH");
+// Independent Creator Rewards Devnet deployment public key.
+declare_id!("5wvkFxniw8SGspRDzfgU2V691YkqYav6NbZYX6eDuRNJ");
 pub const OFFICIAL_CREATOR: Pubkey = anchor_lang::solana_program::pubkey!("434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt");
 
 #[program]
