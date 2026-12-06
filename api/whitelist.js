@@ -26,7 +26,7 @@ function issue(wallet,origin,secret,now=Date.now()){
  const token=payload+'.'+signChallenge(payload,secret);
  return {token,message:messageFor(JSON.parse(Buffer.from(payload,'base64url').toString('utf8')))};
 }
-function messageFor(x){return 'CyberCity Genesis Whitelist\nWallet: '+x.wallet+'\nDomain: '+x.origin+'\nCampaign: '+x.campaign+'\nSocial participation is optional and is not required for this registration.\nThis is a free whitelist registration; no transaction or token approval.\nNonce: '+x.nonce+'\nExpires: '+new Date(x.exp).toISOString();}
+function messageFor(x){return 'CyberCity Genesis Whitelist\nWallet: '+x.wallet+'\nDomain: '+x.origin+'\nCampaign: '+x.campaign+'\nTelegram membership is required for whitelist registration; Discord and X are optional.\nThis is a free whitelist registration; no transaction or token approval.\nNonce: '+x.nonce+'\nExpires: '+new Date(x.exp).toISOString();}
 function validate({wallet,token,signature},origin,secret,now=Date.now()){
  const p=walletKey(wallet);
  if(!ORIGINS.has(origin)||typeof token!=='string'||token.length>1200||typeof signature!=='string'||!/^[A-Za-z0-9_-]{86}$/.test(signature))throw Error('proof');
@@ -52,17 +52,17 @@ async function db(c,method,rows){
 async function handler(req,res){
  res.setHeader('Cache-Control','no-store');
  let c;try{c=config()}catch{return res.status(req.method==='GET'?200:503).json({enabled:false,error:'unavailable'})}
- if(req.method==='GET'){try{return res.status(200).json({enabled:true,count:await db(c,'HEAD')})}catch{return res.status(503).json({enabled:false,error:'unavailable'})}}
+ if(req.method==='GET'){try{return res.status(200).json({enabled:true,telegramReady:!!telegram.settings(),count:await db(c,'HEAD')})}catch{return res.status(503).json({enabled:false,error:'unavailable'})}}
  if(req.method!=='POST'){res.setHeader('Allow','GET, POST');return res.status(405).json({error:'method'})}
  const origin=req.headers.origin;if(!ORIGINS.has(origin))return res.status(403).json({error:'origin'});
  let body=req.body;
  try{if(typeof body==='string')body=JSON.parse(body);if(!body||typeof body!=='object'||JSON.stringify(body).length>4096)throw Error('body');
- if(body.action==='telegram_status'){const verified=await telegram.status(c,body.code);return res.status(200).json({verified});}
+ if(body.action==='telegram_status'){const verified=await telegram.status(c,body.code,body.wallet,CAMPAIGN);return res.status(200).json({verified});}
  if(body.action==='challenge')return res.status(200).json(issue(body.wallet,origin,c.secret));
- if(body.action!=='register')throw Error('action');
+ if(!['register','telegram_begin'].includes(body.action))throw Error('action');
  }catch{return res.status(400).json({error:'invalid_request'})}
  let row;try{row=validate(body,origin,c.secret)}catch{return res.status(400).json({error:'invalid_proof'})}
- try{const inserted=await db(c,'POST',row);let optionalTelegram=null;try{optionalTelegram=await telegram.begin(c,row)}catch{/* optional service must not affect signup */}return res.status(200).json({ok:true,alreadyRegistered:!inserted,network:'devnet',wallet:row.wallet,optionalTelegram})}catch{return res.status(503).json({error:'unavailable'})}
+ try{if(!telegram.settings())return res.status(503).json({error:'telegram_unavailable'});if(body.action==='telegram_begin'){const verification=await telegram.begin(c,row);return res.status(200).json(verification)}if(!await telegram.status(c,body.telegramCode,row.wallet,row.campaign))return res.status(403).json({error:'telegram_required'});row.telegram_declared=true;const inserted=await db(c,'POST',row);return res.status(200).json({ok:true,alreadyRegistered:!inserted,network:'devnet',wallet:row.wallet})}catch{return res.status(503).json({error:'unavailable'})}
 }
 module.exports=handler;
 module.exports._test={issue,validate,CAMPAIGN};

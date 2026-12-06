@@ -9,7 +9,7 @@ const wallet=new PublicKey(publicKey.export({format:'der',type:'spki'}).subarray
 const now=Date.now(), tasks=['discord','telegram','x'];
 const c=issue(wallet,origin,secret,now);
 const data={wallet,token:c.token,tasks,signature:sign(null,Buffer.from(c.message),privateKey).toString('base64url')};
-test('wallet proof binds to campaign without social requirements',()=>{assert.equal(validate(data,origin,secret,now).campaign,CAMPAIGN);assert.equal(validate(data,origin,secret,now).wallet,wallet)});
+test('wallet proof binds to campaign before membership check',()=>{assert.equal(validate(data,origin,secret,now).campaign,CAMPAIGN);assert.equal(validate(data,origin,secret,now).wallet,wallet)});
 test('reject altered signature, expired challenge, different domain and secret',()=>{
  for(const bad of [{...data,signature:Buffer.alloc(64).toString('base64url')},{...data,token:data.token+'x'}])assert.throws(()=>validate(bad,origin,secret,now));
  assert.throws(()=>validate(data,origin,secret,now+300001));
@@ -18,9 +18,11 @@ test('reject altered signature, expired challenge, different domain and secret',
 });
 
 const tg=require('../lib/whitelist-telegram.js');
-test('social participation optional and membership statuses are genuine',()=>{assert.equal(validate({...data,tasks:[]},origin,secret,now).telegram_declared,false);for(const status of ['creator','administrator','member'])assert.equal(tg.isMember({status}),true);for(const status of ['left','kicked','restricted'])assert.equal(tg.isMember({status}),false);assert.equal(tg.isMember({status:'restricted',is_member:true}),true);assert.equal(tg.authorized('secret','secret'),true);assert.equal(tg.authorized('wrong','secret'),false)});
+test('wallet proof alone does not assert Telegram membership; membership statuses are genuine',()=>{assert.equal(validate({...data,tasks:[]},origin,secret,now).telegram_declared,false);for(const status of ['creator','administrator','member'])assert.equal(tg.isMember({status}),true);for(const status of ['left','kicked','restricted'])assert.equal(tg.isMember({status}),false);assert.equal(tg.isMember({status:'restricted',is_member:true}),true);assert.equal(tg.authorized('secret','secret'),true);assert.equal(tg.authorized('wrong','secret'),false)});
 
 const social=require('../lib/whitelist-social.js');
 test('Discord verification only accepts membership response',async()=>{const c={provider:'discord',target:'123'};assert.equal(await social.check(c,'token',async()=>({ok:true,data:{user:{id:'1'},pending:false}})),'verified');assert.equal(await social.check(c,'token',async()=>({status:404,data:{code:10007}})),'not_member');assert.equal(await social.check(c,'token',async()=>({status:429})),'unknown')});
 test('X verifies matching ID, and partial pagination is unknown',async()=>{const c={provider:'x',target:'123'};const me={ok:true,data:{data:{id:'456'}}};let n=0;assert.equal(await social.check(c,'token',async()=>n++===0?me:{ok:true,data:{data:[{id:'123'}],meta:{}}}),'verified');n=0;assert.equal(await social.check(c,'token',async()=>n++===0?me:{ok:true,data:{data:[],meta:{next_token:'next'}}}),'unknown')});
 test('OAuth state bound to short-lived cookie and trusted origin',()=>{const c={provider:'x',client:'client',secret:'secret',target:'123'};const f=social.authorize(c,social.ORIGIN);const state=new URL(f.url).searchParams.get('state');const req={headers:{cookie:f.cookie.split(';')[0]}};assert.equal(social.readFlow(req,'x',state).origin,social.ORIGIN);assert.throws(()=>social.readFlow(req,'x','bad'));assert.throws(()=>social.authorize(c,'https://invalid.example'))});
+
+test('missing or malformed Telegram proof is not verified',async()=>{assert.equal(await tg.status({},undefined,wallet,CAMPAIGN),false);assert.equal(await tg.status({},'a'.repeat(32),'invalid',CAMPAIGN),false)});
