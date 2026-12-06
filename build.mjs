@@ -3,7 +3,7 @@ import { polyfillNode } from 'esbuild-plugin-polyfill-node';
 import { createHash } from 'node:crypto';
 import { mkdir, cp, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-for (const file of ['vehicles-3d.js','cyberpunks.js','app.js','chain.js','chain-config.js','multiplayer.js']) execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
+for (const file of ['vehicles-3d.js','cyberpunks.js','app.js','chain.js','chain-config.js','multiplayer.js','creator-deploy.js','creator-reserve.js','creators.js']) execFileSync(process.execPath,['--check',file],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/multiplayer-identity.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/traffic-performance.mjs'],{stdio:'inherit'});
 execFileSync(process.execPath,['tests/login-wallets.mjs'],{stdio:'inherit'});
