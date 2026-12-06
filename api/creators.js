@@ -1,10 +1,10 @@
 const cmod=require('../lib/creators.js');
 module.exports=async function(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');const c=cmod.config();
- const fail=(status,error)=>res.status(status).json({error});const enabled=!!(c?.enabled&&c.youtubeKey&&c.admins.length);
+ const fail=(status,error)=>res.status(status).json({error});const enabled=!!(c?.enabled&&c.admins.length);
  if(req.method==='GET'){
   let s=null;try{s=cmod.session(c,req)}catch{}
-  const result={enabled,adminReady:!!c?.admins.length,aiReady:!!(c?.aiKey&&c?.aiModel),paymentsEnabled:false,wallet:s?.wallet||null,affiliate:s?cmod.affiliateLink(s.wallet):null,youtubeReady:!!c?.youtubeKey,admin:!!(s&&c.admins.includes(s.wallet)),submission:null};
+  const result={enabled,adminReady:!!c?.admins.length,reviewMode:'administrator',paymentsEnabled:false,wallet:s?.wallet||null,affiliate:s?cmod.affiliateLink(s.wallet):null,admin:!!(s&&c.admins.includes(s.wallet)),submission:null};
   try{if(s){const rows=await cmod.db(c,'GET','?wallet=eq.'+s.wallet+'&select='+cmod.fields);result.submission=rows[0]||null}}catch{return fail(503,'database')}
   return res.status(200).json(result)
  }
@@ -21,8 +21,7 @@ module.exports=async function(req,res){
   if(b.action==='admin_list')return res.json({rows:await cmod.db(c,'GET','?select='+cmod.fields+'&order=created_at.desc&limit=100')});
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(b.id||''))return fail(400,'id');
   const q='?id=eq.'+b.id+'&status=eq.pending';
-  if(b.action==='ai_review'){const rows=await cmod.db(c,'GET',q+'&select=id,transcript,ai_consent,ai_review');if(rows.length!==1)return fail(409,'not_pending');if(rows[0].ai_review)return res.json({review:rows[0].ai_review});const review=await cmod.reviewAI(c,rows[0]);await cmod.db(c,'PATCH',q+'&ai_review=is.null',{ai_review:review});return res.json({review})}
-  if(b.action==='decision'){if(!['approved','rejected'].includes(b.status)||typeof b.note!=='string'||!b.note.trim()||b.note.length>2000||b.watched!==true)return fail(400,'review_required');let verified={};if(b.status==='approved'){if(!c.youtubeKey)return fail(503,'youtube_unavailable');const pending=await cmod.db(c,'GET',q+'&select=wallet,channel_id,video_id');if(pending.length!==1)return fail(409,'not_pending');verified=await cmod.verifyVideo(c,pending[0].wallet,pending[0].video_id);if(verified.channel_id!==pending[0].channel_id)return fail(409,'ownership')}const rows=await cmod.db(c,'PATCH',q+'&select='+cmod.fields,{...verified,status:b.status,review_note:b.note.trim(),reviewer_wallet:s.wallet,reviewed_at:new Date().toISOString()});if(rows.length!==1)return fail(409,'not_pending');return res.json({submission:rows[0]})}
+  if(b.action==='decision'){if(!['approved','rejected'].includes(b.status)||typeof b.note!=='string'||!b.note.trim()||b.note.length>2000)return fail(400,'review_required');let verified={};if(b.status==='approved'){const pending=await cmod.db(c,'GET',q+'&select=wallet,channel_id,video_id');if(pending.length!==1)return fail(409,'not_pending');verified=cmod.reviewEvidence(pending[0].wallet,b);if(pending[0].channel_id&&verified.channel_id!==pending[0].channel_id)return fail(409,'ownership')}const rows=await cmod.db(c,'PATCH',q+'&select='+cmod.fields,{...verified,status:b.status,review_note:b.note.trim(),reviewer_wallet:s.wallet,reviewed_at:new Date().toISOString()});if(rows.length!==1)return fail(409,'not_pending');return res.json({submission:rows[0]})}
   return fail(400,'action');
- }catch(e){const allowed=['wallet','proof','signature','expired','video_url','subscribers','ownership','video_requirements','declarations','transcript_consent','duplicate','affiliate_missing','youtube_unavailable','ai_unavailable','provider','database'];return fail(400,allowed.includes(e.message)?e.message:'request_failed')}
+ }catch(e){const allowed=['wallet','proof','signature','expired','video_url','subscribers','ownership','video_requirements','declarations','duplicate','affiliate_missing','review_required','channel_id','database'];return fail(400,allowed.includes(e.message)?e.message:'request_failed')}
 };

@@ -1,0 +1,3 @@
+alter table public.cybercity_creator_submissions alter column channel_id drop not null, alter column subscriber_count drop not null, alter column duration_seconds drop not null;
+alter table public.cybercity_creator_submissions add column if not exists verified_requirements boolean not null default false;
+alter table public.cybercity_creator_submissions add constraint creator_approved_verified check(status <> 'approved' or (verified_requirements is true and channel_id is not null and subscriber_count is not null and duration_seconds is not null and reviewer_wallet is not null and reviewed_at is not null)) not valid;
