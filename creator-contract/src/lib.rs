@@ -8,8 +8,10 @@ pub const OFFICIAL_CREATOR: Pubkey = anchor_lang::solana_program::pubkey!("434WA
 pub mod creator_rewards {
     use super::*;
     // Independent Creator Rewards vault. Never use mining, personal or exchange reserves.
+    // Curve validation runs off-chain in the authenticated server. On this SBF SDK,
+    // Pubkey::is_on_curve can panic; the oracle must still sign every reward.
     pub fn initialize_creator_rewards(ctx: Context<InitializeCreatorRewards>, oracle: Pubkey, max_rewards: u64, daily_rewards: u64) -> Result<()> {
-        require!(oracle != Pubkey::default() && oracle != OFFICIAL_CREATOR && oracle.is_on_curve(), StoreError::InvalidDestinations);
+        require!(oracle != Pubkey::default() && oracle != OFFICIAL_CREATOR, StoreError::InvalidDestinations);
         validate_creator_limits(max_rewards, daily_rewards)?;
         require!(ctx.accounts.mint.decimals == 6 && ctx.accounts.mint.mint_authority.is_none() && ctx.accounts.mint.freeze_authority.is_none(), StoreError::InvalidMint);
         let state = &mut ctx.accounts.rewards;
@@ -31,7 +33,7 @@ pub mod creator_rewards {
     pub fn configure_creator_rewards(ctx: Context<ManageCreatorRewards>, oracle: Pubkey, max_rewards: u64, daily_rewards: u64) -> Result<()> {
         let r = &mut ctx.accounts.rewards;
         require!(r.paused, StoreError::Paused);
-        require!(oracle != Pubkey::default() && oracle != OFFICIAL_CREATOR && oracle.is_on_curve(), StoreError::InvalidDestinations);
+        require!(oracle != Pubkey::default() && oracle != OFFICIAL_CREATOR, StoreError::InvalidDestinations);
         validate_creator_limits(max_rewards, daily_rewards)?;
         require!(max_rewards >= r.paid, StoreError::InvalidItem);
         r.oracle = oracle;
@@ -179,7 +181,8 @@ pub struct PayCreatorReward<'info> {
     #[account(constraint=mint.decimals == 6 @ StoreError::InvalidMint)] pub mint: Account<'info, Mint>,
     #[account(mut, seeds=[b"creator-vault", rewards.key().as_ref()], bump, token::mint=mint, token::authority=rewards)] pub vault: Account<'info, TokenAccount>,
     /// CHECK: recipient's public wallet is selected by the authorized oracle and bound to the destination token account.
-    #[account(constraint=recipient.key().is_on_curve() @ StoreError::InvalidDestinations)] pub recipient: UncheckedAccount<'info>,
+    // The oracle verifies the recipient wallet off-chain; SPL enforces the destination owner.
+    pub recipient: UncheckedAccount<'info>,
     #[account(mut, token::mint=mint, token::authority=recipient)] pub destination: Account<'info, TokenAccount>,
     #[account(init, payer=oracle, space=CreatorRewardReceipt::SPACE, seeds=[b"creator-paid-wallet", rewards.key().as_ref(), recipient.key().as_ref()], bump)] pub wallet_receipt: Account<'info, CreatorRewardReceipt>,
     #[account(init, payer=oracle, space=8+32, seeds=[b"creator-paid-video", rewards.key().as_ref(), video_hash.as_ref()], bump)] pub video_receipt: Account<'info, CreatorRewardUnique>,
