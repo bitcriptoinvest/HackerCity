@@ -1,6 +1,11 @@
 name: Creator Rewards standalone Devnet build
 on:
   workflow_dispatch:
+    inputs:
+      program_id:
+        description: 'Public program ID generated in Creator Rewards (no secret key)'
+        required: true
+        type: string
   push:
     paths:
       - 'creator-contract/**'
@@ -22,7 +27,29 @@ jobs:
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - name: Install standalone SBF compiler
         run: cargo install cargo-build-sbf --version 4.2.0 --locked --force
-      - name: Compile independent program (placeholder ID; do not deploy)
+      - name: Bind deployment public key for manual build
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CREATOR_PROGRAM_ID: ${{ inputs.program_id }}
+        run: |
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          key=os.environ['CREATOR_PROGRAM_ID']
+          alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+          assert re.fullmatch(r'[1-9A-HJ-NP-Za-km-z]{32,44}',key)
+          value=0
+          for char in key: value=value*58+alphabet.index(char)
+          size=(value.bit_length()+7)//8+len(key)-len(key.lstrip('1'))
+          assert size==32
+          assert key not in ('ChSmDWij1Ak42YQ7tXfqvu57zUapDAdmj4fcX1bg9ytH','7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP')
+          p=Path('src/lib.rs')
+          s,n=re.subn(r'declare_id!\("[1-9A-HJ-NP-Za-km-z]{32,44}"\);',f'declare_id!("{key}");',p.read_text())
+          assert n==1
+          p.write_text(s)
+          print('Creator Rewards program:',key)
+          PY
+      - name: Compile independent program
         run: cargo build-sbf --arch v3 --tools-version v1.57 --manifest-path Cargo.toml
       - name: Verify SBPFv3 ELF and checksum
         run: |
@@ -33,6 +60,6 @@ jobs:
         run: cargo test
       - uses: actions/upload-artifact@v4
         with:
-          name: creator-rewards-devnet-build-test-only
+          name: creator-rewards-devnet-${{ github.event_name == 'workflow_dispatch' && inputs.program_id || 'build-test-only' }}
           path: creator-contract/target/deploy/creator_rewards.so
           if-no-files-found: error
