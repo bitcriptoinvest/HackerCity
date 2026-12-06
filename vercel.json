@@ -5,6 +5,10 @@
   "installCommand": "npm install --no-audit --no-fund",
   "rewrites": [
     {
+      "source": "/creators",
+      "destination": "/creators.html"
+    },
+    {
       "source": "/whitelist",
       "destination": "/whitelist.html"
     },
