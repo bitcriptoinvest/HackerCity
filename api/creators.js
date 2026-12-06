@@ -34,6 +34,7 @@ module.exports=async function(req,res){
  res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');const c=cmod.config();
  const fail=(status,error)=>res.status(status).json({error});const aiReady=!!videoReview.config();const autoApprove=process.env.CREATOR_AUTO_APPROVE==='true';const enabled=!!(c?.enabled&&c.youtubeKey&&c.admins.length&&aiReady);
  if(req.method==='GET'){
+  if(req.query?.reserve_status==='1')return res.status(200).json(await settlement.status());
   let s=null;try{s=cmod.session(c,req)}catch{}
   const result={enabled,adminReady:!!c?.admins.length,reviewMode:autoApprove?'automatic_audio':'audio_review_validation',aiReady,autoApprove,youtubeReady:!!c?.youtubeKey,paymentsEnabled:false,wallet:s?.wallet||null,affiliate:s?cmod.affiliateLink(s.wallet):null,admin:!!(s&&c.admins.includes(s.wallet)),submission:null};
   try{if(s){const rows=await cmod.db(c,'GET','?wallet=eq.'+s.wallet+'&select='+cmod.fields);result.submission=rows[0]||null}}catch{return fail(503,'database')}
@@ -46,7 +47,7 @@ module.exports=async function(req,res){
   if(b.action==='login'){const s=cmod.authenticate(c,b);res.setHeader('Set-Cookie',[cmod.cookie('session',cmod.seal(c,s),1800),cmod.cookie('youtube','',0),cmod.cookie('flow','',0)]);return res.json({wallet:s.wallet})}
   if(b.action==='logout'){res.setHeader('Set-Cookie',['session','youtube','flow'].map(x=>cmod.cookie(x,'',0)));return res.json({ok:true})}
   let s;try{s=cmod.session(c,req)}catch{return fail(401,'session_expired')}
-  if(b.action==='submit'){if(!enabled)return fail(503,'disabled');const submission=await cmod.submit(c,s,b);const result=await evaluatePending(c,submission.id,autoApprove).catch(()=>null);const accepted=result?.submission||submission;let payment=null;const pc=settlement.config();if(accepted.status==='approved'&&pc?.enabled){try{payment=await settlement.pay(pc,accepted)}catch(e){console.warn('creator settlement pending',String(e.message).slice(0,60))}}return res.json({submission:accepted,payment})}
+  if(b.action==='submit'){if(!enabled)return fail(503,'disabled');const submission=await cmod.submit(c,s,b);const result=await evaluatePending(c,submission.id,autoApprove).catch(()=>null);const accepted=result?.submission||submission;let payment=null;const pc=accepted.status==='approved'?await settlement.resolveConfig().catch(()=>null):null;if(accepted.status==='approved'&&pc?.enabled){try{payment=await settlement.pay(pc,accepted)}catch(e){console.warn('creator settlement pending',String(e.message).slice(0,60))}}return res.json({submission:accepted,payment})}
   if(b.action==='withdraw'){const rows=await cmod.db(c,'DELETE','?wallet=eq.'+s.wallet+'&status=in.(pending,rejected)&select=id');return res.json({removed:rows.length>0})}
   if(!c.admins.includes(s.wallet))return fail(403,'admin');
   if(b.action==='deployment_config'){const p=settlement.config(),digest=process.env.CREATOR_REWARDS_ELF_SHA256||'';return res.json({program:p?.program.toBase58()||'5wvkFxniw8SGspRDzfgU2V691YkqYav6NbZYX6eDuRNJ',sha256:/^[a-f0-9]{64}$/.test(digest)?digest:null,network:'devnet'})}
@@ -54,7 +55,7 @@ module.exports=async function(req,res){
   if(b.action==='admin_list')return res.json({rows:await cmod.db(c,'GET','?select='+cmod.fields+',ai_review&order=created_at.desc&limit=100')});
   if(b.action==='audio_test'){if(!aiReady)return fail(503,'ai_unavailable');const report=await videoReview.evaluate(videoReview.config(),'9hE5-98ZeCg',864000);return res.json({report})}
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(b.id||''))return fail(400,'id');
-  if(b.action==='pay_approved'){const rows=await cmod.db(c,'GET','?id=eq.'+b.id+'&status=eq.approved&select='+cmod.fields);if(rows.length!==1)return fail(409,'not_pending');return res.json({payment:await settlement.pay(settlement.config(),rows[0])})}
+  if(b.action==='pay_approved'){const rows=await cmod.db(c,'GET','?id=eq.'+b.id+'&status=eq.approved&select='+cmod.fields);if(rows.length!==1)return fail(409,'not_pending');return res.json({payment:await settlement.pay(await settlement.resolveConfig(),rows[0])})}
   const q='?id=eq.'+b.id+'&status=eq.pending';
   if(b.action==='audio_review')return res.json(await evaluatePending(c,b.id,autoApprove));
   if(b.action==='decision'){if(!['approved','rejected'].includes(b.status)||typeof b.note!=='string'||!b.note.trim()||b.note.length>2000)return fail(400,'review_required');let verified={};if(b.status==='approved'){const pending=await cmod.db(c,'GET',q+'&select=wallet,channel_id,video_id');if(pending.length!==1)return fail(409,'not_pending');cmod.contentReview(b);verified={...await cmod.verifyVideo(c,pending[0].wallet,pending[0].video_id),verified_requirements:true};if(pending[0].channel_id&&verified.channel_id!==pending[0].channel_id)return fail(409,'ownership')}const rows=await cmod.db(c,'PATCH',q+'&select='+cmod.fields,{...verified,status:b.status,review_note:b.note.trim(),reviewer_wallet:s.wallet,reviewed_at:new Date().toISOString()});if(rows.length!==1)return fail(409,'not_pending');return res.json({submission:rows[0]})}
