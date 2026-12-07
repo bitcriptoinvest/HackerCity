@@ -9,10 +9,13 @@ class Message{constructor(opts){this.opts=opts;}compileToV0Message(){return {for
 class Versioned{constructor(message){this.message=message;}}
 const ctx=vm.createContext({HC_LOGIN_SOLFLARE_PRIORITY_MICRO:1000,walletProvider:()=>null,hcWalletKind:p=>p.kind,hcWalletAssert:(p,o)=>assert.equal(o,owner),boxDeadline:p=>p,solanaWeb3:{Transaction:Legacy,TransactionMessage:Message,VersionedTransaction:Versioned,ComputeBudgetProgram:{setComputeUnitLimit:o=>o,setComputeUnitPrice:o=>o}}});
 vm.runInContext(helpers,ctx);
-const c={owner,r:{getLatestBlockhash:async()=>({blockhash:'test',lastValidBlockHeight:1})}};
+let blockCommitment=null,blockCheck=null;
+const c={owner,r:{getLatestBlockhash:async commitment=>{blockCommitment=commitment;return {blockhash:'test',lastValidBlockHeight:1};},isBlockhashValid:async(hash,options)=>{blockCheck=[hash,options.commitment];return {value:true};}}};
 for(const [kind,format] of [['brave','v0'],['phantom','legacy'],['solflare','v0']]){
  const result=await ctx.loginTransaction(c,{ixs:[{test:'register'}]},{kind});
  assert.equal(result.format,format);assert.equal(result.message.format,format);
+ assert.equal(blockCommitment,kind==='solflare'?'finalized':'confirmed');
+ if(kind==='solflare')assert.deepEqual(blockCheck,['test','finalized']);
  const instructions=format==='v0'?result.message.instructions:result.tx.ixs;
  assert.equal(instructions[1].microLamports,kind==='solflare'?1000:0);
  const bytes=new Uint8Array(64);bytes[63]=1;
@@ -21,6 +24,7 @@ for(const [kind,format] of [['brave','v0'],['phantom','legacy'],['solflare','v0'
 }
 assert.throws(()=>ctx.loginSignatureId({signatures:[new Uint8Array(64)]}));
 assert.throws(()=>ctx.loginSignatureId({signature:new Uint8Array(2),serializeMessage(){}}));
+await assert.rejects(ctx.loginTransaction({owner,r:{...c.r,isBlockhashValid:async()=>({value:false})}},{ixs:[]},{kind:'solflare'}),/bloco finalizado da Devnet/);
 console.log('Login wallet format and signature tests passed (Brave, Phantom, Solflare).');
 
 const preflight=source.slice(source.indexOf('async function loginRead('),source.indexOf('async function loginPlan('));

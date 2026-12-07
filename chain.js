@@ -2014,7 +2014,14 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  }
  async function loginTransaction(c,plan,provider=walletProvider()){
   hcWalletAssert(provider,c.owner);
-  const latest=await boxDeadline(c.r.getLatestBlockhash('confirmed'),15000,'A rede está indisponível.');
+  // Solflare's network classifier can misidentify a very new Devnet blockhash.
+  // Use a recent finalized block instead, only for Solflare registration.
+  const solflare=hcWalletKind(provider)==='solflare';
+  const latest=await boxDeadline(c.r.getLatestBlockhash(solflare?'finalized':'confirmed'),15000,'A rede está indisponível.');
+  if(solflare){
+   const valid=await boxDeadline(c.r.isBlockhashValid(latest.blockhash,{commitment:'finalized'}),15000,'Não foi possível verificar o bloco na Devnet.');
+   if(valid?.value!==true)throw Error('O bloco finalizado da Devnet não está válido. Nenhum envio realizado. Tente novamente.');
+  }
   const format=loginWalletFormat(hcWalletKind(provider));
   const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:hcWalletKind(provider)==='solflare'?HC_LOGIN_SOLFLARE_PRIORITY_MICRO:0}),...plan.ixs];
   const tx=format==='v0'?new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message()):new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
