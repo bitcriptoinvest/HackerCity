@@ -10,7 +10,8 @@
     "esbuild": "0.25.12",
     "esbuild-plugin-polyfill-node": "0.3.0",
     "sharp": "0.34.5",
-    "@solana/web3.js": "1.98.4"
+    "@solana/web3.js": "1.98.4",
+    "@wallet-standard/app": "1.1.1"
   },
   "engines": {
     "node": "22.x"

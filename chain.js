@@ -178,6 +178,22 @@ function hcSolflareLoginBudgetOnly(expected,signed){
   return equal(original.serialize(),updated.serialize())?{priorityFee}:'outros dados da transação foram alterados';
  }catch{return 'não foi possível verificar a alteração';}
 }
+// Use the registered wallet's chain-aware signing interface when available.
+// Keep the injected provider for older Solflare versions, never retry a failed
+// signing request automatically, and keep the signed-message checks below.
+async function hcSolflareSignDevnet(tx,owner,provider){
+ const chain='solana:devnet';
+ const registry=globalThis.CCWalletStandard;
+ const wallets=registry?.get?.()||[];
+ const wallet=wallets.find(w=>w.name==='Solflare'&&w.accounts?.some(a=>a.address===owner.toString()));
+ const feature=wallet?.features?.['solana:signTransaction'];
+ if(!feature||!feature.supportedTransactionVersions?.includes(0))return provider.signTransaction(tx);
+ const account=wallet.accounts.find(a=>a.address===owner.toString());
+ if(!account?.chains?.includes(chain)||!wallet.chains?.includes(chain))throw Error('A conta Solflare selecionada não anuncia suporte à Devnet no Wallet Standard. Nenhum envio realizado.');
+ const outputs=await feature.signTransaction({account,chain,transaction:Uint8Array.from(tx.serialize())});
+ if(!Array.isArray(outputs)||outputs.length!==1||!outputs[0]?.signedTransaction)throw Error('A Solflare não retornou uma transação assinada válida. Nenhum envio realizado.');
+ return solanaWeb3.VersionedTransaction.deserialize(Uint8Array.from(outputs[0].signedTransaction));
+}
 async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  hcWalletAssert(provider,owner);
  const legacy=typeof tx.serializeMessage==='function';
@@ -185,7 +201,8 @@ async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  if(!payer?.equals(pk(owner.toString())))throw Error('Pagador inválido.');
  const message=t=>legacy?t.serializeMessage():t.message.serialize();
  const expected=Uint8Array.from(message(tx));
- const signed=await boxDeadline(provider.signTransaction(tx),120000,'Assinatura não recebida da '+hcWalletLabel(provider)+'. Nenhum envio realizado nesta etapa.');
+ const useSolflareDevnet=options.solflareLoginPriority===true&&!legacy&&hcWalletKind(provider)==='solflare';
+ const signed=await boxDeadline(useSolflareDevnet?hcSolflareSignDevnet(tx,owner,provider):provider.signTransaction(tx),120000,'Assinatura não recebida da '+hcWalletLabel(provider)+'. Nenhum envio realizado nesta etapa.');
  hcWalletAssert(provider,owner);
  if(!signed||typeof signed.serialize!=='function')throw Error(hcWalletLabel(provider)+' não devolveu uma transação assinada; nenhum envio realizado.');
  const receivedLegacy=typeof signed.serializeMessage==='function';
