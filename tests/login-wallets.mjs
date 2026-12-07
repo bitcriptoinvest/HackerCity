@@ -64,7 +64,7 @@ function realTx(price=1000,units=1000000,dest=destination,lamports=1,hash=bh,ext
 }
 function providerFor(tx,kind='solflare'){return {kind,signTransaction:async()=>{tx.sign([kp]);return tx;}};}
 const allow={solflareLoginPriority:true};
-for(const [price,units] of [[0,1000000],[1000,1000000],[10000,1000000],[500,900000],[7000,1400000]]){
+for(const [price,units] of [[0,1000000],[1000,1000000],[10000,1000000],[10001,1000000],[100000,1000000],[1000000,1000000],[500,900000],[7000,1400000],[714285,1400000]]){
  const signed=realTx(price,units);
  assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(signed),allow),signed);
 }
@@ -72,7 +72,7 @@ const reordered=realTx(500,900000);
 [reordered.message.compiledInstructions[0],reordered.message.compiledInstructions[1]]=[reordered.message.compiledInstructions[1],reordered.message.compiledInstructions[0]];
 assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(reordered),allow),reordered);
 for(const bad of [
- realTx(10001),realTx(10000,1000001),realTx(500,0),realTx(500,1400001),realTx(500,1000000,web3.Keypair.generate().publicKey),
+ realTx(1000001),realTx(1000000,1000001),realTx(714286,1400000),realTx(500,0),realTx(500,1400001),realTx(500,1000000,web3.Keypair.generate().publicKey),
  realTx(500,1000000,destination,2),realTx(500,1000000,destination,1,web3.Keypair.generate().publicKey.toBase58()),
  realTx(500,1000000,destination,1,bh,[web3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:1})])
 ]){
@@ -80,7 +80,7 @@ for(const bad of [
 }
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500)),{}),/alterou a mensagem/);
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500),'brave'),allow),/alterou a mensagem/);
-await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(10001)),allow),/taxa de prioridade acima/);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(1000001)),allow),/0,001000001 SOL solicitados; máximo 0,001000000 SOL de teste/);
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500,1400001)),allow),/limite computacional inválido/);
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500,1000000,destination,2)),allow),/outros dados da transação/);
 console.log('Solflare onboarding: bounded price and compute limit changes passed; rejects fee cap violations, invalid limits, changed recipients, instructions, blockhash and duplicate budget instructions.');
