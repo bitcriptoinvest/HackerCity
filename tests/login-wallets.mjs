@@ -7,12 +7,14 @@ const owner={toString:()=> 'owner'};
 class Legacy{constructor(opts){this.opts=opts;}add(...ixs){this.ixs=ixs;return this;}compileMessage(){return {format:'legacy'};}}
 class Message{constructor(opts){this.opts=opts;}compileToV0Message(){return {format:'v0',instructions:this.opts.instructions};}}
 class Versioned{constructor(message){this.message=message;}}
-const ctx=vm.createContext({walletProvider:()=>null,hcWalletKind:p=>p.kind,hcWalletAssert:(p,o)=>assert.equal(o,owner),boxDeadline:p=>p,solanaWeb3:{Transaction:Legacy,TransactionMessage:Message,VersionedTransaction:Versioned,ComputeBudgetProgram:{setComputeUnitLimit:o=>o,setComputeUnitPrice:o=>o}}});
+const ctx=vm.createContext({HC_LOGIN_SOLFLARE_PRIORITY_MICRO:1000,walletProvider:()=>null,hcWalletKind:p=>p.kind,hcWalletAssert:(p,o)=>assert.equal(o,owner),boxDeadline:p=>p,solanaWeb3:{Transaction:Legacy,TransactionMessage:Message,VersionedTransaction:Versioned,ComputeBudgetProgram:{setComputeUnitLimit:o=>o,setComputeUnitPrice:o=>o}}});
 vm.runInContext(helpers,ctx);
 const c={owner,r:{getLatestBlockhash:async()=>({blockhash:'test',lastValidBlockHeight:1})}};
 for(const [kind,format] of [['brave','v0'],['phantom','legacy'],['solflare','v0']]){
  const result=await ctx.loginTransaction(c,{ixs:[{test:'register'}]},{kind});
  assert.equal(result.format,format);assert.equal(result.message.format,format);
+ const instructions=format==='v0'?result.message.instructions:result.tx.ixs;
+ assert.equal(instructions[1].microLamports,kind==='solflare'?1000:0);
  const bytes=new Uint8Array(64);bytes[63]=1;
  const signed=format==='v0'?{signatures:[bytes]}:{serializeMessage(){},signature:bytes};
  assert.equal(ctx.loginSignatureId(signed),'1'.repeat(63)+'2');
@@ -49,3 +51,30 @@ await assert.rejects(sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>mk
 await assert.rejects(sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>({serializeMessage:()=>msg,serialize(){}})}),/alterou o formato/);
 await assert.rejects(sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>mk(msg,[new Uint8Array(64)])}),/Assinatura incompleta/);
 console.log('Versioned signing integrity tests passed');
+
+import * as web3 from '@solana/web3.js';
+const policySource=source.slice(source.indexOf('const HC_LOGIN_SOLFLARE_PRIORITY_MICRO='),source.indexOf('async function send('));
+const kp=web3.Keypair.generate(),destination=web3.Keypair.generate().publicKey;
+const bh=web3.Keypair.generate().publicKey.toBase58();
+const ctxReal=vm.createContext({walletProvider:()=>null,hcWalletAssert:()=>{},hcWalletKind:p=>p.kind,pk:x=>new web3.PublicKey(x),boxDeadline:p=>p,hcWalletLabel:()=> 'Solflare Wallet',equal:(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]),solanaWeb3:web3});
+vm.runInContext(policySource,ctxReal);
+function realTx(price=1000,units=1000000,dest=destination,lamports=1,hash=bh,extra=[]){
+ const instructions=[web3.ComputeBudgetProgram.setComputeUnitLimit({units}),web3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:price}),web3.SystemProgram.transfer({fromPubkey:kp.publicKey,toPubkey:dest,lamports}),...extra];
+ return new web3.VersionedTransaction(new web3.TransactionMessage({payerKey:kp.publicKey,recentBlockhash:hash,instructions}).compileToV0Message());
+}
+function providerFor(tx,kind='solflare'){return {kind,signTransaction:async()=>{tx.sign([kp]);return tx;}};}
+const allow={solflareLoginPriority:true};
+for(const price of [0,1000,10000]){
+ const signed=realTx(price);
+ assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(signed),allow),signed);
+}
+for(const bad of [
+ realTx(10001),realTx(500,900000),realTx(500,1000000,web3.Keypair.generate().publicKey),
+ realTx(500,1000000,destination,2),realTx(500,1000000,destination,1,web3.Keypair.generate().publicKey.toBase58()),
+ realTx(500,1000000,destination,1,bh,[web3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:1})])
+]){
+ await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(bad),allow),/alterou a mensagem/);
+}
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500)),{}),/alterou a mensagem/);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500),'brave'),allow),/alterou a mensagem/);
+console.log('Solflare onboarding: real v0 message tests passed for capped fee-only changes; rejects changed instruction, recipient, units, blockhash and additional instructions.');
