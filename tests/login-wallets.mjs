@@ -149,9 +149,12 @@ assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(reorde
 const changedPermission=realTx(500,900000);
 changedPermission.message.header.numReadonlyUnsignedAccounts--;
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(changedPermission),allow),/outros dados da transação/);
-const changedPayer=realTx(500,900000);
+const alternatePayer=web3.Keypair.generate();
+const changedPayer=realTx(500,900000,alternatePayer.publicKey);
 permuteStaticKeys(changedPayer,0,1);
-await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(changedPayer),allow),/outros dados da transação/);
+changedPayer.sign([alternatePayer]);
+await assert.rejects(ctxReal.hcSignWallet(realTx(1000,1000000,alternatePayer.publicKey),kp.publicKey,{kind:'solflare',signTransaction:async()=>changedPayer},allow),/outros dados da transação/);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(changedPayer),allow),/SF-ASSINATURA/);
 const extraKey=realTx(500,900000);
 extraKey.message.staticAccountKeys.push(web3.Keypair.generate().publicKey);
 extraKey.message.header.numReadonlyUnsignedAccounts++;
