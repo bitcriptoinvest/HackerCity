@@ -2458,7 +2458,7 @@ setInterval(()=>{if(!document.hidden&&ccTeamDock.open)ccTeamRender();},1000);
 
 
 const characterAdminPanel=data.admin[1];
-data.admin[1]=()=>characterAdminPanel()+(isCreator()?'<section class="hc-menu-card"><h2>CyberPunks · lote inicial</h2><p>1.200 identidades exclusivas. Personagens anteriores são preservados.</p><button class="action" data-character-registry="init">INICIALIZAR REGISTRO</button><button class="action" data-character-registry="read">Consultar estoque</button><p id="characterRegistryStatus" role="status">Inicialize uma vez após o upgrade.</p></section>':'');
+data.admin[1]=()=>characterAdminPanel()+(isCreator()?'<section class="hc-menu-card"><h2>CyberPunks · lote inicial</h2><p>1.200 identidades exclusivas. Personagens anteriores são preservados.</p><button class="action" data-character-registry="init">INICIALIZAR REGISTRO</button><button class="action" data-character-registry="read">Consultar estoque</button><button class="action" data-character-registry="creator-epics">RESERVAR 40 ÉPICOS PARA CREATOR REWARDS</button><p id="characterRegistryStatus" role="status">Inicialize uma vez após o upgrade.</p></section>':'');
 body.addEventListener('click',async e=>{
  const b=e.target.closest('[data-character-registry]');if(!b||busy)return;
  const out=document.getElementById('characterRegistryStatus');if(!out)return;
@@ -2470,6 +2470,16 @@ body.addEventListener('click',async e=>{
    if(!confirm('Inicializar o registro global dos 1.200 CyberPunks? Custo de rede e aluguel em SOL Devnet.'))return;
    await dexTx(c,[await dexIx(c,'initialize_character_registry',[meta(c.owner,true,true),meta(c.config),meta(characterRegistryKey(c),false,true),meta(sys())])]);
    stock=await characterRegistryRead(c);
+  }
+  if(b.dataset.characterRegistry==='creator-epics'){
+   if(!stock)throw Error('Inicialize o registro global primeiro.');
+   const pool=dexP(c,enc('creator-epic-pool-v1'),c.config.toBytes());
+   const existing=await c.r.getAccountInfo(pool,'finalized');
+   if(existing){if(!existing.owner.equals(c.program||pk('7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP'))||existing.data.length!==89)throw Error('Reserva épica inválida.');out.textContent='Reserva épica já inicializada: '+(40-existing.data[88])+' disponíveis.';return;}
+   if(!confirm('Reservar 40 CyberPunks épicos exclusivos para os criadores? Serão retirados do estoque de caixas, sem custo em CC. Apenas aluguel da conta e taxa SOL Devnet.'))return;
+   await dexTx(c,[await dexIx(c,'initialize_creator_epic_pool',[meta(c.owner,true,true),meta(c.config),meta(characterRegistryKey(c),false,true),meta(pool,false,true),meta(sys())])]);
+   const p=await c.r.getAccountInfo(pool,'confirmed');if(!p||p.data.length!==89)throw Error('Reserva ainda não confirmada.');
+   out.textContent='40 CyberPunks épicos reservados para Creator Rewards.';return;
   }
   out.textContent=stock?'Disponíveis: '+stock.available+' · Reservados: '+stock.pending+' · Emitidos: '+stock.used:'Registro não inicializado. Faça o upgrade antes de inicializar.';
  }catch(e){out.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}

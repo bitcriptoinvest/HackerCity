@@ -397,6 +397,35 @@ pub mod hc_store {
         ctx.accounts.registry.pending=0;
         Ok(())
     }
+    // Devnet-only, one-time pool of 40 genuine catalog identities for paid creators.
+    // Mark them in the existing registry so normal box draws can never issue them.
+    pub fn initialize_creator_epic_pool(ctx:Context<InitializeCreatorEpicPool>)->Result<()> {
+        ctx.accounts.pool.ids=reserve_creator_epics(&mut ctx.accounts.registry)?;
+        ctx.accounts.pool.next=0;
+        Ok(())
+    }
+    // A genuine receipt from the independent Creator Rewards program is required.
+    // The recipient is immutable, even when a third party pays the account rent.
+    pub fn claim_creator_epic(ctx:Context<ClaimCreatorEpic>)->Result<()> {
+        require!(!ctx.accounts.config.paused,StoreError::Paused);
+        let wallet=ctx.accounts.recipient.key();
+        require_keys_neq!(wallet,OFFICIAL_CREATOR,StoreError::InvalidCreator);
+        let receipt=ctx.accounts.creator_receipt.to_account_info();
+        let data=receipt.try_borrow_data()?;
+        require!(data.len()==152 && data[..8]==[82,79,45,221,84,142,2,49] && data[8..40]==wallet.to_bytes() && data[144..152]==25_000_000_000u64.to_le_bytes(),StoreError::InvalidItem);
+        let pool=&mut ctx.accounts.pool;
+        require!(pool.next<40,StoreError::InsufficientReserve);
+        let id=pool.ids[pool.next as usize];
+        require!((851..=1050).contains(&id),StoreError::InvalidItem);
+        pool.next=pool.next.checked_add(1).ok_or(StoreError::Overflow)?;
+        let item=&mut ctx.accounts.item;
+        item.owner=wallet; item.kind=0; item.rarity=2; item.equipped=false;
+        let [hp,attack,defense,mana]=CHARACTER_STATS[id as usize-1];
+        let identity=&mut ctx.accounts.identity;
+        identity.item=item.key(); identity.id=id; identity.hp=hp; identity.attack=attack; identity.defense=defense; identity.mana=mana;
+        ctx.accounts.condition.remaining=ENERGY_MAX;
+        Ok(())
+    }
     pub fn reveal_character_orao(ctx:Context<RevealCharacterOrao>)->Result<()> {
         let receipt=&mut ctx.accounts.box_receipt;
         require!(!receipt.opened && receipt.kind==0,StoreError::InvalidItem);
@@ -2557,6 +2586,62 @@ pub struct RevealCharacterOrao<'info>{
     #[account(init,payer=owner,space=50,seeds=[b"character-identity-v1",item.key().as_ref()],bump)] pub identity:Account<'info,CharacterIdentity>,
 }
 
+pub const CREATOR_REWARD_PROGRAM:Pubkey=anchor_lang::solana_program::pubkey!("5wvkFxniw8SGspRDzfgU2V691YkqYav6NbZYX6eDuRNJ");
+#[account]
+pub struct CreatorEpicPool {pub ids:[u16;40],pub next:u8}
+#[derive(Accounts)]
+pub struct InitializeCreatorEpicPool<'info>{
+    #[account(mut,address=OFFICIAL_CREATOR)] pub admin:Signer<'info>,
+    #[account(has_one=admin,seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
+    #[account(mut,seeds=[b"character-registry-v1",config.key().as_ref()],bump)] pub registry:Box<Account<'info,CharacterRegistry>>,
+    #[account(init,payer=admin,space=89,seeds=[b"creator-epic-pool-v1",config.key().as_ref()],bump)] pub pool:Box<Account<'info,CreatorEpicPool>>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct ClaimCreatorEpic<'info>{
+    #[account(mut)] pub payer:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Box<Account<'info,Config>>,
+    #[account(mut,seeds=[b"creator-epic-pool-v1",config.key().as_ref()],bump)] pub pool:Box<Account<'info,CreatorEpicPool>>,
+    /// CHECK: recipient is bound to the canonical paid wallet receipt below.
+    pub recipient:UncheckedAccount<'info>,
+    /// CHECK: external canonical state PDA and program ownership.
+    #[account(seeds=[b"creator-rewards",OFFICIAL_CREATOR.as_ref()],bump,seeds::program=CREATOR_REWARD_PROGRAM,owner=CREATOR_REWARD_PROGRAM)] pub creator_state:UncheckedAccount<'info>,
+    /// CHECK: external canonical receipt; exact account layout, owner and amount checked.
+    #[account(seeds=[b"creator-paid-wallet",creator_state.key().as_ref(),recipient.key().as_ref()],bump,seeds::program=CREATOR_REWARD_PROGRAM,owner=CREATOR_REWARD_PROGRAM)] pub creator_receipt:UncheckedAccount<'info>,
+    // The item itself is the permanent per-wallet claim receipt. No close instruction.
+    #[account(init,payer=payer,space=43,seeds=[b"creator-epic-item-v1",config.key().as_ref(),recipient.key().as_ref()],bump)] pub item:Box<Account<'info,InventoryItem>>,
+    #[account(init,payer=payer,space=50,seeds=[b"character-identity-v1",item.key().as_ref()],bump)] pub identity:Box<Account<'info,CharacterIdentity>>,
+    #[account(init,payer=payer,space=12,seeds=[b"item-condition",item.key().as_ref()],bump)] pub condition:Box<Account<'info,ItemCondition>>,
+    pub system_program:Program<'info,System>,
+}
+fn reserve_creator_epics(reg:&mut CharacterRegistry)->Result<[u16;40]>{
+    require!(character_remaining(reg)>=reg.pending.saturating_add(40),StoreError::InsufficientReserve);
+    let mut ids=[0u16;40];let mut count=0usize;
+    for i in 850..1050 {if !character_taken(reg,i) {ids[count]=(i+1) as u16;count+=1;if count==40{break;}}}
+    require!(count==40,StoreError::InsufficientReserve);
+    for id in ids {let i=id as usize-1;reg.issued[i/8]|=1u8<<(i%8);}
+    Ok(ids)
+}
+#[cfg(test)]
+mod creator_epic_tests {
+    use super::*;
+    #[test] fn reserve_40_unique_epics_without_affecting_pending(){
+        let mut r=CharacterRegistry{issued:[0;150],pending:2};
+        r.issued[850/8]|=1u8<<(850%8);
+        let ids=reserve_creator_epics(&mut r).unwrap();
+        assert_eq!(ids[0],852);assert_eq!(ids[39],891);assert_eq!(r.pending,2);
+        for id in ids {assert!(character_taken(&r,id as usize-1));}
+        assert_eq!(character_remaining(&r),1159);
+    }
+    #[test] fn insufficient_stock_does_not_mutate(){
+        let mut r=CharacterRegistry{issued:[0;150],pending:0};
+        for i in 850..1011 {r.issued[i/8]|=1u8<<(i%8);}
+        let before=r.issued;
+        assert!(reserve_creator_epics(&mut r).is_err());assert_eq!(r.issued,before);
+        let mut r=CharacterRegistry{issued:[0;150],pending:1161};
+        assert!(reserve_creator_epics(&mut r).is_err());assert_eq!(r.issued,[0;150]);
+    }
+}
 const CHARACTER_ENDS:[usize;6]=[0,500,850,1050,1150,1200];
 const CHARACTER_WEIGHTS:[u16;5]=[55,28,12,4,1];
 fn character_taken(reg:&CharacterRegistry,i:usize)->bool {reg.issued[i/8]&(1u8<<(i%8))!=0}
