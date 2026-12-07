@@ -140,9 +140,9 @@ function hcPrepareLegacy(tx,provider,units=400000){
  }
  return tx;
 }
-// Solflare onboarding may adjust both compute budget parameters. The total
-// priority fee remains capped; all other transaction data must match exactly.
-// No transaction is rewritten after signing; the exact signed bytes are simulated.
+// Solflare onboarding may adjust only the two compute budget parameters.
+// Above the disclosed priority estimate, explicit approval of the exact signed
+// fee is required. All other bytes remain immutable; simulate before sending.
 const HC_LOGIN_SOLFLARE_PRIORITY_MICRO=1000;
 // Devnet onboarding only: wallet-selected priority fee, not a platform fee.
 const HC_LOGIN_SOLFLARE_PRIORITY_CAP=1000000n;
@@ -170,13 +170,12 @@ function hcSolflareLoginBudgetOnly(expected,signed){
   if(!a||!b)return 'instruções de taxa incompatíveis';
   if(b.units<=0n||b.units>1400000n)return 'limite computacional inválido';
   const priorityFee=(b.price*b.units+999999n)/1000000n;
-  if(priorityFee>HC_LOGIN_SOLFLARE_PRIORITY_CAP)return 'taxa de prioridade acima do limite: '+hcLoginFeeSOL(priorityFee)+' SOL solicitados; máximo '+hcLoginFeeSOL(HC_LOGIN_SOLFLARE_PRIORITY_CAP)+' SOL de teste' ;
   // Compare full serialized messages after excluding only the two known budget
   // instructions. This preserves payer, signer flags, keys, blockhash, lookups,
   // and every non-budget instruction in its original order.
   original.compiledInstructions=a.rest;
   updated.compiledInstructions=b.rest;
-  return equal(original.serialize(),updated.serialize())?null:'outros dados da transação foram alterados';
+  return equal(original.serialize(),updated.serialize())?{priorityFee}:'outros dados da transação foram alterados';
  }catch{return 'não foi possível verificar a alteração';}
 }
 async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
@@ -191,13 +190,24 @@ async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  if(!signed||typeof signed.serialize!=='function')throw Error(hcWalletLabel(provider)+' não devolveu uma transação assinada; nenhum envio realizado.');
  const receivedLegacy=typeof signed.serializeMessage==='function';
  if(receivedLegacy!==legacy)throw Error(hcWalletLabel(provider)+' alterou o formato da transação; envio bloqueado por segurança.');
+ let reviewFee=null;
  if(!equal(expected,message(signed))){
   const eligible=options.solflareLoginPriority===true&&!legacy&&hcWalletKind(provider)==='solflare';
-  const reason=eligible?hcSolflareLoginBudgetOnly(expected,signed):'alteração não autorizada';
-  if(reason!==null)throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança: '+reason+'. Selecione a taxa padrão da carteira e tente novamente.');
+  const result=eligible?hcSolflareLoginBudgetOnly(expected,signed):'alteração não autorizada';
+  if(typeof result==='string')throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança: '+result+'. Nenhum envio realizado.');
+  if(result.priorityFee>HC_LOGIN_SOLFLARE_PRIORITY_CAP){
+   if(typeof options.confirmSolflareFee!=='function')throw Error(hcWalletLabel(provider)+' alterou a mensagem (v0): taxa de prioridade acima do limite: '+hcLoginFeeSOL(result.priorityFee)+' SOL solicitados; máximo '+hcLoginFeeSOL(HC_LOGIN_SOLFLARE_PRIORITY_CAP)+' SOL de teste sem confirmação adicional.');
+   reviewFee=result.priorityFee;
+  }
  }
  if(legacy)signed.serialize({requireAllSignatures:true,verifySignatures:true});
  else if(signed.signatures.length!==signed.message.header.numRequiredSignatures||signed.signatures.some(sig=>!sig.some(Boolean)))throw Error('Assinatura incompleta.');
+ if(reviewFee!==null){
+  const approvedBytes=Uint8Array.from(signed.serialize());
+  if(await options.confirmSolflareFee(signed,reviewFee)!==true)throw Error('Autorização cancelada. Nenhum cadastro enviado.');
+  hcWalletAssert(provider,owner);
+  if(!equal(approvedBytes,signed.serialize()))throw Error('A transação mudou durante a confirmação. Nenhum envio realizado.');
+ }
  return signed;
 }
 
@@ -2034,7 +2044,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     const solflarePriority=hcWalletKind(provider)==='solflare';
     const needed=rents.reduce((a,b)=>a+b,0)+fee.value+(solflarePriority?Number(HC_LOGIN_SOLFLARE_PRIORITY_CAP)-HC_LOGIN_SOLFLARE_PRIORITY_MICRO:0);
     const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
-    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo máximo previsto de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui taxa de prioridade de até 0,001 SOL de teste, ajustável pela Solflare na aprovação. Confira a taxa antes de assinar. ':'')+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
+    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo estimado de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui uma reserva de 0,001 SOL de teste para prioridade. Se a Solflare solicitar mais, o valor exato será exibido para sua confirmação antes do envio. ':'')+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
     faucet.style.display=balance<needed?'inline-block':'none';
     register.style.display=balance>=needed?'inline-block':'none';register.disabled=balance<needed;
     if(balance<needed)retryVisible('Atualizar saldo');
@@ -2057,7 +2067,32 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     say('Preparando seu cadastro…');const sim=await boxDeadline(format==='v0'?fresh.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}):fresh.r.simulateTransaction(tx),20000,'A rede demorou a responder.');
     if(sim.value.err){console.warn('Simulação do cadastro:',sim.value);throw Error('Não foi possível preparar o cadastro. Verifique o saldo e tente novamente.');}
     const solflarePriority=hcWalletKind(provider)==='solflare';
-    say('Autorize o cadastro na '+walletName+'.');const signed=await hcSignWallet(tx,fresh.owner,provider,{solflareLoginPriority:solflarePriority});
+    async function confirmSolflareFee(signedTx,priorityFee){
+     // Read the exact signed message fee from the Devnet RPC. Nothing is sent
+     // until the player explicitly accepts an above-estimate fee.
+     say('Consultando a taxa escolhida pela Solflare…');
+     const [fee,balance,rents]=await boxDeadline(Promise.all([fresh.r.getFeeForMessage(signedTx.message,'confirmed'),fresh.r.getBalance(fresh.owner,'confirmed'),Promise.all(next.sizes.map(size=>fresh.r.getMinimumBalanceForRentExemption(size)))]),15000,'Não foi possível consultar a taxa assinada. Nenhum envio realizado.');
+     if(!current())return false;
+     hcWalletAssert(provider,fresh.owner);
+     if(!Number.isSafeInteger(fee.value)||!Number.isSafeInteger(balance)||!rents.every(Number.isSafeInteger)||fee.value<0||balance<0||rents.some(v=>v<0)||BigInt(fee.value)<priorityFee)throw Error('Não foi possível validar a taxa assinada. Nenhum envio realizado.');
+     const total=BigInt(fee.value)+rents.reduce((a,b)=>a+BigInt(b),0n);
+     if(total>BigInt(balance))throw Error('Saldo de teste insuficiente: custo estimado '+hcLoginFeeSOL(total)+' SOL, incluindo prioridade de '+hcLoginFeeSOL(priorityFee)+' SOL. Nenhum envio realizado.');
+     say('A Solflare selecionou '+hcLoginFeeSOL(priorityFee)+' SOL de teste em prioridade. Taxa total da rede: '+hcLoginFeeSOL(fee.value)+' SOL. Custo estimado com criação de contas: '+hcLoginFeeSOL(total)+' SOL. Confirme somente se concordar com esses valores.');
+     const yes=document.createElement('button'),no=document.createElement('button');
+     yes.className=no.className='action';yes.type=no.type='button';yes.textContent='Confirmar taxa e cadastrar';no.textContent='Cancelar';
+     dialog.append(yes,no);
+     const accepted=await new Promise(resolve=>{
+      let done=false;
+      const finishReview=value=>{if(done)return;done=true;clearTimeout(timer);yes.remove();no.remove();resolve(value);};
+      const timer=setTimeout(()=>finishReview(false),35000);
+      yes.onclick=()=>finishReview(current()&&dialog.open);no.onclick=()=>finishReview(false);
+     });
+     if(!accepted||!current())return false;
+     hcWalletAssert(provider,fresh.owner);
+     if(await boxDeadline(fresh.r.getBlockHeight('confirmed'),15000,'Não foi possível verificar a validade da transação.')>latest.lastValidBlockHeight)throw Error('A assinatura expirou. Tente novamente; nenhum envio realizado.');
+     return current();
+    }
+    say('Autorize o cadastro na '+walletName+'.');const signed=await hcSignWallet(tx,fresh.owner,provider,{solflareLoginPriority:solflarePriority,confirmSolflareFee:solflarePriority?confirmSolflareFee:undefined});
     if(!current())return;
     if(solflarePriority){
      // Verify the exact returned signed transaction, including signature and fees,

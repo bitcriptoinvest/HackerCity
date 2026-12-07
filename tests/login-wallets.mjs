@@ -84,3 +84,22 @@ await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(real
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500,1400001)),allow),/limite computacional inválido/);
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(500,1000000,destination,2)),allow),/outros dados da transação/);
 console.log('Solflare onboarding: bounded price and compute limit changes passed; rejects fee cap violations, invalid limits, changed recipients, instructions, blockhash and duplicate budget instructions.');
+
+let reviewCalls=0;
+const highFeeTx=realTx(5000000);
+const explicitReview={...allow,confirmSolflareFee:async (tx,fee)=>{
+ reviewCalls++;assert.equal(tx,highFeeTx);assert.equal(fee,5000000n);return true;
+}};
+assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(highFeeTx),explicitReview),highFeeTx);
+assert.equal(reviewCalls,1);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(5000000)),{...allow,confirmSolflareFee:async()=>false}),/Autorização cancelada/);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(5000000,1000000,destination,2)),{...allow,confirmSolflareFee:async()=>{throw Error('must not ask');}}),/outros dados da transação/);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(5000000),'brave'),{...allow,confirmSolflareFee:async()=>{throw Error('must not ask');}}),/alteração não autorizada/);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(realTx(5000000)),{...allow,confirmSolflareFee:async tx=>{tx.signatures[0][0]^=1;return true;}}),/mudou durante a confirmação/);
+const lowFeeTx=realTx(10000);
+assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(lowFeeTx),{...allow,confirmSolflareFee:async()=>{throw Error('unexpected extra review');}}),lowFeeTx);
+assert.match(source,/getFeeForMessage\(signedTx\.message,'confirmed'\)/);
+assert.match(source,/total>BigInt\(balance\)/);
+assert.match(source,/Confirmar taxa e cadastrar/);
+assert.match(source,/simulateTransaction\(signed,\{sigVerify:true,commitment:'confirmed'\}\)/);
+console.log('Solflare: exact signed high-fee review accepts explicit consent only; rejects cancellation, tampering and other-wallet changes.');
