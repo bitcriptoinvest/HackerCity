@@ -149,7 +149,10 @@ async function hcSignWallet(tx,owner,provider=walletProvider()){
  const expected=Uint8Array.from(message(tx));
  const signed=await boxDeadline(provider.signTransaction(tx),120000,'Assinatura não recebida da '+hcWalletLabel(provider)+'. Nenhum envio realizado nesta etapa.');
  hcWalletAssert(provider,owner);
- if(!signed||!equal(expected,message(signed)))throw Error(hcWalletLabel(provider)+' alterou a mensagem; envio bloqueado por segurança.');
+ if(!signed||typeof signed.serialize!=='function')throw Error(hcWalletLabel(provider)+' não devolveu uma transação assinada; nenhum envio realizado.');
+ const receivedLegacy=typeof signed.serializeMessage==='function';
+ if(receivedLegacy!==legacy)throw Error(hcWalletLabel(provider)+' alterou o formato da transação; envio bloqueado por segurança.');
+ if(!equal(expected,message(signed)))throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança. Atualize a carteira e tente novamente.');
  if(legacy)signed.serialize({requireAllSignatures:true,verifySignatures:true});
  else if(signed.signatures.length!==signed.message.header.numRequiredSignatures||signed.signatures.some(sig=>!sig.some(Boolean)))throw Error('Assinatura incompleta.');
  return signed;
@@ -1901,8 +1904,9 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   if(kit){ixs.push(await dexIx(c,'claim_starter',[owner,config,player,meta(starter,false,true),system,meta(lab,false,true),meta(bonus),meta(cycle,false,true)]));sizes.push(40);}
   return {p,ixs,sizes,kit,ref};
  }
- // Keep the same wallet-specific transaction formats used by the box flow.
- function loginWalletFormat(kind){return kind==='brave'?'v0':'legacy';}
+ // Solflare mobile and extension use v0 for onboarding to avoid legacy message reserialization.
+ // Phantom retains its validated legacy flow. Never accept a modified signed message.
+ function loginWalletFormat(kind){return ['brave','solflare'].includes(kind)?'v0':'legacy';}
  function loginSignatureId(signed){
   const bytes=typeof signed.serializeMessage==='function'?signed.signature:signed.signatures?.[0];
   if(!bytes||bytes.length!==64||!bytes.some(Boolean))throw Error('Assinatura não recebida.');
