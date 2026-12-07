@@ -144,7 +144,9 @@ function hcPrepareLegacy(tx,provider,units=400000){
 // priority fee remains capped; all other transaction data must match exactly.
 // No transaction is rewritten after signing; the exact signed bytes are simulated.
 const HC_LOGIN_SOLFLARE_PRIORITY_MICRO=1000;
-const HC_LOGIN_SOLFLARE_PRIORITY_CAP=10000n;
+// Devnet onboarding only: wallet-selected priority fee, not a platform fee.
+const HC_LOGIN_SOLFLARE_PRIORITY_CAP=1000000n;
+function hcLoginFeeSOL(lamports){const n=BigInt(lamports);return (n/1000000000n).toString()+','+(n%1000000000n).toString().padStart(9,'0');}
 function hcSolflareLoginBudgetOnly(expected,signed){
  try{
   const original=solanaWeb3.MessageV0.deserialize(expected);
@@ -167,7 +169,8 @@ function hcSolflareLoginBudgetOnly(expected,signed){
   const a=inspect(original),b=inspect(updated);
   if(!a||!b)return 'instruções de taxa incompatíveis';
   if(b.units<=0n||b.units>1400000n)return 'limite computacional inválido';
-  if((b.price*b.units+999999n)/1000000n>HC_LOGIN_SOLFLARE_PRIORITY_CAP)return 'taxa de prioridade acima de 0,000010 SOL';
+  const priorityFee=(b.price*b.units+999999n)/1000000n;
+  if(priorityFee>HC_LOGIN_SOLFLARE_PRIORITY_CAP)return 'taxa de prioridade acima do limite: '+hcLoginFeeSOL(priorityFee)+' SOL solicitados; máximo '+hcLoginFeeSOL(HC_LOGIN_SOLFLARE_PRIORITY_CAP)+' SOL de teste' ;
   // Compare full serialized messages after excluding only the two known budget
   // instructions. This preserves payer, signer flags, keys, blockhash, lookups,
   // and every non-budget instruction in its original order.
@@ -2031,7 +2034,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     const solflarePriority=hcWalletKind(provider)==='solflare';
     const needed=rents.reduce((a,b)=>a+b,0)+fee.value+(solflarePriority?Number(HC_LOGIN_SOLFLARE_PRIORITY_CAP)-HC_LOGIN_SOLFLARE_PRIORITY_MICRO:0);
     const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
-    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo máximo previsto de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui taxa de prioridade de até 0,000010 SOL, ajustável pela Solflare na aprovação. ':'')+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
+    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo máximo previsto de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui taxa de prioridade de até 0,001 SOL de teste, ajustável pela Solflare na aprovação. Confira a taxa antes de assinar. ':'')+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
     faucet.style.display=balance<needed?'inline-block':'none';
     register.style.display=balance>=needed?'inline-block':'none';register.disabled=balance<needed;
     if(balance<needed)retryVisible('Atualizar saldo');
@@ -2044,6 +2047,8 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
    submitting=true;beginBusy('Cadastro inicial');register.disabled=true;close.disabled=true;retry.style.display='none';
    try{
     const fresh=await context(),next=await loginPlan(fresh);
+    if(!current())return;
+    if(hcWalletKind(provider)==='solflare'&&!(await boxDeadline(fresh.r.getGenesisHash(),15000,'Não foi possível verificar a rede.')).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Cadastro Solflare disponível somente na Devnet.');
     if(!current())return;
     if(!next.ixs.length){finish();return;}
     const previousRef=plan.ref?.toBase58()||null,nextRef=next.ref?.toBase58()||null;
