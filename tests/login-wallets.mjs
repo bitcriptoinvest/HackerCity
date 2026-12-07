@@ -56,7 +56,7 @@ import * as web3 from '@solana/web3.js';
 const policySource=source.slice(source.indexOf('const HC_LOGIN_SOLFLARE_PRIORITY_MICRO='),source.indexOf('async function send('));
 const kp=web3.Keypair.generate(),destination=web3.Keypair.generate().publicKey;
 const bh=web3.Keypair.generate().publicKey.toBase58();
-const ctxReal=vm.createContext({walletProvider:()=>null,hcWalletAssert:()=>{},hcWalletKind:p=>p.kind,pk:x=>new web3.PublicKey(x),boxDeadline:p=>p,hcWalletLabel:()=> 'Solflare Wallet',equal:(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]),solanaWeb3:web3});
+const ctxReal=vm.createContext({Uint8Array,DataView,walletProvider:()=>null,hcWalletAssert:()=>{},hcWalletKind:p=>p.kind,pk:x=>new web3.PublicKey(x),boxDeadline:p=>p,hcWalletLabel:()=> 'Solflare Wallet',equal:(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]),solanaWeb3:web3});
 vm.runInContext(policySource,ctxReal);
 function realTx(price=1000,units=1000000,dest=destination,lamports=1,hash=bh,extra=[]){
  const instructions=[web3.ComputeBudgetProgram.setComputeUnitLimit({units}),web3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:price}),web3.SystemProgram.transfer({fromPubkey:kp.publicKey,toPubkey:dest,lamports}),...extra];
