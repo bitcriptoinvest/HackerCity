@@ -164,3 +164,25 @@ extraKey.message.staticAccountKeys.push(web3.Keypair.generate().publicKey);
 extraKey.message.header.numReadonlyUnsignedAccounts++;
 await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(extraKey),allow),/outros dados da transação/);
 console.log('Solflare: accepts only equivalent account-index permutations; rejects changed payer, permissions and additional keys.');
+
+let gameSimulations=0,gameSigns=0,gameConfirmations=0;
+const gameRpc={getGenesisHash:async()=> 'EtWTRABZaYq6iMfeYKouRu166VU2xqa1',isBlockhashValid:async(hash,opts)=>{assert.equal(hash,bh);assert.equal(opts.commitment,'finalized');return {value:true};},getFeeForMessage:async()=>({value:5005000}),getBalance:async()=>100000000,simulateTransaction:async(tx,opts)=>{gameSimulations++;assert.equal(opts.sigVerify,true);assert.equal(opts.commitment,'confirmed');assert.equal(tx.message.recentBlockhash,bh);return {value:{err:null}};}};
+ctxReal.confirm=()=>{gameConfirmations++;return true;};
+function gameLegacy(){
+ return new web3.Transaction({feePayer:kp.publicKey,blockhash:bh,lastValidBlockHeight:123}).add(web3.ComputeBudgetProgram.setComputeUnitLimit({units:400000}),web3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),web3.SystemProgram.transfer({fromPubkey:kp.publicKey,toPubkey:destination,lamports:1}));
+}
+const gameProvider={kind:'solflare',signTransaction:async tx=>{gameSigns++;assert.equal(tx.message.version,0);assert.equal(tx.message.recentBlockhash,bh);const msg=web3.TransactionMessage.decompile(tx.message);msg.instructions[1]=web3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:12500000});const changed=new web3.VersionedTransaction(msg.compileToV0Message());changed.sign([kp]);return changed;}};
+const gameSigned=await ctxReal.hcSignGameTx(gameLegacy(),kp.publicKey,gameProvider,gameRpc);
+assert.equal(gameSigned.message.version,0);assert.equal(gameSigns,1);assert.equal(gameConfirmations,1);assert.equal(gameSimulations,1);
+ctxReal.confirm=()=>false;
+await assert.rejects(ctxReal.hcSignGameTx(gameLegacy(),kp.publicKey,gameProvider,gameRpc),/Autorização cancelada/);
+assert.equal(gameSimulations,1);
+await assert.rejects(ctxReal.hcSignGameTx(gameLegacy(),kp.publicKey,gameProvider,{...gameRpc,getGenesisHash:async()=> 'mainnet'}),/Somente Devnet/);
+await assert.rejects(ctxReal.hcSignGameTx(gameLegacy(),kp.publicKey,gameProvider,{...gameRpc,isBlockhashValid:async()=>({value:false})}),/Bloco finalizado/);
+assert.equal(gameSigns,2);
+ctxReal.confirm=()=>true;
+await assert.rejects(ctxReal.hcSignGameTx(gameLegacy(),kp.publicKey,gameProvider,{...gameRpc,simulateTransaction:async()=>({value:{err:'InsufficientFundsForFee'}})}),/Simulação da transação assinada falhou/);
+const phantomTx=gameLegacy();
+assert.equal(await ctxReal.hcSignGameTx(phantomTx,kp.publicKey,{kind:'phantom',signTransaction:async tx=>{tx.sign(kp);return tx;}},{}),phantomTx);
+assert.match(source,/const signature=loginSignatureId\(signed\)/);
+console.log('Shared game transactions: Solflare v0, finalized Devnet hash, explicit high-fee consent, signed simulation, and unchanged Phantom flow passed.');

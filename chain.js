@@ -256,7 +256,36 @@ async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  return signed;
 }
 
-async function send(c,name,keys,args=[],options={}){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');const registration=name==='register_player';let registeredRef=null;if(registration){if(!hasInvite()&&!confirm('Nenhum convite foi detectado. Criar conta SEM afiliado? O vínculo não poderá ser adicionado depois. Se recebeu um convite, cancele e abra o link completo.'))throw Error('Cadastro cancelado. Abra o link de indicação.');const [balance,playerRent,refRent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),hasInvite()?c.r.getMinimumBalanceForRentExemption(72):Promise.resolve(0)]);if(balance<playerRent+refRent+5000)throw Error('SOL Devnet insuficiente para cadastro. Obtenha SOL de teste em faucet.solana.com e tente novamente.');}const latest=await c.r.getLatestBlockhash();const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
+// Shared Devnet signing for ordinary single-signer game operations.
+// Keep the original blockhash (confirmation callers retain its validity window),
+// payer and instructions. Never convert or change a partially signed message.
+async function hcSignGameTx(tx,owner,provider,r){
+ if(hcWalletKind(provider)!=='solflare')return hcSignWallet(tx,owner,provider);
+ hcWalletAssert(provider,owner);
+ const legacy=typeof tx.serializeMessage==='function';
+ if(legacy&&tx.signatures.some(s=>s.signature))return hcSignWallet(tx,owner,provider);
+ if(!legacy&&(tx.message.header.numRequiredSignatures!==1||tx.signatures.some(sig=>sig.some(Boolean))))return hcSignWallet(tx,owner,provider);
+ const genesis=await boxDeadline(r.getGenesisHash(),15000,'Não foi possível verificar a Devnet.');
+ if(!genesis.startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet. Nenhum envio realizado.');
+ const hash=legacy?tx.recentBlockhash:tx.message.recentBlockhash;
+ const valid=await boxDeadline(r.isBlockhashValid(hash,{commitment:'finalized'}),15000,'Não foi possível verificar o bloco na Devnet.');
+ if(valid?.value!==true)throw Error('Bloco finalizado da Devnet inválido. Nenhum envio realizado.');
+ if(legacy){
+  if(tx.compileMessage().header.numRequiredSignatures!==1||!tx.feePayer?.equals(owner))throw Error('Transação com assinantes adicionais requer assinatura estrita.');
+  tx=new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:owner,recentBlockhash:hash,instructions:tx.instructions}).compileToV0Message());
+ }
+ const signed=await hcSignWallet(tx,owner,provider,{solflareLoginPriority:true,confirmSolflareFee:async (signedTx,priorityFee)=>{
+  const [fee,balance]=await boxDeadline(Promise.all([r.getFeeForMessage(signedTx.message,'confirmed'),r.getBalance(owner,'confirmed')]),15000,'Não foi possível verificar a taxa. Nenhum envio realizado.');
+  if(!Number.isSafeInteger(fee.value)||!Number.isSafeInteger(balance)||fee.value<0||balance<fee.value||BigInt(fee.value)<priorityFee)throw Error('Taxa inválida ou saldo SOL Devnet insuficiente. Nenhum envio realizado.');
+  hcWalletAssert(provider,owner);
+  return confirm('A Solflare selecionou '+hcLoginFeeSOL(priorityFee)+' SOL de teste em prioridade. Taxa total de rede: '+hcLoginFeeSOL(fee.value)+' SOL de teste, além do valor da operação já autorizada. Confirma esta taxa?');
+ }});
+ const checked=await boxDeadline(r.simulateTransaction(signed,{sigVerify:true,commitment:'confirmed'}),20000,'Não foi possível verificar a assinatura na Devnet. Nenhum envio realizado.');
+ if(!checked?.value||checked.value.err)throw Error('Simulação da transação assinada falhou na Devnet: '+JSON.stringify(checked?.value?.err||'resposta inválida')+'. Nenhum envio realizado.');
+ hcWalletAssert(provider,owner);
+ return signed;
+}
+async function send(c,name,keys,args=[],options={}){const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');const registration=name==='register_player';let registeredRef=null;if(registration){if(!hasInvite()&&!confirm('Nenhum convite foi detectado. Criar conta SEM afiliado? O vínculo não poderá ser adicionado depois. Se recebeu um convite, cancele e abra o link completo.'))throw Error('Cadastro cancelado. Abra o link de indicação.');const [balance,playerRent,refRent]=await Promise.all([c.r.getBalance(c.owner,'confirmed'),c.r.getMinimumBalanceForRentExemption(180),hasInvite()?c.r.getMinimumBalanceForRentExemption(72):Promise.resolve(0)]);if(balance<playerRent+refRent+5000)throw Error('SOL Devnet insuficiente para cadastro. Obtenha SOL de teste em faucet.solana.com e tente novamente.');}const latest=await c.r.getLatestBlockhash(hcWalletKind(provider)==='solflare'?'finalized':'confirmed');const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});if(name==='register_player'){
  const raw=incomingInvite;
  if(hasInvite()){const P=solanaWeb3.PublicKey;if(!raw)throw Error('Link de indicação incompleto. Abra o convite original.');const ref=new P(raw);registeredRef=ref;if(ref.equals(c.owner))throw Error('Autoindicação não permitida.');
  const refPlayer=dexP(c,enc('player'),c.config.toBytes(),ref.toBytes());
@@ -267,7 +296,7 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  tx.add(await dexIx(c,name,keys,args));
  hcPrepareLegacy(tx,provider,registration||name==='purchase'?200000:400000);
  options.progress?.('Simulando '+name+' na Devnet…');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
- options.progress?.('Aguardando assinatura na '+hcWalletLabel(provider)+'…');const signed=await hcSignWallet(tx,c.owner,provider);
+ options.progress?.('Aguardando assinatura na '+hcWalletLabel(provider)+'…');const signed=await hcSignGameTx(tx,c.owner,provider,c.r);
 options.progress?.('Enviando transação assinada à Devnet…');const signature=await c.r.sendRawTransaction(signed.serialize());options.submitted?.(signature);options.progress?.('Transação enviada. Aguardando confirmação…');const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));if(registeredRef){options.progress?.('Verificando vínculo na blockchain…');await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
 const sys=()=>solanaWeb3.SystemProgram.programId;
 const amount=n=>`${n/1000000n}.${(n%1000000n).toString().padStart(6,'0')}`;
@@ -312,7 +341,7 @@ body.addEventListener('click',async e=>{
  const latest=await c.r.getLatestBlockhash('finalized');
  const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(new solanaWeb3.TransactionInstruction({programId:token,keys:[meta(source,false,true),meta(c.mint),meta(vault,false,true),meta(c.owner,true)],data:Uint8Array.from([12,...Array.from({length:8},(_,i)=>Number((units>>BigInt(i*8))&255n)),6])}));
  if(!isCreator())throw Error('Carteira mudou.');
- hcPrepareLegacy(tx,walletProvider());const signed=await hcSignWallet(tx,c.owner);
+ hcPrepareLegacy(tx,walletProvider());const signed=await hcSignGameTx(tx,c.owner,walletProvider(),c.r);
  const sig=await c.r.sendRawTransaction(signed.serialize());out.textContent='Depósito enviado: '+sig;
  const result=await c.r.confirmTransaction({...latest,signature:sig},'confirmed');if(result.value.err)throw Error('Depósito falhou: '+sig);
  const after=await readVault();if(after===null)throw Error('Depósito confirmado; consulte a reserva: '+sig);
@@ -1121,12 +1150,11 @@ async function dexTx(c,ixs,progress=()=>{}){
  // No transaction has been sent yet: refreshing the unsigned message is safe.
  ({context:slot,value:latest}=await fresh());tx.recentBlockhash=latest.blockhash;tx.lastValidBlockHeight=latest.lastValidBlockHeight;
  progress('Confirme a compra na sua carteira.');
- const signed=await hcSignWallet(tx,c.owner,provider);
+ const signed=await hcSignGameTx(tx,c.owner,provider,c.r);
  const valid=await boxDeadline(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}),15000,'Não foi possível verificar o blockhash. Nenhuma transação enviada.');
  if(!valid.value)throw Error('Blockhash expirou durante a assinatura. Nenhuma transação enviada. Atualize os dados e tente novamente, assinando logo que a carteira abrir.');
  const raw=signed.serialize();
- const bytes=signed.signature;if(!bytes||bytes.length!==64)throw Error('Assinatura não recebida.');
- const alphabet='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';let n=0n;for(const b of bytes)n=(n<<8n)+BigInt(b);let signature='';while(n){signature=alphabet[Number(n%58n)]+signature;n/=58n;}for(const b of bytes){if(b)break;signature='1'+signature;}
+ const signature=loginSignatureId(signed);
  try{
   progress('Processando transação: '+signature+'…');
   const sent=await c.r.sendRawTransaction(raw,{preflightCommitment:'confirmed',minContextSlot:slot.slot,maxRetries:3});
@@ -1242,7 +1270,7 @@ body.addEventListener('click',async e=>{
  tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(destOwner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  const data=new Uint8Array(10);data[0]=12;new DataView(data.buffer).setBigUint64(1,units,true);data[9]=6;
  tx.add(new solanaWeb3.TransactionInstruction({programId:token,keys:[meta(source,false,true),meta(c.mint),meta(dest,false,true),meta(c.owner,true)],data}));
- out.textContent='Aguardando assinatura...';hcPrepareLegacy(tx,provider);const signed=await hcSignWallet(tx,c.owner,provider);
+ out.textContent='Aguardando assinatura...';hcPrepareLegacy(tx,provider);const signed=await hcSignGameTx(tx,c.owner,provider,c.r);
  const signature=await c.r.sendRawTransaction(signed.serialize());out.textContent='Confirmando: '+signature;const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transferência rejeitada: '+signature);out.textContent='HC enviados: '+n+' · '+signature;
  }catch(err){out.textContent=String(err.message||err);}finally{busy=false;}
 });
@@ -1271,7 +1299,7 @@ async function claimHC(c){
  const latest=await c.r.getLatestBlockhash('finalized'),tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
  tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(c.owner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(c.mint),meta(vault,false,true),meta(dest,false,true),meta(token),...labKeys,meta(genesisMissionKey(c))],data:await disc('global:claim_tokens')}));
- hcPrepareLegacy(tx,provider);const signed=await hcSignWallet(tx,c.owner,provider);
+ hcPrepareLegacy(tx,provider);const signed=await hcSignGameTx(tx,c.owner,provider,c.r);
  const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Saque rejeitado: '+signature);toast('Saque confirmado: '+signature);
 }
 body.addEventListener('click',async e=>{
@@ -1338,7 +1366,7 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  ({context:slot,value:latest}=await fresh());tx=build(latest);
  assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
  let signed;
- try{signed=await hcSignWallet(tx,c.owner,provider);}
+ try{signed=signers.length?await hcSignWallet(tx,c.owner,provider):await hcSignGameTx(tx,c.owner,provider,c.r);}
  catch(err){
   if(/blockhash|block hash/i.test(String(err?.message||err)))throw Error('A carteira não validou o blockhash da Devnet. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas antes de tentar novamente.');
   throw err;
