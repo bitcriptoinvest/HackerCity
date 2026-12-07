@@ -103,3 +103,30 @@ assert.match(source,/total>BigInt\(balance\)/);
 assert.match(source,/Confirmar taxa e cadastrar/);
 assert.match(source,/simulateTransaction\(signed,\{sigVerify:true,commitment:'confirmed'\}\)/);
 console.log('Solflare: exact signed high-fee review accepts explicit consent only; rejects cancellation, tampering and other-wallet changes.');
+
+const standardAccount={address:kp.publicKey.toBase58(),chains:['solana:devnet']};
+let standardCalls=0,injectedCalls=0;
+const standardWallet={name:'Solflare',chains:['solana:devnet'],accounts:[standardAccount],features:{'solana:signTransaction':{
+ supportedTransactionVersions:[0],
+ signTransaction:async input=>{
+  standardCalls++;assert.equal(input.chain,'solana:devnet');assert.equal(input.account,standardAccount);
+  const tx=web3.VersionedTransaction.deserialize(input.transaction);tx.sign([kp]);return [{signedTransaction:tx.serialize()}];
+ }
+}}};
+const injected={kind:'solflare',signTransaction:async tx=>{injectedCalls++;tx.sign([kp]);return tx;}};
+ctxReal.CCWalletStandard={get:()=>[standardWallet]};
+const standardSigned=await ctxReal.hcSignWallet(realTx(),kp.publicKey,injected,allow);
+assert.equal(standardCalls,1);assert.equal(injectedCalls,0);assert.ok(standardSigned.signatures[0].some(Boolean));
+standardAccount.chains=['solana:mainnet'];
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,injected,allow),/não anuncia suporte à Devnet/);
+assert.equal(injectedCalls,0);
+standardAccount.chains=['solana:devnet'];
+const signStandard=standardWallet.features['solana:signTransaction'].signTransaction;
+standardWallet.features['solana:signTransaction'].signTransaction=async()=>{throw Error('wallet refused');};
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,injected,allow),/wallet refused/);
+assert.equal(injectedCalls,0);
+standardWallet.features['solana:signTransaction'].signTransaction=signStandard;
+ctxReal.CCWalletStandard={get:()=>[]};
+await ctxReal.hcSignWallet(realTx(),kp.publicKey,injected,allow);
+assert.equal(injectedCalls,1);
+console.log('Solflare: Wallet Standard explicitly uses Devnet; rejects wrong chain and never retries a refused signature.');

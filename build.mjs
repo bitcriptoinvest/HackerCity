@@ -17,6 +17,10 @@ execFileSync(process.execPath,['tests/cyberpunk-catalog.mjs'],{stdio:'inherit'})
 execFileSync(process.execPath,['--test','trading-engine/core.test.mjs'],{stdio:'inherit'});
 await mkdir('dist/vendor',{recursive:true});
 await build({
+  stdin:{contents:"import { getWallets } from '@wallet-standard/app'; globalThis.CCWalletStandard=getWallets();",resolveDir:process.cwd(),sourcefile:'wallet-standard-entry.mjs'},
+  outfile:'dist/vendor/wallet-standard.js',bundle:true,format:'iife',platform:'browser',target:'es2022',logLevel:'info'
+});
+await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
   outfile:'dist/vendor/switchboard.js',bundle:true,format:'esm',platform:'browser',target:'es2022',plugins:[polyfillNode()],logLevel:'info'
 });
@@ -31,8 +35,10 @@ const chainSource = await readFile('chain.js');
 const chainHash = createHash('sha256').update(chainSource).digest('hex').slice(0,16);
 const chainFile = 'chain.' + chainHash + '.js';
 const template = await readFile('index.html','utf8');
-const html = template.replace(/src="chain\.js(?:\?v=\d+)?"/, 'src="' + chainFile + '"');
-if (html === template) throw new Error('Missing chain.js entry in index.html');
+const hashedHtml = template.replace(/src="chain\.js(?:\?v=\d+)?"/, 'src="' + chainFile + '"');
+if (hashedHtml === template) throw new Error('Missing chain.js entry in index.html');
+const html = hashedHtml.replace(/<script src="app\.js(?:\?v=\d+)?"><\/script>/, tag=>'<script src="vendor/wallet-standard.js"></script>\n'+tag);
+if (html === hashedHtml) throw new Error('Missing app.js entry for Wallet Standard');
 await writeFile('dist/' + chainFile, chainSource);
 await writeFile('dist/game.html', html);
 // The public marketing site is the default entry. The play host rewrites to game.html.
