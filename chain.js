@@ -140,30 +140,41 @@ function hcPrepareLegacy(tx,provider,units=400000){
  }
  return tx;
 }
-// Only for the Solflare onboarding flow: a wallet may choose a different
-// priority price. The user sees the maximum beforehand. Every other byte,
-// including payer, blockhash, programs, account metas and instruction data,
-// must remain identical. No transaction is rewritten after signing.
+// Solflare onboarding may adjust both compute budget parameters. The total
+// priority fee remains capped; all other transaction data must match exactly.
+// No transaction is rewritten after signing; the exact signed bytes are simulated.
 const HC_LOGIN_SOLFLARE_PRIORITY_MICRO=1000;
 const HC_LOGIN_SOLFLARE_PRIORITY_CAP=10000n;
-function hcSolflareLoginPriceOnly(expected,signed){
+function hcSolflareLoginBudgetOnly(expected,signed){
  try{
   const original=solanaWeb3.MessageV0.deserialize(expected);
-  const updated=signed.message;
-  if(original.version!==0||updated.version!==0||original.compiledInstructions.length!==updated.compiledInstructions.length)return false;
+  const updated=solanaWeb3.MessageV0.deserialize(signed.message.serialize());
+  if(original.version!==0||updated.version!==0)return 'formato incompatível';
   const budget=solanaWeb3.ComputeBudgetProgram.programId;
-  const priceIndices=original.compiledInstructions.flatMap((ix,i)=>original.staticAccountKeys[ix.programIdIndex]?.equals(budget)&&ix.data.length===9&&ix.data[0]===3&&ix.accountKeyIndexes.length===0?[i]:[]);
-  const limitIndices=original.compiledInstructions.flatMap((ix,i)=>original.staticAccountKeys[ix.programIdIndex]?.equals(budget)&&ix.data.length===5&&ix.data[0]===2&&ix.accountKeyIndexes.length===0?[i]:[]);
-  if(priceIndices.length!==1||limitIndices.length!==1)return false;
-  const i=priceIndices[0],before=original.compiledInstructions[i],after=updated.compiledInstructions[i];
-  if(!after||after.programIdIndex!==before.programIdIndex||after.accountKeyIndexes.length!==0||after.data.length!==9||after.data[0]!==3)return false;
-  const unitsData=original.compiledInstructions[limitIndices[0]].data;
-  const units=BigInt(new DataView(unitsData.buffer,unitsData.byteOffset,unitsData.byteLength).getUint32(1,true));
-  const price=new DataView(after.data.buffer,after.data.byteOffset,after.data.byteLength).getBigUint64(1,true);
-  if(units<=0n||units>1400000n||(price*units+999999n)/1000000n>HC_LOGIN_SOLFLARE_PRIORITY_CAP)return false;
-  before.data=Uint8Array.from(after.data);
-  return equal(original.serialize(),updated.serialize());
- }catch{return false;}
+  function inspect(msg){
+   const prices=[],limits=[],rest=[];
+   for(const ix of msg.compiledInstructions){
+    if(!msg.staticAccountKeys[ix.programIdIndex]?.equals(budget)){rest.push(ix);continue;}
+    if(ix.accountKeyIndexes.length!==0)return null;
+    const view=new DataView(ix.data.buffer,ix.data.byteOffset,ix.data.byteLength);
+    if(ix.data.length===9&&ix.data[0]===3)prices.push(view.getBigUint64(1,true));
+    else if(ix.data.length===5&&ix.data[0]===2)limits.push(BigInt(view.getUint32(1,true)));
+    else return null;
+   }
+   if(prices.length!==1||limits.length!==1)return null;
+   return {price:prices[0],units:limits[0],rest};
+  }
+  const a=inspect(original),b=inspect(updated);
+  if(!a||!b)return 'instruções de taxa incompatíveis';
+  if(b.units<=0n||b.units>1400000n)return 'limite computacional inválido';
+  if((b.price*b.units+999999n)/1000000n>HC_LOGIN_SOLFLARE_PRIORITY_CAP)return 'taxa de prioridade acima de 0,000010 SOL';
+  // Compare full serialized messages after excluding only the two known budget
+  // instructions. This preserves payer, signer flags, keys, blockhash, lookups,
+  // and every non-budget instruction in its original order.
+  original.compiledInstructions=a.rest;
+  updated.compiledInstructions=b.rest;
+  return equal(original.serialize(),updated.serialize())?null:'outros dados da transação foram alterados';
+ }catch{return 'não foi possível verificar a alteração';}
 }
 async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  hcWalletAssert(provider,owner);
@@ -178,8 +189,9 @@ async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  const receivedLegacy=typeof signed.serializeMessage==='function';
  if(receivedLegacy!==legacy)throw Error(hcWalletLabel(provider)+' alterou o formato da transação; envio bloqueado por segurança.');
  if(!equal(expected,message(signed))){
-  const allowed=options.solflareLoginPriority===true&&!legacy&&hcWalletKind(provider)==='solflare'&&hcSolflareLoginPriceOnly(expected,signed);
-  if(!allowed)throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança. Selecione a taxa padrão da carteira e tente novamente.');
+  const eligible=options.solflareLoginPriority===true&&!legacy&&hcWalletKind(provider)==='solflare';
+  const reason=eligible?hcSolflareLoginBudgetOnly(expected,signed):'alteração não autorizada';
+  if(reason!==null)throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança: '+reason+'. Selecione a taxa padrão da carteira e tente novamente.');
  }
  if(legacy)signed.serialize({requireAllSignatures:true,verifySignatures:true});
  else if(signed.signatures.length!==signed.message.header.numRequiredSignatures||signed.signatures.some(sig=>!sig.some(Boolean)))throw Error('Assinatura incompleta.');
