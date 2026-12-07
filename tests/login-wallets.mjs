@@ -10,7 +10,7 @@ class Versioned{constructor(message){this.message=message;}}
 const ctx=vm.createContext({walletProvider:()=>null,hcWalletKind:p=>p.kind,hcWalletAssert:(p,o)=>assert.equal(o,owner),boxDeadline:p=>p,solanaWeb3:{Transaction:Legacy,TransactionMessage:Message,VersionedTransaction:Versioned,ComputeBudgetProgram:{setComputeUnitLimit:o=>o,setComputeUnitPrice:o=>o}}});
 vm.runInContext(helpers,ctx);
 const c={owner,r:{getLatestBlockhash:async()=>({blockhash:'test',lastValidBlockHeight:1})}};
-for(const [kind,format] of [['brave','v0'],['phantom','legacy'],['solflare','legacy']]){
+for(const [kind,format] of [['brave','v0'],['phantom','legacy'],['solflare','v0']]){
  const result=await ctx.loginTransaction(c,{ixs:[{test:'register'}]},{kind});
  assert.equal(result.format,format);assert.equal(result.message.format,format);
  const bytes=new Uint8Array(64);bytes[63]=1;
@@ -35,3 +35,17 @@ await assert.rejects(readCtx.loginRead(async()=>{calls++;throw Error('RPC timeou
 assert.equal(calls,2);
 await assert.rejects(readCtx.loginRead(async()=>{throw Error('Unexpected read');},'Consulta',()=>false),/Carteira alterada/);
 console.log('Login preflight retry tests passed');
+
+const signing=source.slice(source.indexOf('async function hcSignWallet('),source.indexOf('async function send('));
+const payer={equals:()=>true};
+const msg=Uint8Array.of(1,2,3);
+const goodSignature=Uint8Array.from({length:64},()=>1);
+const mk=(bytes=msg,signatures=[goodSignature])=>({message:{staticAccountKeys:[payer],header:{numRequiredSignatures:1},serialize:()=>bytes},signatures,serialize:()=>Uint8Array.of(1)});
+const sigCtx=vm.createContext({walletProvider:()=>null,hcWalletAssert:()=>{},pk:()=>payer,boxDeadline:p=>p,hcWalletLabel:()=> 'Solflare Wallet',equal:(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i])});
+vm.runInContext(signing,sigCtx);
+const good=mk();
+assert.equal(await sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>good}),good);
+await assert.rejects(sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>mk(Uint8Array.of(1,2,4))}),/alterou a mensagem/);
+await assert.rejects(sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>({serializeMessage:()=>msg,serialize(){}})}),/alterou o formato/);
+await assert.rejects(sigCtx.hcSignWallet(mk(),owner,{signTransaction:async()=>mk(msg,[new Uint8Array(64)])}),/Assinatura incompleta/);
+console.log('Versioned signing integrity tests passed');
