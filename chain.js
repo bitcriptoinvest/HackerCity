@@ -140,7 +140,32 @@ function hcPrepareLegacy(tx,provider,units=400000){
  }
  return tx;
 }
-async function hcSignWallet(tx,owner,provider=walletProvider()){
+// Only for the Solflare onboarding flow: a wallet may choose a different
+// priority price. The user sees the maximum beforehand. Every other byte,
+// including payer, blockhash, programs, account metas and instruction data,
+// must remain identical. No transaction is rewritten after signing.
+const HC_LOGIN_SOLFLARE_PRIORITY_MICRO=1000;
+const HC_LOGIN_SOLFLARE_PRIORITY_CAP=10000n;
+function hcSolflareLoginPriceOnly(expected,signed){
+ try{
+  const original=solanaWeb3.MessageV0.deserialize(expected);
+  const updated=signed.message;
+  if(original.version!==0||updated.version!==0||original.compiledInstructions.length!==updated.compiledInstructions.length)return false;
+  const budget=solanaWeb3.ComputeBudgetProgram.programId;
+  const priceIndices=original.compiledInstructions.flatMap((ix,i)=>original.staticAccountKeys[ix.programIdIndex]?.equals(budget)&&ix.data.length===9&&ix.data[0]===3&&ix.accountKeyIndexes.length===0?[i]:[]);
+  const limitIndices=original.compiledInstructions.flatMap((ix,i)=>original.staticAccountKeys[ix.programIdIndex]?.equals(budget)&&ix.data.length===5&&ix.data[0]===2&&ix.accountKeyIndexes.length===0?[i]:[]);
+  if(priceIndices.length!==1||limitIndices.length!==1)return false;
+  const i=priceIndices[0],before=original.compiledInstructions[i],after=updated.compiledInstructions[i];
+  if(!after||after.programIdIndex!==before.programIdIndex||after.accountKeyIndexes.length!==0||after.data.length!==9||after.data[0]!==3)return false;
+  const unitsData=original.compiledInstructions[limitIndices[0]].data;
+  const units=BigInt(new DataView(unitsData.buffer,unitsData.byteOffset,unitsData.byteLength).getUint32(1,true));
+  const price=new DataView(after.data.buffer,after.data.byteOffset,after.data.byteLength).getBigUint64(1,true);
+  if(units<=0n||units>1400000n||(price*units+999999n)/1000000n>HC_LOGIN_SOLFLARE_PRIORITY_CAP)return false;
+  before.data=Uint8Array.from(after.data);
+  return equal(original.serialize(),updated.serialize());
+ }catch{return false;}
+}
+async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  hcWalletAssert(provider,owner);
  const legacy=typeof tx.serializeMessage==='function';
  const payer=legacy?tx.feePayer:tx.message.staticAccountKeys[0];
@@ -152,7 +177,10 @@ async function hcSignWallet(tx,owner,provider=walletProvider()){
  if(!signed||typeof signed.serialize!=='function')throw Error(hcWalletLabel(provider)+' não devolveu uma transação assinada; nenhum envio realizado.');
  const receivedLegacy=typeof signed.serializeMessage==='function';
  if(receivedLegacy!==legacy)throw Error(hcWalletLabel(provider)+' alterou o formato da transação; envio bloqueado por segurança.');
- if(!equal(expected,message(signed)))throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança. Atualize a carteira e tente novamente.');
+ if(!equal(expected,message(signed))){
+  const allowed=options.solflareLoginPriority===true&&!legacy&&hcWalletKind(provider)==='solflare'&&hcSolflareLoginPriceOnly(expected,signed);
+  if(!allowed)throw Error(hcWalletLabel(provider)+' alterou a mensagem ('+(legacy?'legacy':'v0')+'); envio bloqueado por segurança. Selecione a taxa padrão da carteira e tente novamente.');
+ }
  if(legacy)signed.serialize({requireAllSignatures:true,verifySignatures:true});
  else if(signed.signatures.length!==signed.message.header.numRequiredSignatures||signed.signatures.some(sig=>!sig.some(Boolean)))throw Error('Assinatura incompleta.');
  return signed;
@@ -1918,7 +1946,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   hcWalletAssert(provider,c.owner);
   const latest=await boxDeadline(c.r.getLatestBlockhash('confirmed'),15000,'A rede está indisponível.');
   const format=loginWalletFormat(hcWalletKind(provider));
-  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
+  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:hcWalletKind(provider)==='solflare'?HC_LOGIN_SOLFLARE_PRIORITY_MICRO:0}),...plan.ixs];
   const tx=format==='v0'?new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message()):new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
   return {latest,tx,format,message:format==='v0'?tx.message:tx.compileMessage()};
  }
@@ -1988,9 +2016,10 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     const [{message},balance,rents]=await loginRead(()=>Promise.all([loginTransaction(c,plan,provider),c.r.getBalance(c.owner,'confirmed'),Promise.all(plan.sizes.map(size=>c.r.getMinimumBalanceForRentExemption(size)))]),'Consulta de saldo e taxas',current,16000);
     const fee=await loginRead(()=>c.r.getFeeForMessage(message,'confirmed'),'Consulta da taxa da rede',current);if(!current())return;
     if(fee.value===null)throw Error('Não foi possível calcular a taxa da rede.');
-    const needed=rents.reduce((a,b)=>a+b,0)+fee.value;
+    const solflarePriority=hcWalletKind(provider)==='solflare';
+    const needed=rents.reduce((a,b)=>a+b,0)+fee.value+(solflarePriority?Number(HC_LOGIN_SOLFLARE_PRIORITY_CAP)-HC_LOGIN_SOLFLARE_PRIORITY_MICRO:0);
     const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
-    say((plan.kit?'O kit é gratuito. ':'')+'Custo estimado de rede e criação das contas: '+(needed/1e9).toFixed(6)+' SOL de teste.'+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
+    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo máximo previsto de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui taxa de prioridade de até 0,000010 SOL, ajustável pela Solflare na aprovação. ':'')+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
     faucet.style.display=balance<needed?'inline-block':'none';
     register.style.display=balance>=needed?'inline-block':'none';register.disabled=balance<needed;
     if(balance<needed)retryVisible('Atualizar saldo');
@@ -2010,8 +2039,18 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     const {latest,tx,format}=await loginTransaction(fresh,next,provider);
     say('Preparando seu cadastro…');const sim=await boxDeadline(format==='v0'?fresh.r.simulateTransaction(tx,{sigVerify:false,commitment:'confirmed'}):fresh.r.simulateTransaction(tx),20000,'A rede demorou a responder.');
     if(sim.value.err){console.warn('Simulação do cadastro:',sim.value);throw Error('Não foi possível preparar o cadastro. Verifique o saldo e tente novamente.');}
-    say('Autorize o cadastro na '+walletName+'.');const signed=await hcSignWallet(tx,fresh.owner,provider);
+    const solflarePriority=hcWalletKind(provider)==='solflare';
+    say('Autorize o cadastro na '+walletName+'.');const signed=await hcSignWallet(tx,fresh.owner,provider,{solflareLoginPriority:solflarePriority});
     if(!current())return;
+    if(solflarePriority){
+     // Verify the exact returned signed transaction, including signature and fees,
+     // on the game's Devnet RPC before any broadcast.
+     say('Validando assinatura e taxa na Devnet…');
+     const checked=await boxDeadline(fresh.r.simulateTransaction(signed,{sigVerify:true,commitment:'confirmed'}),20000,'Não foi possível verificar a assinatura. Nenhum envio realizado.');
+     if(checked.value.err)throw Error('A transação assinada não passou na validação Devnet. Nenhum envio realizado.');
+     hcWalletAssert(provider,fresh.owner);
+     if(!current())return;
+    }
     // Store the signed transaction ID before sending; if delivery is uncertain,
     // only query its confirmation until the blockhash expires.
     const id=loginSignatureId(signed);
