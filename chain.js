@@ -170,12 +170,34 @@ function hcSolflareLoginBudgetOnly(expected,signed){
   if(!a||!b)return 'instruções de taxa incompatíveis';
   if(b.units<=0n||b.units>1400000n)return 'limite computacional inválido';
   const priorityFee=(b.price*b.units+999999n)/1000000n;
-  // Compare full serialized messages after excluding only the two known budget
-  // instructions. This preserves payer, signer flags, keys, blockhash, lookups,
-  // and every non-budget instruction in its original order.
-  original.compiledInstructions=a.rest;
-  updated.compiledInstructions=b.rest;
-  return equal(original.serialize(),updated.serialize())?{priorityFee}:'outros dados da transação foram alterados';
+  // Recompilation may permute static key indices without changing privileges.
+  // Never allow lookup tables, a new payer, new keys, changed privileges,
+  // a different blockhash or any changed non-budget instruction.
+  function canonical(msg,ixs){
+   const keys=msg.staticAccountKeys;
+   if(msg.addressTableLookups.length!==0||!keys.length)return null;
+   const h=msg.header,n=keys.length;
+   if(h.numRequiredSignatures<1||h.numRequiredSignatures>n||
+      h.numReadonlySignedAccounts>=h.numRequiredSignatures||
+      h.numReadonlyUnsignedAccounts>n-h.numRequiredSignatures)return null;
+   const addresses=keys.map(k=>k.toBase58());
+   if(new Set(addresses).size!==n)return null;
+   const permissions=addresses.map((key,i)=>{
+    const signer=i<h.numRequiredSignatures;
+    const writable=signer?i<h.numRequiredSignatures-h.numReadonlySignedAccounts:i<n-h.numReadonlyUnsignedAccounts;
+    return [key,signer,writable];
+   }).sort((x,y)=>x[0]<y[0]?-1:x[0]>y[0]?1:0);
+   const instructions=[];
+   for(const ix of ixs){
+    const program=addresses[ix.programIdIndex];
+    const accounts=Array.from(ix.accountKeyIndexes,i=>addresses[i]);
+    if(!program||accounts.some(key=>!key))return null;
+    instructions.push([program,accounts,Array.from(ix.data)]);
+   }
+   return JSON.stringify([addresses[0],msg.recentBlockhash,permissions,instructions]);
+  }
+  const before=canonical(original,a.rest),after=canonical(updated,b.rest);
+  return before!==null&&before===after?{priorityFee}:'outros dados da transação foram alterados';
  }catch{return 'não foi possível verificar a alteração';}
 }
 // Use the registered wallet's chain-aware signing interface when available.
@@ -202,7 +224,13 @@ async function hcSignWallet(tx,owner,provider=walletProvider(),options={}){
  const message=t=>legacy?t.serializeMessage():t.message.serialize();
  const expected=Uint8Array.from(message(tx));
  const useSolflareDevnet=options.solflareLoginPriority===true&&!legacy&&hcWalletKind(provider)==='solflare';
- const signed=await boxDeadline(useSolflareDevnet?hcSolflareSignDevnet(tx,owner,provider):provider.signTransaction(tx),120000,'Assinatura não recebida da '+hcWalletLabel(provider)+'. Nenhum envio realizado nesta etapa.');
+ let signed;
+ try{
+  signed=await boxDeadline(useSolflareDevnet?hcSolflareSignDevnet(tx,owner,provider):provider.signTransaction(tx),120000,'Assinatura não recebida da '+hcWalletLabel(provider)+'. Nenhum envio realizado nesta etapa.');
+ }catch(err){
+  if(!useSolflareDevnet||err?.code===4001||/reject|declin|recus|cancel/i.test(String(err?.message||err)))throw err;
+  throw Error('SF-ASSINATURA: a Solflare não retornou assinatura: '+String(err?.message||err).slice(0,240)+'. Nenhum envio realizado.');
+ }
  hcWalletAssert(provider,owner);
  if(!signed||typeof signed.serialize!=='function')throw Error(hcWalletLabel(provider)+' não devolveu uma transação assinada; nenhum envio realizado.');
  const receivedLegacy=typeof signed.serializeMessage==='function';

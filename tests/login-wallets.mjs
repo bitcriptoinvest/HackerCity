@@ -130,3 +130,30 @@ ctxReal.CCWalletStandard={get:()=>[]};
 await ctxReal.hcSignWallet(realTx(),kp.publicKey,injected,allow);
 assert.equal(injectedCalls,1);
 console.log('Solflare: Wallet Standard explicitly uses Devnet; rejects wrong chain and never retries a refused signature.');
+
+function permuteStaticKeys(tx,first,second){
+ const m=tx.message,keys=m.staticAccountKeys;
+ [keys[first],keys[second]]=[keys[second],keys[first]];
+ const remap=i=>i===first?second:i===second?first:i;
+ for(const ix of m.compiledInstructions){
+  ix.programIdIndex=remap(ix.programIdIndex);
+  ix.accountKeyIndexes=Array.from(ix.accountKeyIndexes,remap);
+ }
+ return tx;
+}
+const reorderedKeys=realTx(500,900000);
+const firstReadonly=reorderedKeys.message.staticAccountKeys.length-reorderedKeys.message.header.numReadonlyUnsignedAccounts;
+assert.ok(reorderedKeys.message.header.numReadonlyUnsignedAccounts>=2);
+permuteStaticKeys(reorderedKeys,firstReadonly,firstReadonly+1);
+assert.equal(await ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(reorderedKeys),allow),reorderedKeys);
+const changedPermission=realTx(500,900000);
+changedPermission.message.header.numReadonlyUnsignedAccounts--;
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(changedPermission),allow),/outros dados da transação/);
+const changedPayer=realTx(500,900000);
+permuteStaticKeys(changedPayer,0,1);
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(changedPayer),allow),/outros dados da transação/);
+const extraKey=realTx(500,900000);
+extraKey.message.staticAccountKeys.push(web3.Keypair.generate().publicKey);
+extraKey.message.header.numReadonlyUnsignedAccounts++;
+await assert.rejects(ctxReal.hcSignWallet(realTx(),kp.publicKey,providerFor(extraKey),allow),/outros dados da transação/);
+console.log('Solflare: accepts only equivalent account-index permutations; rejects changed payer, permissions and additional keys.');
