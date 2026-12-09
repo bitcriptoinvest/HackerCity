@@ -3,9 +3,9 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#080d19;color:#e5edf8;font:15px/1.5 system-ui,sans-serif;min-height:100vh;background-image:radial-gradient(ellipse at 75% 0%,#1a2542,transparent 58%)}main{max-width:920px;margin:auto;padding:30px 16px 70px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #293549;padding:0 0 18px;gap:14px}.brand{font-weight:850;font-size:23px;letter-spacing:.06em}.brand em{font-style:normal;color:#4ce1c4}small,.muted{color:#a1afc5}.pill{font-size:11px;background:#1a2934;color:#a6e9d8;padding:5px 10px;border:1px solid #2c514a;border-radius:20px;white-space:nowrap}h1{font-size:clamp(28px,6vw,48px);letter-spacing:-.045em;margin:28px 0 6px}h2{font-size:19px;margin-top:0}section{border:1px solid #2a384e;background:#111b2b;border-radius:18px;padding:20px;margin-top:18px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}.cols section{min-width:0}label{display:block;color:#a1afc5;font-size:13px;margin:12px 0 6px}select,button{font:inherit;border:1px solid #40516b;border-radius:9px;padding:11px;color:#e5edf8;background:#0a1322;width:100%}button{cursor:pointer;background:#49d8bd;color:#052822;border-color:#49d8bd;font-weight:750;margin-top:14px}button:disabled{background:#243148;color:#a0aec0;border-color:#38455c;cursor:not-allowed}a{color:#76e3d4}code{overflow-wrap:anywhere;display:block;font-size:12px;color:#cbd9ee;margin-bottom:12px}.network{border-bottom:1px solid #2a384e;padding:12px 0}.network:last-child{border:0}.network b{display:block}.network p{margin:3px 0;color:#a1afc5;font-size:13px;overflow-wrap:anywhere}.network a{overflow-wrap:anywhere;font-size:12px}.ok{color:#60e9be!important}.warn{color:#f5c27b!important}.status{background:#0b1524;border:1px solid #304259;border-radius:10px;padding:12px;margin:12px 0;overflow-wrap:anywhere}.foot{font-size:12px;color:#a1afc5;margin-top:20px}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #7dffe3;outline-offset:3px}@media(max-width:700px){.cols{grid-template-columns:1fr}section{padding:16px}}
 </style></head><body><main>
-<header><div class="brand"><em>USDI</em> BRIDGE</div><span class="pill">MAINNET · DIAGNÓSTICO V1.1</span></header>
+<header><div class="brand"><em>USDI</em> BRIDGE</div><span class="pill">MAINNET · PILOTO V1.2</span></header>
 <h1>Uma moeda. Várias redes.</h1><p class="muted">Infraestrutura Axelar ITS · Portal independente de consulta e preparação de transferências.</p>
-<div class="cols"><section><h2>Consultar rota</h2><label for="source">Origem</label><select id="source"></select><label for="destination">Destino</label><select id="destination"></select><button id="quote">Consultar taxa Axelar</button><div id="quoteStatus" class="status" role="status">Valide os contratos das duas redes antes de consultar a taxa.</div><button disabled>Transferências ainda bloqueadas</button><p class="foot">Esta versão não assina transações, não solicita aprovações nem movimenta tokens. A taxa consultada cobre a comunicação ITS; a taxa da transação de origem é adicional.</p></section>
+<div class="cols"><section><h2>Consultar rota</h2><label for="source">Origem</label><select id="source"></select><label for="destination">Destino</label><select id="destination"></select><button id="quote">Consultar taxa Axelar</button><div id="quoteStatus" class="status" role="status">Valide os contratos das duas redes antes de consultar a taxa.</div><h2 style="margin-top:24px">Transferência piloto</h2><p class="muted">Envie até 1 USDI para sua própria carteira na rede de destino. Nenhuma aprovação de gasto é solicitada.</p><button id="connect">Conectar carteira EVM</button><div id="accountStatus" class="status" role="status">Carteira não conectada.</div><label for="amount">Quantidade de USDI (máx. 1)</label><input id="amount" type="text" inputmode="decimal" value="0.1" maxlength="24" autocomplete="off" style="width:100%;padding:11px;background:#0a1322;color:#e5edf8;border:1px solid #40516b;border-radius:9px;font:inherit"><button id="prepare" disabled>Simular transferência</button><div id="pilotStatus" class="status" role="status">Confirme a rota e conecte sua carteira.</div><label><input type="checkbox" id="accept"> Entendo que esta é uma operação Mainnet real e que o destino depende da Axelar.</label><button id="send" disabled>Enviar teste pela carteira</button><div id="receipt" aria-live="polite"></div><p class="foot">Simulação local não garante entrega entre redes. A taxa ITS não inclui o gás local. Confira os dados na carteira antes de assinar. Não repita uma operação enviada enquanto a anterior estiver pendente.</p></section>
 <section><h2>Redes USDI</h2><div id="networks" aria-live="polite"></div><button id="refresh">Verificar contratos na blockchain</button><p class="foot">Falha RPC não prova ausência de registro. Solana exige validação separada do mint e token manager.</p></section></div>
 <section><h2>Identidade do token</h2><label>Contrato Ethereum fornecido</label><code id="origin"></code><label>Interchain Token ID</label><code id="token"></code><label>Axelar ITS EVM</label><code id="service"></code><a href="https://axelarscan.io/" target="_blank" rel="noopener noreferrer">Axelarscan</a> · <a href="https://docs.axelar.dev/its/overview" target="_blank" rel="noopener noreferrer">Documentação ITS</a></section>
 <p class="foot">Sem custódia · Sem servidor próprio permanente · Consultas públicas RPC e API Axelar. Nenhuma paridade de preço é garantida.</p></main>
@@ -67,9 +67,84 @@ async function estimateFee(s,d){
  return parseITSFee(await response.text());
 }
 function render(){const root=el('networks');root.replaceChildren();for(const c of chains){const s=states.get(c.id)||{message:'Consulta pendente'};const item=document.createElement('div');item.className='network';const title=document.createElement('b');title.textContent=c.name;const info=document.createElement('p');info.textContent=s.message;info.className=s.status==='ok'?'ok':s.status==='error'?'warn':'';item.append(title,info);if(s.address){const a=document.createElement('a');a.textContent=s.address;a.href=c.explorer+s.address;a.target='_blank';a.rel='noopener noreferrer';item.append(a)}root.append(item)}const item=document.createElement('div');item.className='network';const b=document.createElement('b');b.textContent='Solana';const p=document.createElement('p');p.textContent='Integração pendente: confirmar mint Mainnet e registro ITS.';p.className='warn';item.append(b,p);root.append(item)}
-function invalidate(){version++;el('quoteStatus').textContent='Valide os contratos das duas redes antes de consultar a taxa.';const s=+el('source').value,d=+el('destination').value;el('quote').disabled=busy||s===d||states.get(s)?.status!=='ok'||states.get(d)?.status!=='ok'}
+function invalidate(){version++;el('quoteStatus').textContent='Valide os contratos das duas redes antes de consultar a taxa.';const s=+el('source').value,d=+el('destination').value;el('quote').disabled=busy||s===d||states.get(s)?.status!=='ok'||states.get(d)?.status!=='ok';pilotButtons()}
 async function refresh(){busy=true;states.clear();render();invalidate();el('refresh').disabled=true;try{await Promise.all(chains.map(async c=>{states.set(c.id,await inspect(c));render()}))}finally{busy=false;el('refresh').disabled=false;invalidate()}}
 function units(n){const raw=n.toString().padStart(19,'0');return raw.slice(0,-18)+'.'+raw.slice(-18).replace(/0+$/,'').padEnd(1,'0')}
 el('quote').onclick=async()=>{const s=chains.find(c=>c.id===+el('source').value),d=chains.find(c=>c.id===+el('destination').value);if(!s||!d||s===d||states.get(s.id)?.status!=='ok'||states.get(d.id)?.status!=='ok')return;const v=++version;el('quote').disabled=true;el('quoteStatus').textContent='Consultando taxa ITS...';try{const val=await estimateFee(s,d);if(v===version)el('quoteStatus').textContent='Taxa ITS estimada: '+units(BigInt(val))+' '+s.gas+' · '+s.name+' → '+d.name+' · Exclui gás local; confirme novamente antes de enviar.'}catch(e){if(v===version)el('quoteStatus').textContent='Não foi possível obter uma taxa verificável. '+String(e.message).slice(0,160)}finally{if(v===version)el('quote').disabled=false}};
+
+const addressOK=x=>typeof x==='string'&&/^0x[0-9a-f]{40}$/i.test(x)&&!/^0x0{40}$/i.test(x);
+const word=n=>{const b=BigInt(n);if(b<0n||b>=2n**256n)throw Error('uint256 inválido');return b.toString(16).padStart(64,'0')};
+const hexOfString=s=>Array.from(new TextEncoder().encode(s),b=>b.toString(16).padStart(2,'0')).join('');
+const dyn=h=>word(h.length/2)+h.padEnd(Math.ceil(h.length/64)*64,'0');
+function transferData(chain,recipient,amount){
+ if(!addressOK(recipient)||!chains.some(c=>c.key===chain))throw Error('Destino inválido');
+ const a=dyn(hexOfString(chain)),b=dyn(recipient.slice(2).toLowerCase()),m=dyn('');
+ return '0xbc0ba3c5'+word(128)+word(128+a.length/2)+word(amount)+word(128+(a.length+b.length)/2)+a+b+m;
+}
+function amountUnits(raw,decimals){
+ if(!Number.isInteger(decimals)||decimals<0||decimals>36||!/^(?:0|1)(?:\.\d+)?$/.test(raw))throw Error('Use um valor decimal de até 1 USDI');
+ const [i,f='']=raw.split('.');if(f.length>decimals)throw Error('Casas decimais em excesso');
+ const n=BigInt(i+f.padEnd(decimals,'0'));if(n<=0n||n>10n**BigInt(decimals))throw Error('O teste deve ser maior que zero e no máximo 1 USDI');return n;
+}
+const qty=n=>'0x'+BigInt(n).toString(16);
+let wallet=null,account=null,prepared=null,pilotBusy=false,submitted=false;
+const validHash=h=>typeof h==='string'&&/^0x[0-9a-f]{64}$/i.test(h);
+function pilotButtons(){
+ el('prepare').disabled=pilotBusy||submitted||busy||!account||+el('source').value===+el('destination').value||states.get(+el('source').value)?.status!=='ok'||states.get(+el('destination').value)?.status!=='ok';
+ el('send').disabled=pilotBusy||submitted||!prepared||!el('accept').checked;
+ el('connect').disabled=pilotBusy||submitted;
+}
+function resetPilot(){prepared=null;el('accept').checked=false;el('pilotStatus').textContent=submitted?'Teste já enviado nesta sessão. Confira o histórico antes de repetir.':'Simule novamente para confirmar os dados e a taxa.';pilotButtons()}
+function walletStatus(){el('accountStatus').textContent=account?'Conectada: '+account+' · Destino: mesma carteira':'Carteira não conectada.'}
+async function request(method,params=[]){if(!wallet)throw Error('Carteira não conectada');return wallet.request({method,params})}
+async function assertWallet(c,expected){const [id,accounts]=await Promise.all([request('eth_chainId'),request('eth_accounts')]);if(BigInt(id)!==BigInt(c.id)||!addressOK(accounts[0])||accounts[0].toLowerCase()!==expected.toLowerCase())throw Error('Rede ou conta da carteira mudou. Simule novamente.')}
+el('connect').onclick=async()=>{if(pilotBusy||submitted)return;try{
+ const candidates=window.ethereum?.providers||[window.ethereum];
+ const p=candidates.find(x=>x?.isMetaMask)||candidates.find(x=>x?.request);if(!p)throw Error('Abra no navegador com MetaMask ou carteira EVM compatível');
+ if(wallet!==p){wallet=p;wallet.on?.('accountsChanged',a=>{account=addressOK(a[0])?a[0]:null;walletStatus();resetPilot()});wallet.on?.('chainChanged',resetPilot)}
+ const a=await request('eth_requestAccounts');if(!addressOK(a[0]))throw Error('Conta inválida');account=a[0];walletStatus();resetPilot();
+ }catch(e){el('accountStatus').textContent='Não conectado: '+String(e.message).slice(0,180)}};
+async function preparePilot(s,d,who,raw){
+ if(!s||!d||s===d||!addressOK(who))throw Error('Rota ou carteira inválida');
+ await assertWallet(s,who);
+ const [src,dst]=await Promise.all([inspect(s),inspect(d)]);
+ if(src.status!=='ok'||dst.status!=='ok'||src.decimals!==dst.decimals)throw Error('Identidade ou decimais do token não confirmados nas duas redes');
+ const amount=amountUnits(raw,src.decimals);
+ const balance=BigInt(await request('eth_call',[{to:src.address,data:'0x70a08231'+who.slice(2).toLowerCase().padStart(64,'0')},'latest']));
+ if(balance<amount)throw Error('Saldo USDI insuficiente na rede de origem');
+ const fee=await estimateFee(s,d);
+ const tx={from:who,to:src.address,data:transferData(d.key,who,amount),value:qty(fee)};
+ await request('eth_call',[tx,'latest']);
+ const gas=BigInt(await request('eth_estimateGas',[tx]));
+ const [native,price]=await Promise.all([request('eth_getBalance',[who,'latest']),request('eth_gasPrice')]);
+ const local=gas*BigInt(price);
+ if(BigInt(native)<fee+local)throw Error('Saldo '+s.gas+' insuficiente para taxa ITS e gás local estimado');
+ await assertWallet(s,who);
+ return {s,d,who,raw,fee,local,tx,time:Date.now()};
+}
+function showPrepared(p){el('pilotStatus').textContent='Simulação local aprovada: '+p.raw+' USDI · '+p.s.name+' → '+p.d.name+' · Destino '+p.who+' · Taxa ITS '+units(p.fee)+' '+p.s.gas+' · Gás local estimado '+units(p.local)+' '+p.s.gas+' (pode variar).';pilotButtons()}
+el('prepare').onclick=async()=>{if(pilotBusy||submitted||!account)return;resetPilot();pilotBusy=true;pilotButtons();
+ const s=chains.find(c=>c.id===+el('source').value),d=chains.find(c=>c.id===+el('destination').value),who=account,raw=el('amount').value.trim();
+ try{if(!s||!d||s===d)throw Error('Selecione redes diferentes');if(BigInt(await request('eth_chainId'))!==BigInt(s.id))await request('wallet_switchEthereumChain',[{chainId:qty(s.id)}]);el('pilotStatus').textContent='Validando contratos, saldo, gás e chamada...';const p=await preparePilot(s,d,who,raw);if(account?.toLowerCase()!==who.toLowerCase()||+el('source').value!==s.id||+el('destination').value!==d.id||el('amount').value.trim()!==raw)throw Error('Dados alterados; simule novamente');prepared=p;showPrepared(p)}
+ catch(e){prepared=null;el('pilotStatus').textContent='Simulação bloqueada: '+String(e.message).slice(0,240)}finally{pilotBusy=false;pilotButtons()}};
+el('send').onclick=async()=>{if(pilotBusy||submitted||!prepared||!el('accept').checked)return;const p=prepared;pilotBusy=true;pilotButtons();try{
+ if(Date.now()-p.time>60000)throw Error('Cotação expirada. Simule novamente.');
+ await assertWallet(p.s,p.who);
+ const fresh=await preparePilot(p.s,p.d,p.who,p.raw);
+ if(prepared!==p||!el('accept').checked||+el('source').value!==p.s.id||+el('destination').value!==p.d.id||el('amount').value.trim()!==p.raw)throw Error('Dados alterados. Simule novamente.');
+ if(fresh.fee!==p.fee||fresh.local>p.local){prepared=fresh;el('accept').checked=false;showPrepared(fresh);el('pilotStatus').textContent+=' Taxa atualizada: confirme novamente.';return}
+ await assertWallet(p.s,p.who);
+ if(prepared!==p||!el('accept').checked)throw Error('Dados alterados.');
+ submitted=true;prepared=null;el('pilotStatus').textContent='Confira a transação na carteira. Não envie outra operação até confirmar o status.';
+ let hash;
+ try{hash=await request('eth_sendTransaction',[fresh.tx])}catch(e){if(e.code===4001)submitted=false;throw e}
+ if(!validHash(hash))throw Error('Resposta da carteira sem hash válido; confira o histórico antes de tentar novamente');
+ el('pilotStatus').textContent='Transação submetida. A entrega na rede de destino ainda não foi confirmada.';
+ for(const [label,url] of [['Transação na origem',p.s.explorer.replace('/address/','/tx/')+hash],['Acompanhar na Axelar','https://axelarscan.io/gmp/'+hash]]){const a=document.createElement('a');a.textContent=label;a.href=url;a.target='_blank';a.rel='noopener noreferrer';const line=document.createElement('p');line.append(a);el('receipt').append(line)}
+ }catch(e){prepared=null;el('accept').checked=false;el('pilotStatus').textContent=(submitted?'Envio possivelmente iniciado; confira a carteira: ':'Envio não concluído: ')+String(e.message).slice(0,220)}finally{pilotBusy=false;pilotButtons()}};
+el('amount').oninput=resetPilot;el('accept').onchange=pilotButtons;
+for(const field of ['source','destination'])el(field).addEventListener('change',resetPilot);
+el('refresh').addEventListener('click',resetPilot);
+
 el('source').onchange=invalidate;el('destination').onchange=invalidate;el('refresh').onclick=refresh;render();invalidate();refresh();
 </script></body></html>
