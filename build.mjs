@@ -24,6 +24,7 @@ await build({
   stdin:{contents:"export { Randomness, getDefaultQueue } from '@switchboard-xyz/on-demand';",resolveDir:process.cwd(),sourcefile:'switchboard-entry.mjs'},
   outfile:'dist/vendor/switchboard.js',bundle:true,format:'esm',platform:'browser',target:'es2022',plugins:[polyfillNode()],logLevel:'info'
 });
+await build({stdin:{contents:"export { PublicKey, VersionedTransaction, TransactionMessage, ComputeBudgetProgram } from '@solana/web3.js';",resolveDir:process.cwd(),sourcefile:'usdi-recovery-entry.mjs'},outfile:'dist/vendor/usdi-recovery.js',bundle:true,format:'esm',platform:'browser',target:'es2022',plugins:[polyfillNode()],logLevel:'info'});
 for (const file of ['usdi-bridge.html','usdi-devnet-check.html','index.html','landing.html','whitelist.html','creators.html','creators.js','creator-reserve.js','creator-deploy.js','en.html','cybercity-en.css','cybercity-en.js','vehicles-3d.js','cyberpunks.js','app.js','chain.js','chain-config.js','style.css','assets','multiplayer.js']) await cp(file,'dist/'+file,{recursive:true});
 
 execFileSync(process.execPath,['scripts/render-cyberpunk-sprites.mjs'],{stdio:'inherit'});
