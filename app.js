@@ -75,73 +75,16 @@ function activeTradingDemos(now,limit) {
 
 let tradingTimer;
 
-data.trading = ['Cyber Trading Center', () => `
-  <section class="cc-trading" aria-label="Cyber Trading Center">
-    <header class="cc-trading-hero">
-      <span class="cc-trading-tag">Cotações reais · Monitoramento ao vivo</span>
-      <h2>Arbitragem em tempo real</h2>
-      <p>Pares diretos em SOL, cbBTC e WETH · USDC e USDT</p>
-    </header>
-    <div class="cc-trading-feed">
-      <h3>Oportunidades na Solana</h3>
-      <small class="cc-trading-coverage" data-trading-coverage hidden></small>
-      <p data-trading-status role="status">Conectando ao monitor…</p>
-      <div class="cc-trading-cards"></div>
-      <template>
-      <article class="cc-trading-opportunity">
-        <p class="cc-trading-pair" data-trading-pair></p>
-        <div class="cc-trading-route">
-          <strong data-trading-buy></strong><span aria-label="para">→</span><strong data-trading-sell></strong>
-        </div>
-        <dl>
-          <div><dt>Capital de referência</dt><dd data-trading-capital></dd></div>
-          <div><dt>Margem estimada</dt><dd data-trading-margin></dd></div>
-        </dl>
-        <div class="cc-trading-expiry">Validade da cotação<progress max="3000" aria-label="Validade da cotação"></progress></div>
-      </article>
-      </template>
-    </div>
-    <section class="cc-trading-feed">
-      <h3>Oportunidades multichain</h3>
-      <small class="cc-trading-coverage">Cotações reais · DEXs em várias redes, com ponte nas rotas entre redes</small>
-      <p data-trading-cross-status role="status">Buscando oportunidades…</p>
-      <div class="cc-trading-cards" data-trading-cross-cards></div>
-      <template data-trading-cross-template>
-        <article class="cc-trading-opportunity">
-          <p class="cc-trading-pair" data-cross-token></p>
-          <strong class="cc-trading-route" data-cross-networks></strong>
-          <div class="cc-trading-expiry" data-cross-providers></div>
-          <dl>
-            <div><dt>Capital de referência</dt><dd data-cross-capital></dd></div>
-            <div><dt>Margem líquida estimada</dt><dd data-trading-margin></dd></div>
-          </dl>
-          <div class="cc-trading-expiry">Validade da cotação<progress max="20000" aria-label="Validade da cotação multichain"></progress></div>
-        </article>
-      </template>
-    </section>
-    <section class="cc-trading-feed cc-trading-demo" data-trading-demo-section hidden>
-      <h3>Arbitragem multichain</h3>
-      <small class="cc-trading-coverage">Buscando oportunidades…</small>
-      <div class="cc-trading-cards" data-trading-demo-cards></div>
-      <template data-trading-demo-template>
-        <article class="cc-trading-opportunity">
-          <p class="cc-trading-pair" data-demo-pair></p>
-          <strong class="cc-trading-route" data-demo-networks></strong>
-          <div class="cc-trading-expiry" data-demo-dexes></div>
-          <dl>
-            <div><dt>Capital</dt><dd data-demo-capital></dd></div>
-            <div><dt>Custos</dt><dd data-demo-costs></dd></div>
-            <div><dt>Lucro</dt><dd data-trading-margin></dd></div>
-          </dl>
-          <small class="cc-trading-coverage" style="font-weight:700">DevNet</small>
-        </article>
-      </template>
-    </section>
-    <dl class="cc-trading-metrics">
-      <div><dt>Operações reais</dt><dd>0</dd></div>
-      <div><dt>Receita real para o jogo</dt><dd>US$ 0,00</dd></div>
-    </dl>
-  </section>`];
+data.trading = ['Cyber Bridge Center', () => `
+<section class="cc-bridge" aria-label="Cyber Bridge Center">
+<header class="cb-hero"><div class="cb-orbit" aria-hidden="true">⇄</div><div class="cb-overline"><i></i> MAINNET / INTERCHAIN NETWORK</div><h2>CYBER <span>BRIDGE</span><br>CENTER</h2><p>Uma cidade. Um universo de redes.</p><div class="cb-networks"><span>◎ Solana</span><span>◆ BNB Chain</span><span>♦ Ethereum</span><span>◈ Base</span></div></header>
+<div class="cb-usdi"><div class="cb-token" aria-hidden="true">$</div><div><small>ECOSSISTEMA CYBERCITY</small><h3>USDI <span>AXELAR ITS</span></h3><p>Mint oficial registrado na Solana Mainnet.</p></div><a href="/bridge.html#usdi" class="cb-btn cb-primary" target="_blank" rel="noopener noreferrer">USDI Bridge ↗</a></div>
+<div class="cb-route"><strong>◎ SOLANA</strong><span>⇄</span><strong>◆ BNB CHAIN</strong><small>Rota USDI em validação</small></div>
+<div class="cb-grid"><article><div class="cb-symbol">⇄</div><h3>Multichain Bridge</h3><p>Transfira ativos entre redes com rotas disponíveis via LI.FI.</p><button class="cb-btn" id="cbLoad">Abrir bridge no painel</button></article><article><div class="cb-symbol">↗</div><h3>Swap de tokens</h3><p>Encontre tokens, cotações e custos reais no agregador.</p><a class="cb-btn" href="/bridge.html#swap" target="_blank" rel="noopener noreferrer">Abrir central completa ↗</a></article></div>
+<div id="cbWidget" hidden><p>Interface externa LI.FI · confira rede, destino e taxas na carteira. Se a extensão não funcionar no painel, abra a central completa.</p><iframe title="LI.FI Bridge e Swap" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" data-src="https://iframe.jumper.exchange/?appearance=dark&amp;integrator=cybercity" allow="clipboard-write" style="border:0;width:100%;height:650px;border-radius:14px;background:#0a111b"></iframe></div>
+<footer>SEM CUSTÓDIA · COTAÇÕES DO PROVEDOR · MAINNET REAL<br><small>Operações externas não usam saldo Devnet. Sem comissão CyberCity habilitada nesta versão.</small></footer>
+</section>`];
+function startBridgePanel(panel){const button=panel?.querySelector('#cbLoad');if(!button)return;button.onclick=()=>{const w=panel.querySelector('#cbWidget'),f=w.querySelector('iframe');if(!f.src)f.src=f.dataset.src;w.hidden=false;button.textContent='Bridge aberta';button.disabled=true;w.scrollIntoView({block:'nearest'});};}
 
 function rankTradingCards(state, started, now) {
   const quoteGroups = [
@@ -304,9 +247,9 @@ function startTradingPanel(panel) {
   display(performance.now());
   refresh();
 }
-const panelDesign={"trading":["CYBER TRADING CENTER","Central de arbitragem automatizada"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};
+const panelDesign={"trading":["CYBER BRIDGE CENTER","Transferências multichain"],"crypto":["EXCHANGE","Conversão de ativos"],"exchange":["EXCHANGE","Conversão de ativos"],"custody":["CARTEIRA INTERNA","Depósito e saque"],"liquidity":["LIQUIDEZ","Administração de pools"],"market":["CAIXAS","CyberPunks e laptops"],"inventory":["EQUIPE","Seus CyberPunks e equipamentos"],"servers":["MINERAÇÃO","Produção de HC"],"properties":["BASE DE OPERAÇÕES","Sua equipe de CyberPunks"],"shop":["LOJA","Equipamentos e infraestrutura"],"premium":["PREMIUM","Itens e melhorias"],"wallet":["CARTEIRA","Conexão e saldo Solana"],"profile":["PERFIL","Meus CyberPunks"],"team":["AFILIADOS","Indicações e comissões"],"referrals":["AFILIADOS","Convites e comissões"],"missions":["MISSÕES","Operações comunitárias"],"lab":["TECNOLOGIA","Pesquisa e desenvolvimento"],"ranking":["RANKING","Classificação e conquistas"],"clan":["CLÃ","Comunidade"],"arena":["ARENA PvP","Terminal de combate"],"admin":["ADMINISTRAÇÃO","Controles da economia"],"chain":["PROGRESSO","Conta Solana Devnet"],"energy":["ENERGIA","Gerenciamento de recursos"],"evolution":["EVOLUÇÃO","Melhorias e progressão"],"friends":["AMIGOS","Rede de jogadores"],"city":["CIDADE","Central de operações"]};
 function panelHeading(key){const info=panelDesign[key];if(!info)return '';return '<header class="terminal-heading"><div><small>CYBERCITY / '+info[0]+'</small><h2>'+info[1]+'</h2></div><span class="terminal-network">● DEVNET</span></header>';}
-function openPanel(key,note=''){clearTimeout(tradingTimer);settleMining();const d=data[key]||data.city;$('modalTitle').textContent=d[0];body.dataset.panel=key;body.innerHTML=(key==='trading'?'':panelHeading(key))+d[1]()+(["market","crypto","servers","shop","properties","energy","evolution","clan","missions","inventory"].includes(key)?`<div class="notice">Economia Devnet: caixas têm taxa de 2% incluída no preço; DEX cobra 2% por pool; saques e colheita têm taxa descontada. Compras premium têm taxa adicional. Nenhum token de teste tem valor garantido.</div>`:"")+`<div class="actions"><button class="action" id="back">Voltar à cidade</button></div>`+(note?`<div class="notice">${note}</div>`:'');modal.hidden=false;if(key==='trading')startTradingPanel(body.querySelector('.cc-trading'));body.querySelector('#back').onclick=()=>modal.hidden=true;body.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPanel(b.dataset.open));body.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));}
+function openPanel(key,note=''){clearTimeout(tradingTimer);settleMining();const d=data[key]||data.city;$('modalTitle').textContent=d[0];body.dataset.panel=key;body.innerHTML=(key==='trading'?'':panelHeading(key))+d[1]()+(["market","crypto","servers","shop","properties","energy","evolution","clan","missions","inventory"].includes(key)?`<div class="notice">Economia Devnet: caixas têm taxa de 2% incluída no preço; DEX cobra 2% por pool; saques e colheita têm taxa descontada. Compras premium têm taxa adicional. Nenhum token de teste tem valor garantido.</div>`:"")+`<div class="actions"><button class="action" id="back">Voltar à cidade</button></div>`+(note?`<div class="notice">${note}</div>`:'');modal.hidden=false;if(key==='trading')startBridgePanel(body.querySelector('.cc-bridge'));body.querySelector('#back').onclick=()=>modal.hidden=true;body.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>openPanel(b.dataset.open));body.querySelectorAll('[data-action]').forEach(b=>b.onclick=()=>act(b.dataset.action));}
 function toast(msg){$('toast').textContent='● '+msg;setTimeout(()=>$('toast').textContent='● SISTEMA CONECTADO · CIDADE ONLINE',2400);}
 // Local demonstration only; never used as evidence of on-chain funds.
 const fee2=n=>n*0.02, total2=n=>n+fee2(n);

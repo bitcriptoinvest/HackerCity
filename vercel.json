@@ -5,6 +5,20 @@
   "installCommand": "npm install --no-audit --no-fund",
   "rewrites": [
     {
+      "source": "/bridge",
+      "destination": "/bridge.html"
+    },
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "bridge.cyber-city.fun"
+        }
+      ],
+      "destination": "/bridge.html"
+    },
+    {
       "source": "/creators",
       "destination": "/creators.html"
     },
