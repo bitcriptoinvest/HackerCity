@@ -98,12 +98,13 @@ contract UsdiBscSponsorRouter is RouteLock {
 }
 
 /// @notice Ethereum hop: records authenticated receipts and forwards using
-/// prefunded ETH. Anyone may call forward; an operator must provide the worker
-/// and fund the reserve. Neither can change the recipient or seize escrow.
+/// prefunded ETH. Only the configured relay may forward after checking current
+/// fees; it cannot change the recipient or seize escrow.
 contract UsdiEthSponsorRouter is RouteLock {
     IRouterITS public immutable its;
     IRouterToken public immutable token;
     address public immutable setupAdmin;
+    address public immutable relayer;
     address public sourceRouter;
     uint256 public escrowed;
     uint256 public constant RECOVERY_DELAY = 2 days;
@@ -124,9 +125,9 @@ contract UsdiEthSponsorRouter is RouteLock {
     event RouteForwarded(bytes32 indexed id,uint256 ethGasPaid);
     event RouteRecovered(bytes32 indexed id,address indexed owner,uint256 amount);
 
-    constructor(address its_,address token_,address admin_) {
-        require(block.chainid == 1 && its_.code.length != 0 && token_.code.length != 0 && admin_ != address(0),"wrong destination");
-        its = IRouterITS(its_); token = IRouterToken(token_); setupAdmin = admin_;
+    constructor(address its_,address token_,address admin_,address relayer_) {
+        require(block.chainid == 1 && its_.code.length != 0 && token_.code.length != 0 && admin_ != address(0) && relayer_ != address(0),"wrong destination");
+        its = IRouterITS(its_); token = IRouterToken(token_); setupAdmin = admin_; relayer = relayer_;
         require(its.registeredTokenAddress(USDI_ID) == token_, "wrong USDI");
     }
     receive() external payable {}
@@ -156,6 +157,7 @@ contract UsdiEthSponsorRouter is RouteLock {
     // estimate and reserve balance before execution. If gas exceeds the cap,
     // a sponsor may top up by supplying the additional ETH with this call.
     function forward(bytes32 id) external payable nonReentrant {
+        require(msg.sender == relayer,"not configured relayer");
         Order storage o = orders[id];
         require(o.status == Status.Received,"not pending");
         require(block.timestamp < o.receivedAt + RECOVERY_DELAY,"recovery available");
