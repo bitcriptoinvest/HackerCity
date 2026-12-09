@@ -84,6 +84,19 @@ function expectedMessage(payer,blockhash){
  meta(payer,true,true),meta(root),meta(manager,true),meta(mint,true),meta(managerATA,true),meta(TOKEN),meta(ATA),meta(SYSTEM),meta(pda(ITS,'__event_authority')),meta(ITS),meta(SYSVAR),meta(META),meta(metadata,true)];
  return new TransactionMessage({payerKey:payer,recentBlockhash:blockhash,instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:1400000}),{programId:ITS,keys,data}]}).compileToV0Message();
 }
+async function checkSignature(req,res){
+ const signature=String(req.query.signature||'3WKryxUNqcdBtGMKusnxd9s2e8gBG7HaddwGoqf2tG8vkg9mhvAoJNZeRfjLB6dYzV5Jkw4QaiYpVJQLjKiimpNM');
+ if(!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature))return res.status(400).json({error:'Assinatura inválida'});
+ const results=await Promise.all(RPCS.map(async url=>{try{
+ const [genesis,status,accounts,height,history]=await Promise.all([rpc(url,'getGenesisHash'),rpc(url,'getSignatureStatuses',[[signature],{searchTransactionHistory:true}]),rpc(url,'getMultipleAccounts',[[str(incoming),str(manager),str(mint)],{encoding:'base64',commitment:'finalized'}]),rpc(url,'getBlockHeight',[{commitment:'finalized'}]),rpc(url,'getSignaturesForAddress',[str(incoming),{limit:8,commitment:'finalized'}])]);
+ if(genesis!==GENESIS)throw Error('Rede divergente');
+ const [m,tm,mi]=accounts.value;
+ const approved=m?.owner===str(GATEWAY)&&Buffer.from(m.data[0],'base64')[13]===0;
+ return {endpoint:new URL(url).hostname,signatureStatus:status.value[0],slot:accounts.context.slot,height,approved,mintExists:!!mi,managerExists:!!tm,recentIncomingHistory:history.map(x=>({signature:x.signature,slot:x.slot,err:x.err,blockTime:x.blockTime,confirmationStatus:x.confirmationStatus}))};
+ }catch(e){return {endpoint:new URL(url).hostname,error:String(e.message)}}}));
+ const bothClear=results.length===2&&results.every(x=>!x.error&&x.signatureStatus===null&&x.approved&&!x.mintExists&&!x.managerExists);
+ return res.status(200).json({signature,results,bothClear});
+}
 async function submit(req,res){
  const payer=new PublicKey('434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt');
  let sent=false;
@@ -105,7 +118,7 @@ async function submit(req,res){
  const v=sim.value,ac=v.accounts||[],cost=ac[0]?p.lamports-ac[0].lamports:null;
  if(v.err||!Number.isSafeInteger(cost)||cost<=0||cost>21000000||ac[2]?.owner!==str(ITS)||ac[3]?.owner!==str(TOKEN)||ac[4]?.owner!==str(TOKEN)||ac[5]?.owner!==str(META)||ac[1]?.owner!==str(GATEWAY)||Buffer.from(ac[1].data[0],'base64')[13]!==1)throw Error('Simulação assinada rejeitada: '+JSON.stringify(v.err));
  sent=true;
- const signature=await rpc(url,'sendTransaction',[raw,{encoding:'base64',skipPreflight:false,preflightCommitment:'confirmed',maxRetries:0}]);
+ const signature=await rpc(url,'sendTransaction',[raw,{encoding:'base64',skipPreflight:false,preflightCommitment:'confirmed',maxRetries:5}]);
  return res.status(200).json({status:'submitted',signature,costLamports:cost});
  }catch(e){return res.status(400).json({status:sent?'submission_uncertain':'not_sent',error:String(e.message).slice(0,400)});}
 }
@@ -124,7 +137,7 @@ async function simulate(url,payer){
  const data=Buffer.concat([disc('global:execute'),vec('axelar'),vec(MSG),vec(SOURCE),vec('solana'),vec(str(ITS)),HASH,vec(PAYLOAD)]);
  const keys=[meta(incoming,true),meta(signing),meta(gatewayRoot),meta(pda(GATEWAY,'__event_authority')),meta(GATEWAY),
  meta(payer,true,true),meta(root),meta(manager,true),meta(mint,true),meta(managerATA,true),meta(TOKEN),meta(ATA),meta(SYSTEM),meta(pda(ITS,'__event_authority')),meta(ITS),meta(SYSVAR),meta(META),meta(metadata,true)];
- const bh=await rpc(url,'getLatestBlockhash',[{commitment:'finalized'}]);
+ const bh=await rpc(url,'getLatestBlockhash',[{commitment:'confirmed'}]);
  const messageV0=expectedMessage(payer,bh.value.blockhash);
  const tx=new VersionedTransaction(messageV0);const bytes=Buffer.from(tx.serialize());if(bytes.length>1232)throw Error('Transaction requires address lookup table: '+bytes.length+' bytes');
  const fee=await rpc(url,'getFeeForMessage',[Buffer.from(messageV0.serialize()).toString('base64'),{commitment:'confirmed'}]);
@@ -133,7 +146,7 @@ async function simulate(url,payer){
  const eligible=!v.err&&str(payer)==='434WAtCaHtNTnkuRuGf7shyyM3khH4ytDW3HXPL2JGkt'&&accounts[3]?.owner===str(TOKEN)&&accounts[2]?.owner===str(ITS)&&accounts[4]?.owner===str(TOKEN)&&accounts[5]?.owner===str(META)&&Number.isSafeInteger(spent)&&spent>0&&spent<=21000000&&Number.isSafeInteger(fee.value)&&fee.value<=10000&&accounts[1]?.owner===str(GATEWAY)&&Buffer.from(accounts[1].data[0],'base64')[13]===1;
  return {unsignedTransaction:eligible?bytes.toString('base64'):undefined,lastValidBlockHeight:eligible?bh.value.lastValidBlockHeight:undefined,signingEligible:eligible,status:v.err?'simulation_failed':'simulation_ok',slot:sim.context.slot,err:v.err,logs:v.logs,unitsConsumed:v.unitsConsumed,bytes:bytes.length,payer:str(payer),payerBalanceLamports:p.lamports,estimatedNetworkFeeLamports:fee.value,simulatedPayerDeltaLamports:spent,accountsAfter:accounts.map((x,i)=>({address:[str(payer),str(incoming),str(manager),str(mint),str(managerATA),str(metadata)][i],owner:x?.owner,lamports:x?.lamports})),createsMint:!v.err&&accounts[3]?.owner===str(TOKEN),createsManager:!v.err&&accounts[2]?.owner===str(ITS)};
 }
-return async(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.method==='POST')return submit(req,res);if(req.method!=='GET')return res.status(405).end();
+return async(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.method==='POST')return submit(req,res);if(req.method!=='GET')return res.status(405).end();if(req.query.check==='1')return checkSignature(req,res);
  try{if(str(root)!=='4aF3gSZCYE2Nt92c1Ba7TTag8ob79xbWydUzwk3HjprL'||str(manager)!=='AAbkXETj4xNim9crK1RikvzNrvZEd2mkhYTu5F4swz3x'||str(mint)!=='GSqymoiYEvkw76kSV7cGhYpqkZ9wWK1yCd8VASHdLjPL')throw Error('PDA mismatch');
  const payer=new PublicKey(typeof req.query.payer==='string'?req.query.payer:refPayer);
  const out={simulationOnly:true,noBroadcast:true,messageId:MSG,commandId:str(new PublicKey(COMMAND)),incoming:str(incoming),manager:str(manager),mint:str(mint),referencePayer:!req.query.payer,results:[]};
