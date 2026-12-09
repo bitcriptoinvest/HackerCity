@@ -8,7 +8,7 @@
 <div class="hero"><p class="eyebrow">CyberCity ecosystem · Interchain finance</p><h1>Uma moeda.<br><span>Várias redes.</span></h1><p class="muted">Transfira USDI entre redes compatíveis por meio da infraestrutura Axelar ITS, diretamente da sua carteira.</p><div class="features"><span>Solana · Prioridade CyberCity</span><span>6 redes EVM configuradas</span><span>Sem custódia</span><span>Axelar ITS</span></div></div>
 <div class="cols"><section><h2>Consultar rota</h2><div class="route-fields"><div><label for="source">Origem</label><select id="source"></select></div><div class="route-arrow" aria-hidden="true">→</div><div><label for="destination">Destino</label><select id="destination"></select></div></div><button id="quote">Consultar taxa Axelar</button><div id="quoteStatus" class="status" role="status">Valide os contratos das duas redes antes de consultar a taxa.</div><h2 style="margin-top:24px">Transferência piloto</h2><p class="muted">Envie até 1 USDI para sua própria carteira na rede de destino. Nenhuma aprovação de gasto é solicitada.</p><button id="connect">Conectar carteira EVM</button><div id="accountStatus" class="status" role="status">Carteira não conectada.</div><label for="amount">Quantidade de USDI (máx. 1)</label><input id="amount" type="text" inputmode="decimal" value="0.1" maxlength="24" autocomplete="off" style="width:100%;padding:11px;background:#0a1322;color:#e5edf8;border:1px solid #40516b;border-radius:9px;font:inherit"><button id="prepare" disabled>Simular transferência</button><div id="pilotStatus" class="status" role="status">Confirme a rota e conecte sua carteira.</div><label><input type="checkbox" id="accept"> Entendo que esta é uma operação Mainnet real e que o destino depende da Axelar.</label><button id="send" disabled>Enviar teste pela carteira</button><div id="receipt" aria-live="polite"></div><p class="foot">Simulação local não garante entrega entre redes. A taxa ITS não inclui o gás local. Confira os dados na carteira antes de assinar. Não repita uma operação enviada enquanto a anterior estiver pendente.</p></section>
 <section><h2>Redes USDI</h2><div id="networks" aria-live="polite"></div><button id="refresh">Verificar contratos na blockchain</button><p class="foot">Solana: consulta do TokenManager ITS pelo mesmo Token ID. Rotas Solana permanecem bloqueadas até confirmar o mint do jogo e testar transferências. Falha RPC não prova ausência de registro.</p></section></div>
-<section><h2>Identidade do token</h2><label>Contrato Ethereum fornecido</label><code id="origin"></code><label>Interchain Token ID</label><code id="token"></code><label>Axelar ITS EVM</label><code id="service"></code><label>Axelar ITS Solana Mainnet</label><code>itsAUdHnV2K99ppbM6d6WUDac8MD54RAE7dUKHnw1Eg</code><label>TokenManager USDI esperado (PDA calculado, não prova registro)</label><code>AAbkXETj4xNim9crK1RikvzNrvZEd2mkhYTu5F4swz3x</code><a href="https://axelarscan.io/" target="_blank" rel="noopener noreferrer">Axelarscan</a> · <a href="https://docs.axelar.dev/its/overview" target="_blank" rel="noopener noreferrer">Documentação ITS</a></section>
+<section><h2>Mint USDI · Ethereum</h2><p class="muted">Emissão administrativa Mainnet para a própria carteira autorizada pelo contrato. Utilize a carteira criadora do USDI. Limite piloto da interface: 1 USDI por operação. A emissão aumenta a oferta e não cria lastro.</p><label for="mintAmount">Quantidade de USDI</label><input id="mintAmount" type="text" inputmode="decimal" value="0.1" maxlength="24" autocomplete="off" style="width:100%;padding:12px;background:#0b111c;color:#f2f6ff;border:1px solid #35445c;border-radius:12px;font:inherit"><button id="mintCheck">Verificar permissão e simular mint</button><div id="mintStatus" class="status" role="status">Conecte a carteira criadora no painel de transferência acima e selecione Ethereum na carteira.</div><label><input id="mintAccept" type="checkbox" disabled> Autorizo a emissão real para minha própria carteira e o pagamento de gás em ETH.</label><button id="mintSend" disabled>Emitir USDI pela carteira</button><div id="mintReceipt" aria-live="polite"></div></section><section><h2>Identidade do token</h2><label>Contrato Ethereum fornecido</label><code id="origin"></code><label>Interchain Token ID</label><code id="token"></code><label>Axelar ITS EVM</label><code id="service"></code><label>Axelar ITS Solana Mainnet</label><code>itsAUdHnV2K99ppbM6d6WUDac8MD54RAE7dUKHnw1Eg</code><label>TokenManager USDI esperado (PDA calculado, não prova registro)</label><code>AAbkXETj4xNim9crK1RikvzNrvZEd2mkhYTu5F4swz3x</code><a href="https://axelarscan.io/" target="_blank" rel="noopener noreferrer">Axelarscan</a> · <a href="https://docs.axelar.dev/its/overview" target="_blank" rel="noopener noreferrer">Documentação ITS</a></section>
 <p class="foot">Sem custódia · Sem servidor próprio permanente · Consultas públicas RPC e API Axelar. Nenhuma paridade de preço é garantida.</p></main>
 <script>
 'use strict';
@@ -122,15 +122,16 @@ const qty=n=>'0x'+BigInt(n).toString(16);
 let wallet=null,account=null,prepared=null,pilotBusy=false,submitted=false;
 const validHash=h=>typeof h==='string'&&/^0x[0-9a-f]{64}$/i.test(h);
 function pilotButtons(){
- el('prepare').disabled=pilotBusy||submitted||busy||!account||+el('source').value===+el('destination').value||states.get(+el('source').value)?.status!=='ok'||states.get(+el('destination').value)?.status!=='ok';
- el('send').disabled=pilotBusy||submitted||!prepared||!el('accept').checked;
- el('connect').disabled=pilotBusy||submitted;
+ if(typeof mintButtons==='function')mintButtons();
+ el('prepare').disabled=mintLocked||pilotBusy||submitted||busy||!account||+el('source').value===+el('destination').value||states.get(+el('source').value)?.status!=='ok'||states.get(+el('destination').value)?.status!=='ok';
+ el('send').disabled=mintLocked||pilotBusy||submitted||!prepared||!el('accept').checked;
+ el('connect').disabled=mintLocked||pilotBusy||submitted;
 }
-function resetPilot(){prepared=null;el('accept').checked=false;el('pilotStatus').textContent=submitted?'Teste já enviado nesta sessão. Confira o histórico antes de repetir.':'Simule novamente para confirmar os dados e a taxa.';pilotButtons()}
+function resetPilot(){resetMint();prepared=null;el('accept').checked=false;el('pilotStatus').textContent=submitted?'Teste já enviado nesta sessão. Confira o histórico antes de repetir.':'Simule novamente para confirmar os dados e a taxa.';pilotButtons()}
 function walletStatus(){el('accountStatus').textContent=account?'Conectada: '+account+' · Destino: mesma carteira':'Carteira não conectada.'}
 async function request(method,params=[]){if(!wallet)throw Error('Carteira não conectada');return wallet.request({method,params})}
 async function assertWallet(c,expected){const [id,accounts]=await Promise.all([request('eth_chainId'),request('eth_accounts')]);if(BigInt(id)!==BigInt(c.id)||!addressOK(accounts[0])||accounts[0].toLowerCase()!==expected.toLowerCase())throw Error('Rede ou conta da carteira mudou. Simule novamente.')}
-el('connect').onclick=async()=>{if(pilotBusy||submitted)return;try{
+el('connect').onclick=async()=>{if(mintLocked||pilotBusy||submitted)return;try{
  const candidates=window.ethereum?.providers||[window.ethereum];
  const p=candidates.find(x=>x?.isMetaMask)||candidates.find(x=>x?.request);if(!p)throw Error('Abra no navegador com MetaMask ou carteira EVM compatível');
  if(wallet!==p){wallet=p;wallet.on?.('accountsChanged',a=>{account=addressOK(a[0])?a[0]:null;walletStatus();resetPilot()});wallet.on?.('chainChanged',resetPilot)}
@@ -155,11 +156,11 @@ async function preparePilot(s,d,who,raw){
  return {s,d,who,raw,fee,local,tx,time:Date.now()};
 }
 function showPrepared(p){el('pilotStatus').textContent='Simulação local aprovada: '+p.raw+' USDI · '+p.s.name+' → '+p.d.name+' · Destino '+p.who+' · Taxa ITS '+units(p.fee)+' '+p.s.gas+' · Gás local estimado '+units(p.local)+' '+p.s.gas+' (pode variar).';pilotButtons()}
-el('prepare').onclick=async()=>{if(pilotBusy||submitted||!account)return;resetPilot();pilotBusy=true;pilotButtons();
+el('prepare').onclick=async()=>{if(mintLocked||pilotBusy||submitted||!account)return;resetPilot();pilotBusy=true;pilotButtons();
  const s=chains.find(c=>c.id===+el('source').value),d=chains.find(c=>c.id===+el('destination').value),who=account,raw=el('amount').value.trim();
  try{if(!s||!d||s===d)throw Error('Selecione redes diferentes');if(BigInt(await request('eth_chainId'))!==BigInt(s.id))await request('wallet_switchEthereumChain',[{chainId:qty(s.id)}]);el('pilotStatus').textContent='Validando contratos, saldo, gás e chamada...';const p=await preparePilot(s,d,who,raw);if(account?.toLowerCase()!==who.toLowerCase()||+el('source').value!==s.id||+el('destination').value!==d.id||el('amount').value.trim()!==raw)throw Error('Dados alterados; simule novamente');prepared=p;showPrepared(p)}
  catch(e){prepared=null;el('pilotStatus').textContent='Simulação bloqueada: '+String(e.message).slice(0,240)}finally{pilotBusy=false;pilotButtons()}};
-el('send').onclick=async()=>{if(pilotBusy||submitted||!prepared||!el('accept').checked)return;const p=prepared;pilotBusy=true;pilotButtons();try{
+el('send').onclick=async()=>{if(mintLocked||pilotBusy||submitted||!prepared||!el('accept').checked)return;const p=prepared;pilotBusy=true;pilotButtons();try{
  if(Date.now()-p.time>60000)throw Error('Cotação expirada. Simule novamente.');
  await assertWallet(p.s,p.who);
  const fresh=await preparePilot(p.s,p.d,p.who,p.raw);
@@ -178,5 +179,37 @@ el('amount').oninput=resetPilot;el('accept').onchange=pilotButtons;
 for(const field of ['source','destination'])el(field).addEventListener('change',resetPilot);
 el('refresh').addEventListener('click',resetPilot);
 
+
+const mintChain=chains.find(c=>c.id===1);
+let mintPrepared=null,mintLocked=false,mintSubmitted=false;
+const mintWordAddress=a=>a.slice(2).toLowerCase().padStart(64,'0');
+function mintButtons(){el('mintCheck').disabled=mintLocked||mintSubmitted||pilotBusy||submitted;el('mintAccept').disabled=mintLocked||mintSubmitted||!mintPrepared;el('mintSend').disabled=mintLocked||mintSubmitted||pilotBusy||submitted||!mintPrepared||!el('mintAccept').checked;}
+function resetMint(){mintPrepared=null;el('mintAccept').checked=false;mintButtons()}
+async function checkMint(who,raw){
+ if(!addressOK(who))throw Error('Conecte a carteira criadora no painel acima');
+ await assertWallet(mintChain,who);
+ const identity=await inspect(mintChain);
+ if(identity.status!=='ok'||identity.address.toLowerCase()!==ORIGIN.toLowerCase())throw Error('Identidade USDI Ethereum não confirmada');
+ const read=async data=>request('eth_call',[{to:ORIGIN,data},'latest']);
+ const [id,service,decimals,allowed]=await Promise.all([read('0x129d8188'),read('0x09c6bed9'),read('0x313ce567'),read('0xaa271e1a'+mintWordAddress(who))]);
+ if(id.toLowerCase()!==ID||addr(service).toLowerCase()!==ITS.toLowerCase()||!/^0x[0-9a-f]{64}$/i.test(decimals)||Number(BigInt(decimals))!==identity.decimals)throw Error('Identidade USDI divergente no RPC da carteira');
+ if(typeof allowed!=='string'||allowed.toLowerCase()!=='0x'+word(1))throw Error('Carteira sem permissão MINTER confirmada no contrato');
+ const amount=amountUnits(raw,identity.decimals);
+ const tx={from:who,to:ORIGIN,data:'0x40c10f19'+mintWordAddress(who)+word(amount),value:'0x0'};
+ const result=await request('eth_call',[tx,'latest']);
+ if(result!=='0x')throw Error('Resposta da simulação de mint inesperada');
+ const gas=BigInt(await request('eth_estimateGas',[tx]));
+ const [native,price]=await Promise.all([request('eth_getBalance',[who,'latest']),request('eth_gasPrice')]);
+ const cost=gas*BigInt(price);
+ if(gas<=0n||cost<=0n||BigInt(native)<cost)throw Error('Saldo ETH insuficiente ou estimativa de gás inválida');
+ await assertWallet(mintChain,who);
+ return {who,raw,tx,cost,time:Date.now()};
+}
+function showMint(p){el('mintStatus').textContent='Permissão MINTER e simulação local aprovadas: '+p.raw+' USDI para '+p.who+' · Gás estimado '+units(p.cost)+' ETH. Confira e confirme na carteira.';mintButtons()}
+el('mintCheck').onclick=async()=>{if(mintLocked||mintSubmitted||pilotBusy||submitted)return;resetMint();if(!account){el('mintStatus').textContent='Conecte a carteira criadora acima.';return}const who=account,raw=el('mintAmount').value.trim();mintLocked=true;pilotButtons();mintButtons();try{if(BigInt(await request('eth_chainId'))!==1n)throw Error('Selecione Ethereum Mainnet na sua carteira');el('mintStatus').textContent='Validando identidade, permissão e gás...';const p=await checkMint(who,raw);if(account?.toLowerCase()!==who.toLowerCase()||el('mintAmount').value.trim()!==raw)throw Error('Dados alterados; simule novamente');mintPrepared=p;showMint(p)}catch(e){el('mintStatus').textContent='Mint bloqueado: '+String(e.message).slice(0,240)}finally{mintLocked=false;pilotButtons();mintButtons()}};
+el('mintSend').onclick=async()=>{if(mintLocked||mintSubmitted||pilotBusy||submitted||!mintPrepared||!el('mintAccept').checked)return;const p=mintPrepared;mintLocked=true;pilotButtons();mintButtons();try{if(Date.now()-p.time>60000)throw Error('Simulação expirada. Simule novamente.');const fresh=await checkMint(p.who,p.raw);if(mintPrepared!==p||!el('mintAccept').checked||account?.toLowerCase()!==p.who.toLowerCase()||el('mintAmount').value.trim()!==p.raw)throw Error('Dados alterados; simule novamente');if(fresh.cost>p.cost){mintPrepared=fresh;el('mintAccept').checked=false;showMint(fresh);el('mintStatus').textContent+=' Gás atualizado; confirme novamente.';return}await assertWallet(mintChain,p.who);if(mintPrepared!==p||!el('mintAccept').checked||el('mintAmount').value.trim()!==p.raw)throw Error('Dados alterados');mintSubmitted=true;mintPrepared=null;el('mintStatus').textContent='Confira a emissão na carteira. Não repita até verificar a transação.';let hash;try{hash=await request('eth_sendTransaction',[fresh.tx])}catch(e){if(e.code===4001)mintSubmitted=false;throw e}if(!validHash(hash))throw Error('Hash inválido; confira o histórico da carteira');const link=document.createElement('a');link.textContent='Ver transação de mint no Etherscan';link.href='https://etherscan.io/tx/'+hash;link.target='_blank';link.rel='noopener noreferrer';el('mintReceipt').replaceChildren(link);el('mintStatus').textContent='Mint submetido; confirme o sucesso no Etherscan antes de usar os USDI.'}catch(e){mintPrepared=null;el('mintAccept').checked=false;el('mintStatus').textContent=(mintSubmitted?'Envio possivelmente iniciado; confira o histórico: ':'Mint não concluído: ')+String(e.message).slice(0,220)}finally{mintLocked=false;pilotButtons();mintButtons()}};
+el('mintAmount').oninput=resetMint;el('mintAccept').onchange=mintButtons;
+
 el('source').onchange=invalidate;el('destination').onchange=invalidate;el('refresh').onclick=refresh;render();invalidate();refresh();
+mintButtons();
 </script></body></html>
