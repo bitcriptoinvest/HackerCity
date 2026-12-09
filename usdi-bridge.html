@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#080d19;color:#e5edf8;font:15px/1.5 system-ui,sans-serif;min-height:100vh;background-image:radial-gradient(ellipse at 75% 0%,#1a2542,transparent 58%)}main{max-width:920px;margin:auto;padding:30px 16px 70px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #293549;padding:0 0 18px;gap:14px}.brand{font-weight:850;font-size:23px;letter-spacing:.06em}.brand em{font-style:normal;color:#4ce1c4}small,.muted{color:#a1afc5}.pill{font-size:11px;background:#1a2934;color:#a6e9d8;padding:5px 10px;border:1px solid #2c514a;border-radius:20px;white-space:nowrap}h1{font-size:clamp(28px,6vw,48px);letter-spacing:-.045em;margin:28px 0 6px}h2{font-size:19px;margin-top:0}section{border:1px solid #2a384e;background:#111b2b;border-radius:18px;padding:20px;margin-top:18px}.cols{display:grid;grid-template-columns:1fr 1fr;gap:18px}.cols section{min-width:0}label{display:block;color:#a1afc5;font-size:13px;margin:12px 0 6px}select,button{font:inherit;border:1px solid #40516b;border-radius:9px;padding:11px;color:#e5edf8;background:#0a1322;width:100%}button{cursor:pointer;background:#49d8bd;color:#052822;border-color:#49d8bd;font-weight:750;margin-top:14px}button:disabled{background:#243148;color:#a0aec0;border-color:#38455c;cursor:not-allowed}a{color:#76e3d4}code{overflow-wrap:anywhere;display:block;font-size:12px;color:#cbd9ee;margin-bottom:12px}.network{border-bottom:1px solid #2a384e;padding:12px 0}.network:last-child{border:0}.network b{display:block}.network p{margin:3px 0;color:#a1afc5;font-size:13px;overflow-wrap:anywhere}.network a{overflow-wrap:anywhere;font-size:12px}.ok{color:#60e9be!important}.warn{color:#f5c27b!important}.status{background:#0b1524;border:1px solid #304259;border-radius:10px;padding:12px;margin:12px 0;overflow-wrap:anywhere}.foot{font-size:12px;color:#a1afc5;margin-top:20px}button:focus-visible,select:focus-visible,a:focus-visible{outline:2px solid #7dffe3;outline-offset:3px}@media(max-width:700px){.cols{grid-template-columns:1fr}section{padding:16px}}
 </style></head><body><main>
-<header><div class="brand"><em>USDI</em> BRIDGE</div><span class="pill">MAINNET · DIAGNÓSTICO</span></header>
+<header><div class="brand"><em>USDI</em> BRIDGE</div><span class="pill">MAINNET · DIAGNÓSTICO V1.1</span></header>
 <h1>Uma moeda. Várias redes.</h1><p class="muted">Infraestrutura Axelar ITS · Portal independente de consulta e preparação de transferências.</p>
 <div class="cols"><section><h2>Consultar rota</h2><label for="source">Origem</label><select id="source"></select><label for="destination">Destino</label><select id="destination"></select><button id="quote">Consultar taxa Axelar</button><div id="quoteStatus" class="status" role="status">Valide os contratos das duas redes antes de consultar a taxa.</div><button disabled>Transferências ainda bloqueadas</button><p class="foot">Esta versão não assina transações, não solicita aprovações nem movimenta tokens. A taxa consultada cobre a comunicação ITS; a taxa da transação de origem é adicional.</p></section>
 <section><h2>Redes USDI</h2><div id="networks" aria-live="polite"></div><button id="refresh">Verificar contratos na blockchain</button><p class="foot">Falha RPC não prova ausência de registro. Solana exige validação separada do mint e token manager.</p></section></div>
@@ -18,8 +18,8 @@ const chains=[
 {name:'Ethereum',key:'Ethereum',id:1,gas:'ETH',rpc:'https://ethereum-rpc.publicnode.com',explorer:'https://etherscan.io/address/'},
 {name:'BNB Chain',key:'binance',id:56,gas:'BNB',rpc:'https://bsc-rpc.publicnode.com',explorer:'https://bscscan.com/address/'},
 {name:'Avalanche',key:'Avalanche',id:43114,gas:'AVAX',rpc:'https://avalanche-c-chain-rpc.publicnode.com',explorer:'https://snowtrace.io/address/'},
-{name:'Polygon',key:'Polygon',id:137,gas:'POL',rpc:'https://polygon-bor-rpc.publicnode.com',explorer:'https://polygonscan.com/address/'},
-{name:'Arbitrum',key:'arbitrum',id:42161,gas:'ETH',rpc:'https://arbitrum-one-rpc.publicnode.com',explorer:'https://arbiscan.io/address/'},
+{name:'Polygon',key:'Polygon',id:137,gas:'POL',rpc:'https://polygon-bor-rpc.publicnode.com',fallbacks:['https://polygon.drpc.org','https://polygon-rpc.com'],explorer:'https://polygonscan.com/address/'},
+{name:'Arbitrum',key:'arbitrum',id:42161,gas:'ETH',rpc:'https://arbitrum-one-rpc.publicnode.com',fallbacks:['https://arb1.arbitrum.io/rpc','https://arbitrum.drpc.org'],explorer:'https://arbiscan.io/address/'},
 {name:'Base',key:'base',id:8453,gas:'ETH',rpc:'https://base-rpc.publicnode.com',explorer:'https://basescan.org/address/'}
 ];
 const el=x=>document.getElementById(x),states=new Map();let busy=false,version=0;
@@ -29,7 +29,7 @@ const fetchJSON=async(url,body)=>{const r=await fetch(url,{method:'POST',headers
 async function rpc(c,method,params){const r=await fetchJSON(c.rpc,{jsonrpc:'2.0',id:1,method,params});if(r.error||!('result'in r))throw Error(r.error?.message||'Resposta RPC inválida');return r.result}
 const call=(c,to,data)=>rpc(c,'eth_call',[{to,data},'latest']);
 function addr(v){if(!/^0x[0-9a-f]{64}$/i.test(v)||!/^0x0{24}/i.test(v))throw Error('Endereço ABI inválido');return '0x'+v.slice(-40)}
-async function inspect(c){try{
+async function inspectEndpoint(c){try{
 const network=await rpc(c,'eth_chainId',[]);if(BigInt(network)!==BigInt(c.id))throw Error('RPC em rede incorreta');
 const code=await rpc(c,'eth_getCode',[ITS,'latest']);if(code==='0x')throw Error('ITS indisponível neste RPC');
 const t=addr(await call(c,ITS,'0xb90d6afd'+ID.slice(2)));
@@ -40,10 +40,36 @@ if(tokenCode==='0x'||tokenId.toLowerCase()!==ID||addr(service).toLowerCase()!==I
 const d=Number(BigInt(decimals));if(d<0||d>255)throw Error('Decimais inválidos');
 return {status:'ok',address:t,decimals:d,message:'Token ID, ITS e contrato confirmados'};
 }catch(e){return {status:'error',message:'Não confirmado: '+String(e.message).slice(0,180)}}}
+async function inspect(c){
+ const errors=[];
+ for(const endpoint of [c.rpc,...(c.fallbacks||[])]){
+  const result=await inspectEndpoint({...c,rpc:endpoint});
+  if(result.status==='ok')return result;
+  errors.push(result.message);
+ }
+ return {status:'error',message:'Não confirmado após '+errors.length+' RPC(s): '+errors[errors.length-1]};
+}
+function parseITSFee(text){
+ const raw=text.trim();
+ let value;
+ if(/^\d+$/.test(raw))value=raw;
+ else{
+  const result=JSON.parse(raw);
+  value=typeof result==='string'?result:result?.totalFee??result?.result?.totalFee??result?.result;
+  if(typeof value==='number'&&Number.isSafeInteger(value))value=String(value);
+ }
+ if(typeof value!=='string'||!/^\d+$/.test(value)||BigInt(value)<=0n)throw Error('Formato de taxa não confirmado');
+ return BigInt(value);
+}
+async function estimateFee(s,d){
+ const response=await fetch('https://api.axelarscan.io/gmp/estimateITSFee',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sourceChain:s.key.toLowerCase(),destinationChain:d.key,event:'InterchainTransfer',showDetailedFees:false}),signal:AbortSignal.timeout(15000)});
+ if(!response.ok)throw Error('Axelar HTTP '+response.status);
+ return parseITSFee(await response.text());
+}
 function render(){const root=el('networks');root.replaceChildren();for(const c of chains){const s=states.get(c.id)||{message:'Consulta pendente'};const item=document.createElement('div');item.className='network';const title=document.createElement('b');title.textContent=c.name;const info=document.createElement('p');info.textContent=s.message;info.className=s.status==='ok'?'ok':s.status==='error'?'warn':'';item.append(title,info);if(s.address){const a=document.createElement('a');a.textContent=s.address;a.href=c.explorer+s.address;a.target='_blank';a.rel='noopener noreferrer';item.append(a)}root.append(item)}const item=document.createElement('div');item.className='network';const b=document.createElement('b');b.textContent='Solana';const p=document.createElement('p');p.textContent='Integração pendente: confirmar mint Mainnet e registro ITS.';p.className='warn';item.append(b,p);root.append(item)}
 function invalidate(){version++;el('quoteStatus').textContent='Valide os contratos das duas redes antes de consultar a taxa.';const s=+el('source').value,d=+el('destination').value;el('quote').disabled=busy||s===d||states.get(s)?.status!=='ok'||states.get(d)?.status!=='ok'}
 async function refresh(){busy=true;states.clear();render();invalidate();el('refresh').disabled=true;try{await Promise.all(chains.map(async c=>{states.set(c.id,await inspect(c));render()}))}finally{busy=false;el('refresh').disabled=false;invalidate()}}
 function units(n){const raw=n.toString().padStart(19,'0');return raw.slice(0,-18)+'.'+raw.slice(-18).replace(/0+$/,'').padEnd(1,'0')}
-el('quote').onclick=async()=>{const s=chains.find(c=>c.id===+el('source').value),d=chains.find(c=>c.id===+el('destination').value);if(!s||!d||s===d||states.get(s.id)?.status!=='ok'||states.get(d.id)?.status!=='ok')return;const v=++version;el('quote').disabled=true;el('quoteStatus').textContent='Consultando taxa ITS...';try{const raw=await fetchJSON('https://api.axelarscan.io/gmp/estimateITSFee',{sourceChain:s.key,destinationChain:d.key,event:'InterchainTransfer'});const val=typeof raw==='string'?raw:raw?.totalFee??raw?.result?.totalFee??raw?.result;if(typeof val!=='string'||!/^\d+$/.test(val)||BigInt(val)<=0n)throw Error('Formato de taxa não confirmado');if(v===version)el('quoteStatus').textContent='Taxa ITS estimada: '+units(BigInt(val))+' '+s.gas+' · '+s.name+' → '+d.name+' · Exclui gás local; confirme novamente antes de enviar.'}catch(e){if(v===version)el('quoteStatus').textContent='Não foi possível obter uma taxa verificável. '+String(e.message).slice(0,160)}finally{if(v===version)el('quote').disabled=false}};
+el('quote').onclick=async()=>{const s=chains.find(c=>c.id===+el('source').value),d=chains.find(c=>c.id===+el('destination').value);if(!s||!d||s===d||states.get(s.id)?.status!=='ok'||states.get(d.id)?.status!=='ok')return;const v=++version;el('quote').disabled=true;el('quoteStatus').textContent='Consultando taxa ITS...';try{const val=await estimateFee(s,d);if(v===version)el('quoteStatus').textContent='Taxa ITS estimada: '+units(BigInt(val))+' '+s.gas+' · '+s.name+' → '+d.name+' · Exclui gás local; confirme novamente antes de enviar.'}catch(e){if(v===version)el('quoteStatus').textContent='Não foi possível obter uma taxa verificável. '+String(e.message).slice(0,160)}finally{if(v===version)el('quote').disabled=false}};
 el('source').onchange=invalidate;el('destination').onchange=invalidate;el('refresh').onclick=refresh;render();invalidate();refresh();
 </script></body></html>
