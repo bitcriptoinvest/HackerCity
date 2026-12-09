@@ -82,7 +82,7 @@ function expectedMessage(payer,blockhash){
  const data=Buffer.concat([disc('global:execute'),vec('axelar'),vec(MSG),vec(SOURCE),vec('solana'),vec(str(ITS)),HASH,vec(PAYLOAD)]);
  const keys=[meta(incoming,true),meta(signing),meta(gatewayRoot),meta(pda(GATEWAY,'__event_authority')),meta(GATEWAY),
  meta(payer,true,true),meta(root),meta(manager,true),meta(mint,true),meta(managerATA,true),meta(TOKEN),meta(ATA),meta(SYSTEM),meta(pda(ITS,'__event_authority')),meta(ITS),meta(SYSVAR),meta(META),meta(metadata,true)];
- return new TransactionMessage({payerKey:payer,recentBlockhash:blockhash,instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:1400000}),{programId:ITS,keys,data}]}).compileToV0Message();
+ return new TransactionMessage({payerKey:payer,recentBlockhash:blockhash,instructions:[ComputeBudgetProgram.setComputeUnitLimit({units:1400000}),ComputeBudgetProgram.setComputeUnitPrice({microLamports:1000}),{programId:ITS,keys,data}]}).compileToV0Message();
 }
 async function checkSignature(req,res){
  const signature=String(req.query.signature||'3WKryxUNqcdBtGMKusnxd9s2e8gBG7HaddwGoqf2tG8vkg9mhvAoJNZeRfjLB6dYzV5Jkw4QaiYpVJQLjKiimpNM');
