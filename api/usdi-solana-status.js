@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto');
 const ID='0xd3b8208b37a3ff60f70e51083ba4b3f4f0ad1cc17fc49f2b5ac7cacebfd65af4';
 const ITS='itsAUdHnV2K99ppbM6d6WUDac8MD54RAE7dUKHnw1Eg';
 const ROOT='4aF3gSZCYE2Nt92c1Ba7TTag8ob79xbWydUzwk3HjprL';
-const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2d';
+const GENESIS='5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const ENDPOINTS=['https://api.mainnet-beta.solana.com','https://solana-rpc.publicnode.com','https://solana.drpc.org'];
 const TOKEN_PROGRAMS=['TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb'];
 const program=new PublicKey(ITS),id=Buffer.from(ID.slice(2),'hex');
@@ -32,12 +32,15 @@ async function check(url){const endpoint=new URL(url).hostname;let observedManag
  if([0,1,4].includes(b[8])&&info.mintAuthority!==manager)throw Error('Autoridade divergente');
  return {endpoint,status:'registered',address:mint,decimals:info.decimals,slot:a.context.slot,observedManager:true};
  }catch(e){return {endpoint,status:'error',observedManager,observedMint,error:String(e.message).slice(0,200)};}}
+
+async function transactionStatus(){const hash='0xa5b88ff07a5e57ff9196b8ac693ecc76ec0e430ed63aac829701793955ef8b55';const url='https://ethereum-rpc.publicnode.com';try{const [chain,tx,receipt]=await Promise.all([rpc(url,'eth_chainId'),rpc(url,'eth_getTransactionByHash',[hash]),rpc(url,'eth_getTransactionReceipt',[hash])]);if(chain!=='0x1')throw Error('Wrong Ethereum network');const expected='0x83a93500d23fbc3e82b410ad07a6a9f7a0670d66';const original='90c8101de193162508dd8c0eb075a924a09ccb95f500bc721ad4a50cc94689b5';const matches=tx?.to?.toLowerCase()===expected&&tx?.from?.toLowerCase()==='0xc2fb6919a09966c0e7fad7e790a0ab106c1ec12c'&&tx?.input?.toLowerCase().startsWith('0x010987dc'+original)&&tx?.input?.toLowerCase().includes('736f6c616e61');return {hash,found:!!tx,status:receipt?(receipt.status==='0x1'?'success':'reverted'):tx?'pending':'not_found',matchesExpectedDeployment:!!matches,from:tx?.from,to:tx?.to,valueWei:tx?BigInt(tx.value).toString():null,feeWei:receipt?String(BigInt(receipt.gasUsed)*BigInt(receipt.effectiveGasPrice)):null,block:receipt?Number(BigInt(receipt.blockNumber)):null};}catch(e){return {hash,status:'unknown',error:String(e.message)};}}
+
 module.exports=async(req,res)=>{res.setHeader('Cache-Control','no-store');if(req.method!=='GET')return res.status(405).end();try{
  if(root.toBase58()!==ROOT||manager!=='AAbkXETj4xNim9crK1RikvzNrvZEd2mkhYTu5F4swz3x'||nativeMint!=='GSqymoiYEvkw76kSV7cGhYpqkZ9wWK1yCd8VASHdLjPL')throw Error('PDA divergente; implantação bloqueada');
- const results=await Promise.all(ENDPOINTS.map(check));const missing=results.filter(r=>r.status==='missing').length;const registered=results.filter(r=>r.status==='registered');const present=results.some(r=>r.observedManager||r.observedMint);
+ const [results,ethereumTransaction]=await Promise.all([Promise.all(ENDPOINTS.map(check)),transactionStatus()]);const missing=results.filter(r=>r.status==='missing').length;const registered=results.filter(r=>r.status==='registered');const present=results.some(r=>r.observedManager||r.observedMint);
  let status='error',message='Não foi possível confirmar o estado em dois RPCs independentes.';
  let address,decimals;
  if(registered.length&&registered.every(r=>r.address===registered[0].address&&r.decimals===registered[0].decimals)){status='registered';address=registered[0].address;decimals=registered[0].decimals;message='TokenManager e mint encontrados; não reimplantar.';}
  else if(missing>=2&&!present){status='missing';message='Ausência do TokenManager e mint confirmada em '+missing+' RPCs Mainnet finalizados.';}
- res.status(200).json({status,message,tokenId:ID,manager,nativeMint,missing,address,decimals,results});
+ res.status(200).json({status,message,tokenId:ID,manager,nativeMint,missing,address,decimals,results,ethereumTransaction});
  }catch(e){res.status(502).json({status:'error',message:String(e.message)});}};
