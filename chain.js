@@ -3307,12 +3307,12 @@ async function readCharacterExperience(c,items){
  }));
 }
 const militaryRanks=['Recruta','Soldado','Sargento','Capitão','Coronel','General'];
-function experienceThreshold(level){const n=Math.min(100,Math.max(1,level))-1;return 100*n+Math.floor(40100*n*Math.max(0,n-1)/(99*98));}
+function experienceThreshold(level){const n=Math.min(100,Math.max(1,level))-1;return 100*n+Math.floor(90100*n*Math.max(0,n-1)/(99*98));}
 function characterExperienceHtml(x,state){
  if(!x)return '<p class="muted">'+(state==='ready'?'Equipe um personagem com identidade individual para registrar XP.':'Consultando experiência…')+'</p>';
  const xp=x.minedNumerator/1800000000n;
  let level=1;while(level<100&&xp>=BigInt(experienceThreshold(level+1)))level++;
- const rank=Math.min(5,Math.floor(level/20)),maximum=level===100,required=maximum?50000:experienceThreshold(level+1)-experienceThreshold(level),progress=maximum?50000:Number(xp-BigInt(experienceThreshold(level)));
+ const rank=Math.min(5,Math.floor(level/20)),maximum=level===100,required=maximum?100000:experienceThreshold(level+1)-experienceThreshold(level),progress=maximum?100000:Number(xp-BigInt(experienceThreshold(level)));
  return '<section style="margin:10px 0;padding:10px;border:1px solid #554078;border-radius:8px;background:#171426"><div style="display:flex;justify-content:space-between;gap:8px"><strong>Nível '+level+' · '+militaryRanks[rank]+'</strong><small>'+(maximum?'NÍVEL MÁXIMO':progress.toLocaleString('pt-BR')+' / '+required.toLocaleString('pt-BR')+' XP')+'</small></div><progress aria-label="Experiência até o próximo nível" value="'+progress+'" max="'+required+'" style="width:100%;height:10px;accent-color:#a66bff"></progress><small>XP total: '+xp.toLocaleString('pt-BR')+' · 2 XP por HC minerado'+' · '+(rank<5?'Próxima patente: '+militaryRanks[rank+1]+' (nível '+(rank+1)*20+')':'Patente máxima')+'</small>'+(!x.registered?'<button type="button" class="action" data-character-xp-init="'+x.item+'">ATIVAR XP</button><small>Registro inicial: aluguel e taxa de rede em SOL Devnet.</small>':'<small style="display:block">Experiência confirmada na blockchain.</small>')+'</section>';
 }
 body.addEventListener('click',async e=>{
