@@ -2827,8 +2827,11 @@ async function ccTeamReadProfiles(c,p,current){
   const rows=items.length?await c.r.getMultipleAccountsInfo(items,'confirmed'):[],id=await disc('account:InventoryItem');
   rows.forEach((a,j)=>{if(!a||!a.owner.equals(c.program)||a.data.length!==43||!equal(a.data.slice(0,8),id)||!pk(a.data.slice(8,40)).equals(c.owner)||a.data[40]!==0||a.data[41]!==p.equipment[indexes[j]].hacker||a.data[42]!==1)throw Error('CyberPunk equipado inválido.');});
   const identities=await characterIdentities(c,items);
+  const experience=await readCharacterExperience(c,items);
+  const xpBySlot=new Map(items.map((item,j)=>[indexes[j],experience.get(item.toBase58())]));
+
   items.forEach((item,j)=>{const profile=identities.get(item.toBase58())||null;if(profile&&profile.rarity!==p.equipment[indexes[j]].hacker)throw Error('Raridade inconsistente.');profiles.set(indexes[j],profile);});
-  if(current()){ccTeamProfiles={owner,slots:profiles,state:'ready'};for(const actor of actors)if(!actor.vehicle){actor.teamCharacter=profiles.get(actor.teamSlot)?.id||null;}ccTeamRender(true);}
+  if(current()){ccTeamProfiles={owner,slots:profiles,experience:xpBySlot,state:'ready'};for(const actor of actors)if(!actor.vehicle){actor.teamCharacter=profiles.get(actor.teamSlot)?.id||null;}ccTeamRender(true);}
  }catch(err){if(current()){ccTeamProfiles={owner,slots:new Map(),state:'error'};for(const actor of actors)if(!actor.vehicle)actor.teamCharacter=null;ccTeamRender(true);console.warn('Identidades da equipe:',err);}}
 }
 function ccTeamProfileHtml(profile,state){
@@ -2847,7 +2850,8 @@ function ccTeamRender(force=false){
  if(ccTeamFocus<0||ccTeamFocus>=p.equipment.length)ccTeamFocus=lead>=0?lead:0;
  const slot=ccTeamFocus,e=p.equipment[slot],v=projection.slots.find(x=>x.i===slot);
  const identityState=e?.active&&ccTeamProfiles.owner===owner?ccTeamProfiles.state:'loading',profile=e?.active&&identityState==='ready'?ccTeamProfiles.slots.get(slot):null;
- const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready,identityState,profile?.id]);
+ const xp=identityState==='ready'?ccTeamProfiles.experience?.get(slot):null;
+ const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready,identityState,profile?.id,xp?.seconds?.toString(),xp?.registered]);
  if(!force&&sig===ccTeamSignature&&root.dataset.ready==='1')return;
  root.dataset.ready='1';ccTeamSignature=sig;
  const rate=Number(projection.rate)/1000000;
@@ -2856,7 +2860,7 @@ function ccTeamRender(force=false){
   const rarity=occupied?rarityNames[item.hacker]:'',color=occupied?ccTeamColors[item.hacker]:'#a9c5d7';
   return '<button type="button" class="cc-team-slot '+(i===lead?'is-leader':'')+'" data-cc-team-slot="'+i+'" aria-pressed="'+(i===slot)+'" aria-label="Slot '+(i+1)+' '+(locked?'bloqueado':occupied?rarity:'livre')+'" '+(locked?'disabled':'')+' style="--rarity:'+color+'"><span class="cc-slot-num">'+String(i+1).padStart(2,'0')+'</span>'+(i===lead?'<span class="cc-leader-crown" aria-hidden="true">♛</span>':'')+(occupied?'<img src="'+(globalThis.CCCharacterCatalog?.sprite(ccTeamProfiles.owner===owner&&ccTeamProfiles.state==='ready'?ccTeamProfiles.slots.get(i)?.id:null,0)||'assets/sprites/walk'+ccTeamAppearance(i)+'-0.png')+'" alt="" width="38" height="42"><span class="cc-slot-label">'+rarity+'</span>':'<span class="cc-slot-mark">'+(locked?'▣':'+')+'</span><span class="cc-slot-label">'+(locked?'Bloqueado':'Livre')+'</span>')+'</button>';
  }).join('');
- const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p>'+ccTeamProfileHtml(profile,identityState)+'<p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
+ const detail=e?.active?'<h3>CyberPunk · '+rarityNames[e.hacker]+'</h3><p>Slot '+(slot+1)+' · Notebook '+rarityNames[e.laptop]+' · '+(v?.resting?'Na BASE':v?.running?'Minerando':'Parado')+'</p>'+ccTeamProfileHtml(profile,identityState)+characterExperienceHtml(xp,identityState)+'<p>Bônus de raridade: +'+[0,5,10,20,30][e.hacker]+'% na produção individual.</p><button class="action" type="button" data-cc-team-leader '+(slot===lead?'disabled':'')+'>'+(slot===lead?'✓ Líder atual':'Definir como líder')+'</button><button class="action" type="button" data-cc-team-manage>DESEQUIPAR CYBERPUNK</button>':'<h3>Slot '+(slot+1)+' · '+(slot>=cap?'Bloqueado':'Livre')+'</h3><p>'+(slot>=cap?'Expanda seu laboratório para desbloquear posições.':'Equipe um CyberPunk e um notebook disponíveis no inventário.')+'</p><button class="action" type="button" data-cc-team-manage>EQUIPAR CYBERPUNK</button>';
  root.innerHTML='<div class="cc-team-head"><div><small>CYBERCITY // COMANDO</small><strong>Minha equipe</strong></div><span class="cc-team-count">'+active+' / '+cap+' ativos</span></div><div class="cc-team-stats"><div class="cc-team-stat"><small>Produção estimada</small><b>'+rate.toLocaleString('pt-BR',{maximumFractionDigits:2})+' HC/h</b></div><div class="cc-team-stat"><small>Bônus global</small><b>+'+(projection.bonus/100).toLocaleString('pt-BR')+'%</b></div><div class="cc-team-stat"><small>Mineração ativa</small><b>'+projection.slots.filter(x=>x.running).length+' / '+active+'</b></div></div><div class="cc-team-grid">'+grid+'</div>'+'<div class="cc-team-detail">'+detail+'</div><button class="action" type="button" data-cc-team-inventory>VER TODOS OS CYBERPUNKS</button><small class="cc-team-note">Somente o líder aparece na cidade. Todos os equipamentos ativos continuam produzindo conforme as regras do contrato. O líder é salvo neste navegador por carteira.</small>';
 }
 const ccTeamDock=document.getElementById('ccTeamDock');
@@ -3279,6 +3283,33 @@ body.addEventListener('click',async e=>{
   await syncWalletCity();
  }catch(err){if(out.isConnected)out.textContent=String(err.message||err);}
  finally{busy=false;if(btn.isConnected)btn.disabled=false;}
+});
+
+const characterExperienceKey=(c,item)=>dexP(c,enc('character-xp-v1'),item.toBytes());
+async function readCharacterExperience(c,items){
+ const keys=items.map(i=>characterExperienceKey(c,i)),rows=keys.length?await c.r.getMultipleAccountsInfo(keys,'confirmed'):[],d=await disc('account:CharacterExperience');
+ return new Map(items.map((item,i)=>{
+  const a=rows[i];
+  if(!a)return [item.toBase58(),{item:item.toBase58(),registered:false,seconds:0n}];
+  if(!a.owner.equals(c.program)||a.data.length!==48||!equal(a.data.slice(0,8),d)||!pk(a.data.slice(8,40)).equals(item))throw Error('Registro de experiência inválido.');
+  return [item.toBase58(),{item:item.toBase58(),registered:true,seconds:new DataView(a.data.buffer,a.data.byteOffset,a.data.byteLength).getBigUint64(40,true)}];
+ }));
+}
+const militaryRanks=['Recruta','Soldado','Sargento','Capitão','Coronel','General'];
+function characterExperienceHtml(x,state){
+ if(!x)return '<p class="muted">'+(state==='ready'?'Equipe um personagem com identidade individual para registrar XP.':'Consultando experiência…')+'</p>';
+ const xp=x.seconds/60n,level=1n+xp/100n,progress=Number(xp%100n),rank=Number(level/10n>5n?5n:level/10n);
+ return '<section style="margin:10px 0;padding:10px;border:1px solid #554078;border-radius:8px;background:#171426"><div style="display:flex;justify-content:space-between;gap:8px"><strong>Nível '+level+' · '+militaryRanks[rank]+'</strong><small>'+progress+' / 100 XP</small></div><progress aria-label="Experiência até o próximo nível" value="'+progress+'" max="100" style="width:100%;height:10px;accent-color:#a66bff"></progress><small>XP total: '+xp.toLocaleString('pt-BR')+' · '+(rank<5?'Próxima patente: '+militaryRanks[rank+1]+' (nível '+(rank+1)*10+')':'Patente máxima')+'</small>'+(!x.registered?'<button type="button" class="action" data-character-xp-init="'+x.item+'">ATIVAR XP</button><small>Registro inicial: aluguel e taxa de rede em SOL Devnet.</small>':'<small style="display:block">Experiência confirmada na blockchain.</small>')+'</section>';
+}
+body.addEventListener('click',async e=>{
+ const b=e.target.closest('[data-character-xp-init]');if(!b||busy)return;
+ if(!confirm('Registrar XP deste CyberPunk? Nenhum HC será cobrado. Aluguel da conta e taxa em SOL Devnet.'))return;
+ beginBusy('Ativação de XP');b.disabled=true;
+ try{
+  const c=await context(),item=pk(b.dataset.characterXpInit),key=characterExperienceKey(c,item);
+  if(!await c.r.getAccountInfo(key,'confirmed'))await dexTx(c,[await dexIx(c,'initialize_character_experience',[meta(c.owner,true,true),meta(item),meta(key,false,true),meta(sys())])]);
+  await syncWalletCity();ccTeamRender(true);toast('Registro de XP confirmado.');
+ }catch(err){toast(String(err.message||err));}finally{busy=false;if(b.isConnected)b.disabled=false;}
 });
 
 })();
