@@ -978,12 +978,12 @@ body.addEventListener('click',async e=>{
  const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}
  if(fixedSlot===null&&h.length&&l.length){
   const all=document.createElement('button');all.type='button';all.className='action';
-  const available=Math.min(h.length,l.length,freeSlots.length),maximum=Math.min(available,10);
-  const batchLabel=document.createElement('label');batchLabel.textContent='Pares por lote (até 10)';
+  const available=Math.min(h.length,l.length,freeSlots.length),maximum=Math.min(available,3);
+  const batchLabel=document.createElement('label');batchLabel.textContent='Pares por lote (até 3)';
   const atomicNote=document.createElement('small');atomicNote.textContent=hcWalletKind(walletProvider())==='brave'?'Brave: até a quantidade selecionada, limitada ao que cabe em uma única transação. Os demais pares ficam disponíveis para o próximo lote.':'Uma solicitação de assinatura por lote compatível.';
   const batchQuantity=document.createElement('select');batchQuantity.setAttribute('aria-label','Quantidade de pares para equipar');
   for(let n=1;n<=maximum;n++){const opt=document.createElement('option');opt.value=String(n);opt.textContent=String(n);batchQuantity.append(opt);}
-  batchQuantity.value=String(Math.min(maximum,5));
+  batchQuantity.value=String(maximum);
   const paintBatch=()=>{const n=Number(batchQuantity.value);all.textContent=n===available?'EQUIPAR TODOS ('+n+')':'EQUIPAR '+n+' PARES';};
   batchQuantity.onchange=paintBatch;paintBatch();batchLabel.append(batchQuantity);
   const bulkStatus=document.createElement('p');bulkStatus.setAttribute('role','status');bulkStatus.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
@@ -998,7 +998,7 @@ body.addEventListener('click',async e=>{
     const rank=(a,b)=>b.account.data[41]-a.account.data[41]||a.pubkey.toBase58().localeCompare(b.pubkey.toBase58());
     const chars=free.filter(x=>x.account.data[40]===0).sort(rank),books=free.filter(x=>x.account.data[40]===1).sort(rank);
     const positions=current.equipment.map((x,i)=>i<cap&&!x.active?i:-1).filter(i=>i>=0);
-    const requested=Number(batchQuantity.value);if(!Number.isInteger(requested)||requested<1||requested>10)throw Error('Escolha de 1 a 10 pares.');
+    const requested=Number(batchQuantity.value);if(!Number.isInteger(requested)||requested<1||requested>3)throw Error('Escolha de 1 a 3 pares.');
     planned=Math.min(requested,chars.length,books.length,positions.length);
     if(!planned)throw Error('Nenhum par ou slot livre. Atualize o inventário.');
     const labMetas=mode?[meta(laboratoryKey(f),false,true)]:[];
