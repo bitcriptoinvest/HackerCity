@@ -46,14 +46,17 @@ function hcRpcFetchFactory(fetcher,clock=()=>Date.now(),sleep=ms=>new Promise(re
  };
 }
 let hcSharedRpc=null;
-// Prefer Helius for reads via our same-origin relay. The public Devnet RPC
-// stays the transport for signed writes and WebSockets; writes never fall back.
+// All game RPC reads, signed writes and confirmation polling use Helius first.
+// Only reads may fall back to the public Devnet endpoint.
 function hcDevnetTransport(fetcher,origin){
  let relayUntil=0;
  return async(input,init)=>{
   let request=null;try{request=JSON.parse(init?.body||'null');}catch{}
   const messages=Array.isArray(request)?request:[request];
   const reads=messages.length>0&&messages.every(x=>typeof x?.method==='string'&&(/^(get|is)[A-Z]/.test(x.method)||['simulateTransaction','minimumLedgerSlot'].includes(x.method)));
+  if(messages.length===1&&request?.method==='sendTransaction'){
+   return fetcher(origin+'/api/devnet-rpc',init);
+  }
   if(reads&&Date.now()>=relayUntil){
    try{
     const response=await fetcher(origin+'/api/devnet-rpc',init);
@@ -69,7 +72,33 @@ function hcDevnetTransport(fetcher,origin){
   return fetcher(input,init);
  };
 }
-const rpc=()=>hcSharedRpc||(hcSharedRpc=new solanaWeb3.Connection('https://api.devnet.solana.com',{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:hcRpcFetchFactory(hcDevnetTransport((...args)=>fetch(...args),location.origin))}));
+// Confirm via HTTP signature status rather than the public RPC WebSocket.
+async function hcConfirmDevnet(r,strategy,commitment='confirmed',clock=()=>Date.now(),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ const signature=typeof strategy==='string'?strategy:strategy.signature;
+ const validHeight=typeof strategy==='object'?strategy.lastValidBlockHeight:null;
+ const end=clock()+55000;
+ let expired=false;
+ while(clock()<end){
+  if(strategy?.abortSignal?.aborted)throw Error('Consulta de confirmação cancelada: '+signature);
+  try{
+   const result=await r.getSignatureStatuses([signature],{searchTransactionHistory:expired});
+   const value=result.value[0];
+   if(value&&(value.confirmationStatus==='finalized'||(commitment!=='finalized'&&value.confirmationStatus==='confirmed')))return {context:result.context,value:{err:value.err}};
+   if(!value&&expired)throw Object.assign(Error('Bloco expirado sem confirmação. Consulte a assinatura antes de repetir: '+signature),{hcExpired:true});
+   if(!value&&Number.isSafeInteger(validHeight))expired=await r.getBlockHeight('confirmed')>validHeight;
+  }catch(err){if(err.hcExpired)throw err;}
+  await sleep(1400);
+ }
+ throw Error('Confirmação ainda não verificada. Consulte a assinatura antes de repetir: '+signature);
+}
+const rpc=()=>{
+ if(!hcSharedRpc){
+  const r=new solanaWeb3.Connection('https://api.devnet.solana.com',{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:hcRpcFetchFactory(hcDevnetTransport((...args)=>fetch(...args),location.origin))});
+  r.confirmTransaction=(strategy,commitment)=>hcConfirmDevnet(r,strategy,commitment);
+  hcSharedRpc=r;
+ }
+ return hcSharedRpc;
+};
 const pk=x=>new solanaWeb3.PublicKey(x), enc=x=>new TextEncoder().encode(x);
 const disc=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc(x))).slice(0,8);
 const equal=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
@@ -1960,7 +1989,7 @@ async function oraoSetup(c,receipt,networkState=null){
  const treasury=pk(state.data.slice(40,72));
  return {seed,randomness,request,keys:[meta(network,false,true),meta(treasury,false,true),meta(randomness,false,true),meta(pk(ORAO_PID)),meta(request,false,true)]};
 }
-// WebSocket notification is the fast path; bounded RPC polling is the fallback.
+// Bounded HTTP polling through the same Helius transport; no public WebSocket required.
 function waitOraoResult(c,randomness,seed){
  return new Promise((resolve,reject)=>{
   let done=false,subscription=null,pollTimer=null,deadline=null;
@@ -1982,7 +2011,6 @@ function waitOraoResult(c,randomness,seed){
    if(!done)pollTimer=setTimeout(poll,900);
   }
   deadline=setTimeout(()=>finish(null,false),60000);
-  try{subscription=c.r.onAccountChange(randomness,inspect,'confirmed');}catch{}
   void poll();
  });
 }
