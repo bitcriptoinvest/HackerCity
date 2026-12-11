@@ -977,10 +977,17 @@ body.addEventListener('click',async e=>{
  if(upgraded&&p.labs===null){const activate=document.createElement('button');activate.className='action';activate.textContent='Ativar laboratório gratuito';activate.onclick=()=>openPanel('chain');out.append(activate);return;}
  const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}
  if(fixedSlot===null&&h.length&&l.length){
-  const all=document.createElement('button');all.type='button';all.className='action';all.textContent='EQUIPAR TODOS ('+Math.min(h.length,l.length,freeSlots.length)+')';
-  const bulkStatus=document.createElement('p');bulkStatus.setAttribute('role','status');bulkStatus.style.whiteSpace='pre-wrap';
+  const all=document.createElement('button');all.type='button';all.className='action';
+  const available=Math.min(h.length,l.length,freeSlots.length),maximum=Math.min(available,10);
+  const batchLabel=document.createElement('label');batchLabel.textContent='Pares por lote (até 10)';
+  const batchQuantity=document.createElement('select');batchQuantity.setAttribute('aria-label','Quantidade de pares para equipar');
+  for(let n=1;n<=maximum;n++){const opt=document.createElement('option');opt.value=String(n);opt.textContent=String(n);batchQuantity.append(opt);}
+  batchQuantity.value=String(Math.min(maximum,5));
+  const paintBatch=()=>{const n=Number(batchQuantity.value);all.textContent=n===available?'EQUIPAR TODOS ('+n+')':'EQUIPAR '+n+' PARES';};
+  batchQuantity.onchange=paintBatch;paintBatch();batchLabel.append(batchQuantity);
+  const bulkStatus=document.createElement('p');bulkStatus.setAttribute('role','status');bulkStatus.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
   all.onclick=async()=>{
-   if(busy)return;beginBusy('Equipar todos');all.disabled=true;let done=0,planned=0;const attempted=[],confirmed=new Set();
+   if(busy){bulkStatus.textContent=busyMessage();return;}beginBusy('Equipar todos');all.disabled=true;batchQuantity.disabled=true;let done=0,planned=0;const attempted=[],confirmed=new Set();bulkStatus.textContent='Consultando slots livres e itens disponíveis…';
    try{
     const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config)||f.paused)throw Error('Carteira alterada ou economia pausada.');
     if(!(await f.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
@@ -990,7 +997,8 @@ body.addEventListener('click',async e=>{
     const rank=(a,b)=>b.account.data[41]-a.account.data[41]||a.pubkey.toBase58().localeCompare(b.pubkey.toBase58());
     const chars=free.filter(x=>x.account.data[40]===0).sort(rank),books=free.filter(x=>x.account.data[40]===1).sort(rank);
     const positions=current.equipment.map((x,i)=>i<cap&&!x.active?i:-1).filter(i=>i>=0);
-    planned=Math.min(chars.length,books.length,positions.length);
+    const requested=Number(batchQuantity.value);if(!Number.isInteger(requested)||requested<1||requested>10)throw Error('Escolha de 1 a 10 pares.');
+    planned=Math.min(requested,chars.length,books.length,positions.length);
     if(!planned)throw Error('Nenhum par ou slot livre. Atualize o inventário.');
     const labMetas=mode?[meta(laboratoryKey(f),false,true)]:[];
     if(mode&&await cycleMode(f)){
@@ -1023,9 +1031,9 @@ body.addEventListener('click',async e=>{
     await hcBuySignedBoxBatch(f,plans,msg=>{bulkStatus.textContent=msg;},(plan,sig)=>{done++;confirmed.add(sig);},sig=>{attempted.push(sig);},'equipar');
     bulkStatus.textContent=done+' pares equipados e confirmados! Atualize os equipamentos para ver os slots.';
    }catch(err){const unresolved=attempted.filter(sig=>!confirmed.has(sig));bulkStatus.textContent=done+'/'+planned+' pares confirmados. '+String(err.message||err)+(unresolved.length?'\nTransações a conferir: '+unresolved.join('\n'):'')+'\nAtualize o inventário antes de retomar.';}
-   finally{busy=false;all.disabled=false;void syncWalletCity();}
+   finally{busy=false;all.disabled=false;batchQuantity.disabled=false;void syncWalletCity();}
   };
-  out.append(all,bulkStatus);
+  out.append(batchLabel,all,bulkStatus);
  }
  const hs=document.createElement('select'),ls=document.createElement('select');
  for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();const profile=identities.get(x.pubkey.toBase58());opt.textContent=(profile?profile.name+' · '+profile.id+' · ':'')+rarityNames[x.account.data[41]]+' · Item '+(items.indexOf(x)+1);select.appendChild(opt);}
@@ -1585,12 +1593,12 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
  // Brave independently validates the blockhash of every transaction. Pack
  // multiple existing instructions per transaction when size and simulation
  // allow; keep one signature request for the entire resulting set.
- if(kind==='brave'&&plans.length>1){
+ if((kind==='brave'||operation==='equipar')&&plans.length>1){
   const packed=[];
   const simulation=plan=>read(c.r.simulateTransaction(build(plan,initial.value,false),{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true,accounts:{encoding:'base64',addresses:[owner.toString()]}}));
   const pack=async members=>{
    const candidate={members,ixs:members.flatMap(p=>p.ixs)};
-   let fits=false;try{fits=build(candidate,initial.value,false).serialize().length<=1232;}catch{}
+   let fits=false;try{const candidateTx=build(candidate,initial.value);fits=(legacy?candidateTx.serialize({requireAllSignatures:false,verifySignatures:false}):candidateTx.serialize()).length<=1232;}catch{}
    if(fits){
     const sim=await simulation(candidate);
     if(!sim.value.err){packed.push({...candidate,preflight:sim});return;}
@@ -1608,7 +1616,7 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
    if(sim.value.err){
     const detail=JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).join(' ');
     if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(detail))throw Error('Saldo SOL Devnet insuficiente. Nenhuma compra enviada.');
-    throw Error('Uma caixa do lote não passou na simulação. Nenhuma compra enviada: '+detail.slice(0,450));
+    throw Error('Falha na simulação de '+action+'. Nenhuma transação deste lote enviada: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-12).join('\n'));
    }
    const post=sim.value.accounts?.[0]?.lamports;
    if(!Number.isSafeInteger(post))throw Error('Não foi possível estimar os custos SOL. Nenhuma compra enviada.');
