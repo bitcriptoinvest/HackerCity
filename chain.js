@@ -172,11 +172,12 @@ const cycleKey=c=>dexP(c,enc('mining-cycle'),c.player.toBytes());
 const conditionKey=(c,item)=>dexP(c,enc('item-condition'),item.toBytes());
 const cycleMode=c=>laboratoryMode(c,'check_mining_cycle_v1','CheckMiningCycleV1');
 async function readMiningState(c){
- const [b,k,g]=await c.r.getMultipleAccountsInfo([bonusKey(c),cycleKey(c),genesisMissionKey(c)],'confirmed');
+ const [b,k,g,t]=await c.r.getMultipleAccountsInfo([bonusKey(c),cycleKey(c),genesisMissionKey(c),technologyKey(c)],'confirmed');
  let bonuses=null,cycle=null;
  if(b){const d=b.data;if(!b.owner.equals(c.program)||d.length!==20||!equal(d.slice(0,8),await disc('account:MiningBonuses'))||d[8]>1||d[9]>1)throw Error('Bônus inválido.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);bonuses={tools:!!d[8],server:!!d[9],vipUntil:v.getBigInt64(10,true),vipBps:v.getUint16(18,true)&0x0fff,genesisBps:Math.min(6,v.getUint16(18,true)>>12)*800};}
  if(k){const d=k.data;if(!k.owner.equals(c.program)||d.length!==224||!equal(d.slice(0,8),await disc('account:MiningCycle')))throw Error('Ciclo inválido.');const v=new DataView(d.buffer,d.byteOffset,d.byteLength);cycle=Array.from({length:24},(_,i)=>({energy:v.getUint32(8+9*i,true),wear:v.getUint32(12+9*i,true),resting:!!d[16+9*i]}));}
  if(bonuses&&g){const d=g.data;if(!g.owner.equals(c.program)||d.length!==49||!equal(d.slice(0,8),await disc('account:GenesisLiquidity')))throw Error('Missão Gênesis inválida.');bonuses.rewardStart=new DataView(d.buffer,d.byteOffset,d.byteLength).getBigInt64(41,true);}
+ if(bonuses&&t)bonuses.technologyBps=500*(await decodeTechnology(c,t)).level;
  return {bonuses,cycle};
 }
 async function ensureCycle(c,lab){
@@ -1347,7 +1348,17 @@ async function dexTx(c,ixs,progress=()=>{}){
 }
 const genesisSettlingInstructions=new Set(["initialize_laboratories","initialize_mining_cycle","set_base_rest","service_equipment","initialize_mining_bonuses","recover_vip_bonus","grant_equipment","claim_starter","equip_pair","unequip_legacy_pair","unequip_pair","harvest","claim_tokens","collect_hc","purchase_shop","purchase"]);
 const genesisMissionKey=c=>dexP(c,enc('genesis-liquidity-v2'),c.config.toBytes());
-async function dexIx(c,name,keys,args=[]){if(genesisSettlingInstructions.has(name))keys=[...keys,meta(genesisMissionKey(c))];return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
+const technologyKey=c=>dexP(c,enc('technology-v1'),c.player.toBytes());
+const technologyMiningInstructions=new Set(['set_base_rest','service_equipment','recover_vip_bonus','grant_equipment','claim_starter','equip_pair','unequip_legacy_pair','unequip_pair','harvest','claim_tokens','collect_hc','purchase_shop','purchase','checkpoint_mining_experience']);
+const technologyGenesisInstructions=new Set(['deposit_genesis_principal','withdraw_genesis_principal','withdraw_genesis_liquidity','withdraw_genesis_internal']);
+async function dexIx(c,name,keys,args=[]){
+ if(technologyMiningInstructions.has(name)||technologyGenesisInstructions.has(name)){
+  const player=name==='grant_equipment'?keys[2].pubkey:c.player;
+  const tech=dexP(c,enc('technology-v1'),player.toBytes());
+  // Avoid adding unnecessary accounts for users who have not researched technology.
+  if(await c.r.getAccountInfo(tech,'confirmed'))keys=[...keys,meta(tech)];
+ }
+ if(genesisSettlingInstructions.has(name)||name==='checkpoint_mining_experience'||name==='reveal_technology')keys=[...keys,meta(genesisMissionKey(c))];return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
 body.addEventListener('click',async e=>{const btn=e.target.closest('[data-dex-refresh],[data-dex-swap],[data-pool-init],[data-pool-fund],[data-pool-withdraw]');if(!btn||busy)return;if(btn.hasAttribute('data-dex-swap')){clearTimeout(dexQuoteTimer);++dexQuoteVersion;}const out=document.getElementById('hcDexStatus');if(!out)return;let priceMoved=false;++dexSnapshotVersion;beginBusy("Operação DEX");btn.disabled=true;out.classList.remove('dex-warning');try{const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');const m=meta,w=k=>m(k,false,true),owner=m(c.owner,true,true),config=m(c.config),player=m(c.player),token=m(dexToken()),system=m(sys()),rent=m(dexRent());
 if(btn.hasAttribute('data-pool-init')||btn.hasAttribute('data-pool-fund')||btn.hasAttribute('data-pool-withdraw')){if(!isCreator())throw Error('Acesso restrito');const k=Number(document.getElementById('hcPoolCurrency').value),p=await dexPool(c,k);if(btn.hasAttribute('data-pool-init')){if(!c.paused)throw Error('Pause a economia primeiro');const ixs=[];if(!await c.r.getAccountInfo(p.token))ixs.push(await dexIx(c,'initialize_exchange',[owner,config,m(p.mint),m(p.usdi),w(p.token),token,system,rent],[k]));if(!await c.r.getAccountInfo(p.sol))ixs.push(await dexIx(c,'initialize_sol_pool',[owner,config,w(p.sol),system],[k]));if(ixs.length)await dexTx(c,ixs);}else if(btn.hasAttribute('data-pool-withdraw')){if(!c.paused)throw Error('Pause a economia primeiro');const optional=(raw,dec)=>{const v=raw.trim().replace(',','.');return !v||/^0+(?:\.0+)?$/.test(v)?0n:dexUnits(v,dec)};const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo para retirar.');const [rs,rt]=await dexRes(c,p);if(n>rt||s>rs)throw Error('Reservas insuficientes');const ap=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ap)[0];if(!confirm('Retirar '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL para a carteira administrativa?'))return;await dexTx(c,[new solanaWeb3.TransactionInstruction({programId:ap,keys:[owner,w(ata),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}),await dexIx(c,'withdraw_pool_liquidity',[owner,config,w(p.sol),m(p.mint),w(p.token),w(ata),token,...(k===1?[m(dexP(c,enc('genesis-liquidity-v2'),c.config.toBytes()))]:[])],[k,...dexU64(s),...dexU64(n)])]);}else{await dexRes(c,p);const optional=(raw,dec)=>!raw.trim()||/^0+(?:\.0+)?$/.test(raw.trim())?0n:dexUnits(raw.trim(),dec);const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo.');const ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0];if(!confirm('Doar liquidez de '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL? Retirada administrativa somente com economia pausada.'))return;await dexTx(c,[...(n>0n?[new solanaWeb3.TransactionInstruction({programId:dexToken(),keys:[w(ata),m(p.mint),w(p.token),owner],data:Uint8Array.from([12,...dexU64(n),6])})]:[]),...(s>0n?[solanaWeb3.SystemProgram.transfer({fromPubkey:c.owner,toPubkey:p.sol,lamports:s})]:[])]);}const [s,t]=await dexRes(c,p);out.textContent='Reservas: '+dexDisplay(t,k)+' '+dexNames[k]+' / '+dexDisplay(s,2)+' SOL';refreshDexSnapshot();return;}
 const from=Number(document.getElementById('hcDexFrom').value),to=Number(document.getElementById('hcDexTo').value);if(from===to)throw Error('Escolha moedas diferentes');const raw=document.getElementById('hcDexAmount').value,n=dexUnits(raw,from===2?9:6),bps=dexSlippage(),wallet=dexP(c,enc('personal-sol'),c.player.toBytes()),ixs=[];await dexCheckFunds(c,from,n);const plan=await dexPlan(c,from,to,n,bps);
@@ -1386,7 +1397,7 @@ data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return
 const notebookSeconds=i=>[168,336,504,720,1080][i]*3600;
 function miningProjection(p,now=Math.floor(Date.now()/1000)){
  const elapsed=Math.max(0,now-Number(p.last)),window=Math.min(28800,elapsed);
- const b=p.bonuses,permanent=200*(p.labs??0)+(b?[500,1500,250,750,300,100].reduce((n,x,i)=>n+(p.premium[i]?x:0),0)+(b.tools?50:0)+(b.server?100:0)+(b.genesisBps||0):0);
+ const b=p.bonuses,permanent=200*(p.labs??0)+(b?[500,1500,250,750,300,100].reduce((n,x,i)=>n+(p.premium[i]?x:0),0)+(b.tools?50:0)+(b.server?100:0)+(b.genesisBps||0)+(b.technologyBps||0):0);
  const vip=b?Math.min(3000,b.vipBps):0,vipWindow=b?Math.max(0,Math.min(window,Number(b.vipUntil-p.last))):0;
  const rewardStart=Number(b?.rewardStart||0),rewardEnd=rewardStart+2592000,rewardActive=rewardStart>0&&now>=rewardStart&&now<rewardEnd;
  let numerator=p.remainder,rate=0n;const slots=[];
@@ -3206,6 +3217,68 @@ body.addEventListener('click',async e=>{
   }
   out.textContent=stock?'Disponíveis: '+stock.available+' · Reservados: '+stock.pending+' · Emitidos: '+stock.used:'Registro não inicializado. Faça o upgrade antes de inicializar.';
  }catch(e){out.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}
+});
+
+async function decodeTechnology(c,a){
+ if(!a)return {level:0,attempts:0,pending:false,seed:null};
+ const d=a.data;if(!a.owner.equals(c.program)||d.length!==79||!equal(d.slice(0,8),await disc('account:TechnologyProgress'))||!pk(d.slice(8,40)).equals(c.owner)||d[46]>1)throw Error('Conta de tecnologia inválida.');
+ const v=new DataView(d.buffer,d.byteOffset,d.byteLength),level=v.getUint16(40,true);
+ if(level>10)throw Error('Nível tecnológico inválido.');
+ return {level,attempts:v.getUint32(42,true),pending:!!d[46],seed:d.slice(47,79)};
+}
+const researchPrice=level=>{let p=1000000000n;for(let i=0;i<level;i++)p=p*3n/2n;return p;};
+const researchLabel=level=>Number(researchPrice(level))/1e6;
+const researchFormat=level=>researchLabel(level).toLocaleString('pt-BR',{maximumFractionDigits:6});
+data.lab=['Central Tecnológica',()=>{
+ setTimeout(()=>{if(!busy&&document.getElementById('hcTechState'))void refreshTechnology();},0);
+ return '<section class="hc-menu-card"><h3>PESQUISA E DESENVOLVIMENTO</h3><div id="hcTechState" role="status">Consultando tecnologia na Devnet…</div><div class="item">Nível atual <strong id="hcTechLevel">—</strong></div><div class="item">Preço por tentativa <strong id="hcTechPrice">—</strong></div><div class="item">Chance de sucesso <strong id="hcTechChance">—</strong></div><div class="item">Bônus de produção <strong id="hcTechBonus">—</strong></div><p class="muted">Cada descoberta avança um nível. Uma falha consome o custo da tentativa. Taxas ORAO e SOL adicionais.</p><div class="actions"><button class="action" data-tech-refresh>Atualizar</button><button class="action" data-tech-start disabled>PESQUISAR</button><button class="action" data-tech-reveal hidden>REVELAR RESULTADO</button></div><details><summary>Progressão tecnológica</summary>'+Array.from({length:10},(_,i)=>'<div class="item">Nível '+(i+1)+' · +'+(i+1)*5+'% produção <strong>'+researchFormat(i)+' HC · '+(60-5*i)+'%</strong></div>').join('')+'</details></section>';
+}];
+function paintTechnology(state,message){
+ const out=document.getElementById('hcTechState');if(!out)return;
+ const set=(id,v)=>{const n=document.getElementById(id);if(n)n.textContent=v;};
+ set('hcTechState',message||(state.pending?'Sorteio solicitado. Revele quando o ORAO confirmar.':'Tentativas registradas: '+state.attempts));
+ set('hcTechLevel',state.level+'/10');set('hcTechBonus','+'+state.level*5+'%');
+ set('hcTechPrice',state.level===10?'Concluído':researchFormat(state.level)+' HC');set('hcTechChance',state.level===10?'—':(60-state.level*5)+'%');
+ const start=document.querySelector('[data-tech-start]'),reveal=document.querySelector('[data-tech-reveal]');
+ if(start){start.disabled=state.pending||state.level>=10;start.textContent=state.level===10?'NÍVEL MÁXIMO':'PESQUISAR · '+researchFormat(state.level)+' HC';}
+ if(reveal){reveal.hidden=!state.pending;reveal.disabled=false;}
+}
+async function refreshTechnology(){
+ const out=document.getElementById('hcTechState');if(!out)return;
+ try{const c=await context();const a=await c.r.getAccountInfo(technologyKey(c),'confirmed');if(!out.isConnected||connected!==c.owner.toString())return;paintTechnology(await decodeTechnology(c,a));}
+ catch(e){if(out.isConnected)out.textContent=String(e.message||e);}
+}
+body.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-tech-refresh],[data-tech-start],[data-tech-reveal]');if(!btn||busy)return;
+ if(btn.hasAttribute('data-tech-refresh')){await refreshTechnology();return;}
+ const out=document.getElementById('hcTechState');if(!out)return;
+ beginBusy('Pesquisa tecnológica');btn.disabled=true;
+ try{
+  const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+  const key=technologyKey(c),a=await c.r.getAccountInfo(key,'confirmed'),before=await decodeTechnology(c,a);
+  const own=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),tech=meta(key,false,true);
+  if(btn.hasAttribute('data-tech-start')){
+   if(before.pending||before.level>=10)throw Error('Pesquisa pendente ou nível máximo.');
+   if(!confirm('Pesquisar por '+researchFormat(before.level)+' HC? Chance: '+(60-before.level*5)+'%. Taxas ORAO e SOL adicionais.'))return;
+   const source=dexP(c,enc('personal'),c.player.toBytes()),reserve=dexP(c,enc('reserve'),c.config.toBytes());
+   const oracle=await oraoSetup(c,key),ixs=[];
+   if(!a)ixs.push(await dexIx(c,'initialize_technology',[own,config,player,tech,meta(sys())]));
+   ixs.push(await dexIx(c,'start_technology',[own,config,player,tech,meta(c.mint),meta(source,false,true),meta(reserve,false,true),...oracle.keys.slice(0,4),meta(dexToken()),meta(sys())],Array.from(oracle.seed)));
+   await dexTx(c,ixs,v=>{if(out.isConnected)out.textContent=v;});
+   paintTechnology(await decodeTechnology(c,await c.r.getAccountInfo(key,'confirmed')),'Pesquisa enviada ao ORAO.');
+  }else{
+   if(!before.pending)throw Error('Nenhuma pesquisa pendente.');
+   const randomness=oraoP(enc('orao-vrf-randomness-request'),before.seed);
+   const oracle=await c.r.getAccountInfo(randomness,'confirmed');
+   if(!oracle||!oracle.owner.equals(pk(ORAO_PID))||oracle.data.length<137||oracle.data[8]!==1)throw Error('Sorteio ainda pendente no ORAO. Tente revelar novamente, sem nova cobrança em HC.');
+   const labs=await laboratoryMetas(c);if(labs.length!==3)throw Error('Ative o ciclo de mineração.');
+   await dexTx(c,[await dexIx(c,'reveal_technology',[own,config,meta(c.player,false,true),tech,meta(randomness),...labs])],v=>{if(out.isConnected)out.textContent=v;});
+   const after=await decodeTechnology(c,await c.r.getAccountInfo(key,'confirmed'));
+   paintTechnology(after,after.level>before.level?'Parabéns! Tecnologia nível '+after.level+' desbloqueada.':'Pesquisa sem sucesso. Seu progresso foi preservado.');
+  }
+  await syncWalletCity();
+ }catch(err){if(out.isConnected)out.textContent=String(err.message||err);}
+ finally{busy=false;if(btn.isConnected)btn.disabled=false;}
 });
 
 })();
