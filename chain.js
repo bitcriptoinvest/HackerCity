@@ -1233,7 +1233,7 @@ function hcBoxBatchKinds(cyberpunks,notebooks){
 }
 function hcBoxBatchControls(){
  const options=Array.from({length:11},(_,n)=>'<option value="'+n+'"'+(n===10?' selected':'')+'>'+n+'</option>').join('');
- return '<section class="hc-menu-card"><h3>Comprar em lote</h3><p>Até 10 CyberPunks e 10 notebooks por operação. Cada caixa mantém seu próprio sorteio.</p><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><label>CyberPunks<select id="hcBatchCyber">'+options+'</select></label><label>Notebooks<select id="hcBatchNotebook">'+options+'</select></label></div><p id="hcBatchTotal" role="status">20 caixas · 500.000 HC ou 50 USDI</p><div class="actions"><button type="button" class="action" data-box-batch="0">COMPRAR COM HC</button><button type="button" class="action" data-box-batch="1">COMPRAR COM USDI</button></div><small>Assine cada transação na carteira. Abra as caixas compradas em Minhas caixas. Custos adicionais de rede e ORAO em SOL Devnet.</small></section>';
+ return '<section class="hc-menu-card"><h3>Comprar em lote</h3><p>Até 10 CyberPunks e 10 notebooks por operação. Cada caixa mantém seu próprio sorteio.</p><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><label>CyberPunks<select id="hcBatchCyber">'+options+'</select></label><label>Notebooks<select id="hcBatchNotebook">'+options+'</select></label></div><p id="hcBatchTotal" role="status">20 caixas · 500.000 HC ou 50 USDI</p><div class="actions"><button type="button" class="action" data-box-batch="0">COMPRAR COM HC</button><button type="button" class="action" data-box-batch="1">COMPRAR COM USDI</button></div><small>Revise o lote em uma solicitação de assinatura na carteira compatível. Abra as caixas compradas em Minhas caixas. Custos adicionais de rede, aluguel e ORAO em SOL Devnet. Sem autorização permanente.</small></section>';
 }
 body.addEventListener('change',e=>{
  if(!['hcBatchCyber','hcBatchNotebook'].includes(e.target.id))return;
@@ -1465,6 +1465,124 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
   if(found&&['confirmed','finalized'].includes(found.confirmationStatus))return sig;
   throw Error(uncertain+' | '+String(err?.message||err));
  }
+}
+
+// Batch purchase: the wallet authorizes the exact set once, then only these
+// signed messages are submitted. No automatic single-sign fallback or re-sign.
+async function hcSignBoxBatch(provider,owner,txs){
+ hcWalletAssert(provider,owner);
+ const kind=hcWalletKind(provider),legacy=kind==='phantom';
+ const message=t=>legacy?t.serializeMessage():t.message.serialize();
+ const expected=txs.map(t=>Uint8Array.from(message(t)));
+ const walletName={phantom:'Phantom',solflare:'Solflare',brave:'Brave'}[kind];
+ const wallet=(globalThis.CCWalletStandard?.get?.()||[]).find(w=>w.name===walletName&&w.accounts?.some(a=>a.address===owner.toString()));
+ const feature=wallet?.features?.['solana:signTransaction'],account=wallet?.accounts?.find(a=>a.address===owner.toString());
+ const standard=feature&&account?.chains?.includes('solana:devnet')&&wallet.chains?.includes('solana:devnet')&&feature.supportedTransactionVersions?.includes(legacy?'legacy':0);
+ let signed;
+ if(kind==='solflare'&&standard){
+  const outputs=await boxDeadline(feature.signTransaction(...txs.map(tx=>({account,chain:'solana:devnet',transaction:Uint8Array.from(tx.serialize())}))),120000,'Assinatura do lote não recebida. Nenhum envio realizado.');
+  if(!Array.isArray(outputs)||outputs.length!==txs.length)throw Error('A carteira não retornou todas as assinaturas. Nenhum envio realizado.');
+  signed=outputs.map(o=>solanaWeb3.VersionedTransaction.deserialize(Uint8Array.from(o.signedTransaction)));
+ }else if(typeof provider.signAllTransactions==='function'){
+  signed=await boxDeadline(provider.signAllTransactions(txs),120000,'Assinatura do lote não recebida. Nenhum envio realizado.');
+ }else if(standard){
+  const outputs=await boxDeadline(feature.signTransaction(...txs.map(tx=>({account,chain:'solana:devnet',transaction:Uint8Array.from(legacy?tx.serialize({requireAllSignatures:false,verifySignatures:false}):tx.serialize())}))),120000,'Assinatura do lote não recebida. Nenhum envio realizado.');
+  if(!Array.isArray(outputs)||outputs.length!==txs.length)throw Error('A carteira não retornou todas as assinaturas. Nenhum envio realizado.');
+  signed=outputs.map(o=>legacy?solanaWeb3.Transaction.from(o.signedTransaction):solanaWeb3.VersionedTransaction.deserialize(o.signedTransaction));
+ }else throw Error('Esta carteira não oferece assinatura em lote na Devnet. Use uma carteira compatível, como Phantom. Nenhuma compra enviada.');
+ hcWalletAssert(provider,owner);
+ if(!Array.isArray(signed)||signed.length!==txs.length)throw Error('A carteira não assinou todo o lote. Nenhum envio realizado.');
+ const reviewed=[];
+ for(let i=0;i<signed.length;i++){
+  const tx=signed[i];
+  if(!tx||typeof tx.serialize!=='function'||(typeof tx.serializeMessage==='function')!==legacy)throw Error('Formato de assinatura alterado. Nenhum envio realizado.');
+  let extraPriority=0n;
+  if(!equal(expected[i],message(tx))){
+   const result=kind==='solflare'&&!legacy?hcSolflareLoginBudgetOnly(expected[i],tx):'alteração não autorizada';
+   if(typeof result==='string'||result.priorityFee>HC_LOGIN_SOLFLARE_PRIORITY_CAP)throw Error('A carteira alterou a compra ou excedeu o limite de taxa. Nenhum envio realizado.');
+   extraPriority=result.priorityFee;
+  }
+  if(legacy)tx.serialize({requireAllSignatures:true,verifySignatures:true});
+  else if(tx.message.header.numRequiredSignatures!==1||tx.signatures.length!==1||!tx.signatures[0].some(Boolean))throw Error('Assinatura incompleta. Nenhum envio realizado.');
+  reviewed.push({tx,extraPriority});
+ }
+ return reviewed;
+}
+async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted){
+ const provider=walletProvider(),owner=c.owner,kind=hcWalletKind(provider),legacy=kind==='phantom';
+ hcWalletAssert(provider,owner);
+ const read=p=>boxDeadline(p,20000,'RPC Devnet indisponível. Consulte Minhas caixas antes de repetir.');
+ if(!(await read(c.r.getGenesisHash())).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+ const build=(plan,latest,asLegacy=legacy)=>{
+  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
+  return asLegacy?new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions):new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message());
+ };
+ status('Verificando o lote de '+plans.length+' caixas e o saldo SOL…');
+ const initial=await read(c.r.getLatestBlockhashAndContext('finalized'));
+ const balance=await read(c.r.getBalance(owner,'confirmed'));
+ let estimate=0;
+ // Independent simulations intentionally overestimate shared ATA creation.
+ for(let i=0;i<plans.length;i+=4){
+  const sims=await Promise.all(plans.slice(i,i+4).map(plan=>read(c.r.simulateTransaction(build(plan,initial.value,false),{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true,accounts:{encoding:'base64',addresses:[owner.toString()]}}))));
+  for(const sim of sims){
+   if(sim.value.err){
+    const detail=JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).join(' ');
+    if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(detail))throw Error('Saldo SOL Devnet insuficiente. Nenhuma compra enviada.');
+    throw Error('Uma caixa do lote não passou na simulação. Nenhuma compra enviada: '+detail.slice(0,450));
+   }
+   const post=sim.value.accounts?.[0]?.lamports;
+   if(!Number.isSafeInteger(post))throw Error('Não foi possível estimar os custos SOL. Nenhuma compra enviada.');
+   estimate+=Math.max(0,balance-post)+5000;
+  }
+ }
+ if(!Number.isSafeInteger(estimate)||balance<estimate)throw Error('Saldo SOL Devnet insuficiente para o lote completo. Estimativa conservadora: '+hcLoginFeeSOL(estimate)+' SOL. Nenhuma compra enviada.');
+ const {context:slot,value:latest}=await read(c.r.getLatestBlockhashAndContext('finalized'));
+ const height=await read(c.r.getBlockHeight({commitment:'confirmed',minContextSlot:slot.slot}));
+ if(latest.lastValidBlockHeight-height<45||!(await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}))).value)throw Error('Blockhash sem validade suficiente. Nenhuma compra enviada.');
+ const txs=plans.map(plan=>build(plan,latest));
+ status('Autorize o lote inteiro em uma solicitação na '+hcWalletLabel(provider)+' · '+plans.length+' caixas. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
+ const reviewed=await hcSignBoxBatch(provider,owner,txs);
+ const extra=reviewed.reduce((n,x)=>n+x.extraPriority,0n);
+ if(BigInt(await read(c.r.getBalance(owner,'confirmed')))<BigInt(estimate)+extra)throw Error('Saldo SOL insuficiente para as taxas do lote assinado. Nenhuma compra enviada.');
+ // Verify all signed message bytes and signatures before any broadcast.
+ const entries=[];
+ for(let i=0;i<reviewed.length;i++){
+  const tx=reviewed[i].tx;
+  if(!legacy){
+   if(crypto.subtle){
+    let verified;
+    try{const key=await crypto.subtle.importKey('raw',owner.toBytes(),{name:'Ed25519'},false,['verify']);verified=await crypto.subtle.verify({name:'Ed25519'},key,tx.signatures[0],tx.message.serialize());}
+    catch{const sim=await read(c.r.simulateTransaction(tx,{sigVerify:true,commitment:'confirmed'}));verified=!sim.value.err;}
+    if(!verified)throw Error('Assinatura do lote inválida. Nenhuma compra enviada.');
+   }else{const sim=await read(c.r.simulateTransaction(tx,{sigVerify:true,commitment:'confirmed'}));if(sim.value.err)throw Error('Assinatura do lote inválida. Nenhuma compra enviada.');}
+  }
+  entries.push({plan:plans[i],raw:tx.serialize(),sig:loginSignatureId(tx)});
+ }
+ hcWalletAssert(provider,owner);
+ if(new Set(entries.map(e=>e.sig)).size!==entries.length)throw Error('Assinaturas duplicadas. Nenhuma compra enviada.');
+ if(!(await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}))).value)throw Error('O lote expirou durante a assinatura. Nenhuma compra enviada.');
+ const attempted=[];let stopReason='';
+ // Submit small concurrent groups without waiting for individual confirmation.
+ // Every attempted signature is retained, including RPC timeouts.
+ for(let i=0;i<entries.length;i+=4){
+  try{hcWalletAssert(provider,owner);}catch(err){stopReason=err.message;break;}
+  const group=entries.slice(i,i+4);
+  group.forEach(e=>{attempted.push(e);onAttempted(e.sig);});
+  status('Enviando lote assinado · '+attempted.length+'/'+entries.length+'…');
+  const sent=await Promise.allSettled(group.map(async e=>{
+   const sig=await boxDeadline(c.r.sendRawTransaction(e.raw,{preflightCommitment:'confirmed',minContextSlot:slot.slot,maxRetries:3}),15000,'Envio não confirmado.');
+   if(sig!==e.sig)throw Error('Assinatura de envio divergente.');
+  }));
+  if(sent.some(x=>x.status==='rejected')){stopReason='Parte do lote não teve envio confirmado.';break;}
+ }
+ status('Conferindo '+attempted.length+' transações do lote na Devnet…');
+ const results=await Promise.allSettled(attempted.map(async e=>{
+  let found=null;
+  try{const result=await boxDeadline(c.r.confirmTransaction({...latest,signature:e.sig},'confirmed'),65000,'Confirmação pendente.');if(result.value.err)throw Error('Transação rejeitada.');return e;}
+  catch{try{found=(await read(c.r.getSignatureStatuses([e.sig],{searchTransactionHistory:true}))).value[0];}catch{}if(found&&!found.err&&['confirmed','finalized'].includes(found.confirmationStatus))return e;throw Error('Confirmação não verificada: '+e.sig);}
+ }));
+ for(const result of results)if(result.status==='fulfilled')onConfirmed(result.value.plan,result.value.sig);
+ if(stopReason||results.some(x=>x.status==='rejected')||attempted.length!==entries.length)throw Error((stopReason||'Nem todas as compras foram confirmadas.')+' Confira Minhas caixas e as assinaturas antes de repetir. Nenhuma transação foi assinada novamente.');
 }
 
 const characterRegistryKey=c=>dexP(c,enc('character-registry-v1'),c.config.toBytes());
@@ -1757,7 +1875,7 @@ body.addEventListener('click',async e=>{
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-test-box],[data-box-batch]');if(!btn||busy)return;beginBusy("Compra de caixa");btn.disabled=true;
  const batch=btn.hasAttribute('data-box-batch');
- let signature=null,scene=null,stage='Preparando compra',confirmed=[],intended=0,submitted=null;const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
+ let signature=null,scene=null,stage='Preparando compra',confirmed=[],intended=0,submitted=null,batchAttempted=[];const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
  try{
  const kinds=batch?hcBoxBatchKinds(Number(document.getElementById('hcBatchCyber')?.value),Number(document.getElementById('hcBatchNotebook')?.value)):[Number(btn.dataset.testBox)];intended=kinds.length;
  const currency=Number(batch?btn.dataset.boxBatch:btn.dataset.currency||0);
@@ -1774,7 +1892,8 @@ body.addEventListener('click',async e=>{
  const bal=await c.r.getTokenAccountBalance(source,'confirmed'),unit=currency===0?25000000000n:2500000n;if(BigInt(bal.value.amount)<unit*BigInt(kinds.length))throw Error('Saldo insuficiente no cofre pessoal para toda a quantidade selecionada.');
  const stock=await characterRegistryRead(c);if(!stock)throw Error('Registro dos CyberPunks ainda não inicializado pelo administrador. Nenhuma compra enviada.');if(stock.available<kinds.filter(k=>k===0).length)throw Error('Estoque de CyberPunks insuficiente para o lote. Nenhuma compra enviada.');
  const total=(kinds.length*(currency===0?25000:2.5)).toLocaleString('pt-BR')+(currency===0?' HC':' USDI');
- if(!confirm(batch?'Comprar '+kinds.filter(k=>k===0).length+' CyberPunks e '+kinds.filter(k=>k===1).length+' notebooks por '+total+' do saldo interno? Cada caixa exige sua própria assinatura e custos SOL Devnet. Se interromper, as compras confirmadas ficam em Minhas caixas.':'Comprar e abrir caixa de teste por '+total+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ if(!batch&&!confirm('Comprar e abrir caixa de teste por '+total+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ const plans=[];
  let lastReceipt=null;
  for(const kind of kinds){
  if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Consulte Minhas caixas.');
@@ -1783,11 +1902,14 @@ body.addEventListener('click',async e=>{
  const o=await oraoSetup(c,receipt),ixs=[];
  for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys()),meta(characterRegistryKey(c),false,true)],[kind,currency,...order,...o.seed]);
- const prefix=batch?'Compra '+(confirmed.length+1)+'/'+kinds.length+' · ':'';
- progress(prefix+'Registrando sua compra…');signature=await sbBoxTx(c,[...ixs,purchase],[],msg=>progress(prefix+msg),null,sig=>{submitted=sig;});
+ if(batch){plans.push({receipt,kind,ixs:[...ixs,purchase]});continue;}
+ progress('Registrando sua compra…');signature=await sbBoxTx(c,[...ixs,purchase],[],progress,null,sig=>{submitted=sig;});
  confirmed.push({signature,receipt,kind});submitted=null;lastReceipt=receipt;
  }
- if(batch){progress(confirmed.length+' / '+intended+' caixas compradas e confirmadas. Abra todas em Minhas caixas.');void syncWalletCity();return;}
+ if(batch){
+  await hcBuySignedBoxBatch(c,plans,msg=>progress(total+' · '+msg),(plan,sig)=>{confirmed.push({signature:sig,receipt:plan.receipt,kind:plan.kind});},sig=>{batchAttempted.push(sig);});
+  progress(confirmed.length+' / '+intended+' caixas compradas e confirmadas. Abra todas em Minhas caixas.');void syncWalletCity();return;
+ }
  const kind=kinds[0],receipt=lastReceipt;
  progress('Compra confirmada. Abrindo sua caixa…');
  if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
@@ -1798,7 +1920,7 @@ body.addEventListener('click',async e=>{
  if(opening.ixs.length)await sbBoxTx(opening.c,opening.ixs,[],undefined,scene.onSigning);
  const reward=await boxDeadline(readBoxReward(opening.c,opening.item,kind,kind===0),15000,'Entrega enviada. Consulte o inventário antes de retomar.');
  scene.finish(reward);progress('Compra e abertura confirmadas: '+reward.name);void syncWalletCity();
- }catch(err){const reason=String(err.message||err);const recovery=confirmed.length?'\n'+confirmed.length+'/'+intended+' compras confirmadas.\n'+confirmed.map(x=>x.signature).join('\n')+'\nConfira Minhas caixas e o inventário. Não repita as compras confirmadas.':'';const uncertain=submitted?'\nEnvio a conferir: '+submitted+'\nNão repita antes de verificar a confirmação.':'';if(scene)scene.finish(null,reason+recovery+uncertain);const msg=stage+' — '+reason+recovery+uncertain;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene&&!batch)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();if(batch)void syncWalletCity();}
+ }catch(err){const reason=String(err.message||err);const recovery=confirmed.length?'\n'+confirmed.length+'/'+intended+' compras confirmadas.\n'+confirmed.map(x=>x.signature).join('\n')+'\nConfira Minhas caixas e o inventário. Não repita as compras confirmadas.':'';const unresolved=batchAttempted.filter(sig=>!confirmed.some(x=>x.signature===sig));const uncertain=(submitted||unresolved.length)?'\nEnvios a conferir: '+[...(submitted?[submitted]:[]),...unresolved].join('\n')+'\nNão repita antes de verificar a confirmação.':'';if(scene)scene.finish(null,reason+recovery+uncertain);const msg=stage+' — '+reason+recovery+uncertain;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene&&!batch)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();if(batch)void syncWalletCity();}
 });
 
 
