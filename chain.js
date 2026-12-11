@@ -1256,7 +1256,7 @@ body.addEventListener('change',e=>{
  const total=select.closest('[data-box-batch-panel]')?.querySelector('[data-box-total]'),quantity=Number(select.value);
  if(total&&Number.isInteger(quantity)&&quantity>=1&&quantity<=10)total.textContent=quantity+(quantity===1?' caixa · ':' caixas · ')+(quantity*25000).toLocaleString('pt-BR')+' HC ou '+(quantity*2.5).toLocaleString('pt-BR')+' USDI';
 });
-data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-box-grid">'+[['CyberPunk','caixa-hacker'],['Notebook','caixa-notebook']].map(([name,asset],i)=>'<article class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/'+asset+'.webp?v=1" alt="Caixa '+name+'" width="900" height="900" decoding="async"></div><h3>Caixa '+name+'</h3>'+hcBoxBatchControls(i)+'</article>').join('')+'</div>'+'<p class="muted">Preço inclui 2%. Custos adicionais de sorteio e rede em SOL. Compra com saldo do jogo.</p><section class="hc-menu-card"><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><section class="hc-menu-card"><h3>Chances de raridade</h3><div class="hc-rarity-strip">'+[['Comum',55,'#b7c8d6'],['Raro',28,'#65b5ff'],['Épico',12,'#c597ff'],['Lendário',4,'#ffcf76'],['Mítico',1,'#ff829b']].map(([n,p,c])=>'<div style="--rarity:'+c+'"><strong>'+p+'%</strong><small>'+n+'</small></div>').join('')+'</div></section><details class="hc-menu-card hc-menu-details"><summary>Como abrir uma caixa</summary><p>Compre até 10 caixas do mesmo tipo por lote. Em Minhas caixas, abra individualmente ou use Abrir todas. Autorize a entrega na carteira quando os sorteios terminarem. Se interromper, retome as caixas já compradas sem pagar novamente o preço da compra.</p><small>Sorteio verificável por ORAO na Devnet.</small></details>'}];
+data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-box-grid">'+[['CyberPunk','caixa-hacker'],['Notebook','caixa-notebook']].map(([name,asset],i)=>'<article class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/'+asset+'.webp?v=1" alt="Caixa '+name+'" width="900" height="900" decoding="async"></div><h3>Caixa '+name+'</h3>'+hcBoxBatchControls(i)+'</article>').join('')+'</div>'+'<p class="muted">Preço inclui 2%. Custos adicionais de sorteio e rede em SOL. Compra com saldo do jogo.</p><section class="hc-menu-card"><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><section class="hc-menu-card"><h3>Chances de raridade</h3><div class="hc-rarity-strip">'+[['Comum',55,'#b7c8d6'],['Raro',28,'#65b5ff'],['Épico',12,'#c597ff'],['Lendário',4,'#ffcf76'],['Mítico',1,'#ff829b']].map(([n,p,c])=>'<div style="--rarity:'+c+'"><strong>'+p+'%</strong><small>'+n+'</small></div>').join('')+'</div></section><details class="hc-menu-card hc-menu-details"><summary>Como abrir uma caixa</summary><p>Compre até 10 caixas do mesmo tipo por lote. Em Minhas caixas, abra individualmente ou em lotes de até 10 caixas do mesmo tipo. Autorize a entrega na carteira quando os sorteios terminarem. Se interromper, retome as caixas já compradas sem pagar novamente o preço da compra.</p><small>Sorteio verificável por ORAO na Devnet.</small></details>'}];
 const notebookSeconds=i=>[168,336,504,720,1080][i]*3600;
 function miningProjection(p,now=Math.floor(Date.now()/1000)){
  const elapsed=Math.max(0,now-Number(p.last)),window=Math.min(28800,elapsed);
@@ -1887,7 +1887,7 @@ async function hcPrepareRevealBatch(c,pending,status){
  const read=p=>boxDeadline(p,12000,'Consulta Devnet demorou. Suas caixas continuam disponíveis.');
  if(!(await read(c.r.getGenesisHash())).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
  const receipts=pending.map(e=>pk(e.receipt));
- if(!receipts.length||receipts.length>20||new Set(pending.map(e=>e.receipt)).size!==receipts.length||pending.some(e=>![0,1].includes(e.kind)))throw Error('Seleção de caixas inválida.');
+ if(!receipts.length||receipts.length>10||new Set(pending.map(e=>e.receipt)).size!==receipts.length||pending.some(e=>![0,1].includes(e.kind)||e.kind!==pending[0].kind))throw Error('Selecione até 10 caixas do mesmo tipo.');
  const requestKeys=receipts.map(receipt=>dexP(c,enc('box-orao'),receipt.toBytes()));
  const [rows,requests,receiptDisc,requestDisc]=await Promise.all([read(c.r.getMultipleAccountsInfo(receipts,'confirmed')),read(c.r.getMultipleAccountsInfo(requestKeys,'confirmed')),disc('account:BoxReceipt'),disc('account:BoxOraoRequest')]);
  const active=[],already=[];
@@ -1925,6 +1925,10 @@ async function hcPrepareRevealBatch(c,pending,status){
  }
  return {plans,already};
 }
+function hcSelectRevealBatch(entries,kind){
+ if(![0,1].includes(kind))throw Error('Tipo de caixa inválido.');
+ return entries.filter(e=>e.kind===kind).slice(0,10);
+}
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
  const out=document.getElementById('hcPendingBoxes');if(!out)return;
@@ -1934,19 +1938,37 @@ async function refreshBoxShelf(){
  const current=()=>version===boxShelfVersion&&out.isConnected&&connected===owner;
  try{
  const c=await context();
- const receipts=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:c.owner.toString()}}]});const buttons=document.createDocumentFragment();
- for(const r of receipts){const d=r.account.data;if(!equal(d.slice(0,8),await disc('account:BoxReceipt'))||d[58]!==0)continue;
- const marker=await c.r.getAccountInfo(dexP(c,enc('box-orao'),r.pubkey.toBytes()),'confirmed');
+ const receipts=await boxDeadline(c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:59},{memcmp:{offset:8,bytes:c.owner.toString()}}]}),15000,'Consulta de caixas demorou.');
+ const receiptDisc=await disc('account:BoxReceipt');
+ const pending=receipts.filter(r=>r.account.owner.equals(c.program)&&equal(r.account.data.slice(0,8),receiptDisc)&&r.account.data[58]===0&&[0,1].includes(r.account.data[40])).sort((a,b)=>a.pubkey.toString().localeCompare(b.pubkey.toString()));
+ const groups=[[],[]],markers=[];
+ for(let i=0;i<pending.length;i+=100){
+  const keys=pending.slice(i,i+100).map(r=>dexP(c,enc('box-orao'),r.pubkey.toBytes()));
+  markers.push(...await boxDeadline(c.r.getMultipleAccountsInfo(keys,'confirmed'),15000,'Consulta de sorteios demorou.'));
+ }
+ for(let i=0;i<pending.length;i++){const r=pending[i],d=r.account.data,marker=markers[i];
  let oldKey='';
  if(!marker){
  const requests=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:184},{memcmp:{offset:8,bytes:r.pubkey.toString()}}]});
  const q=requests.find(q=>q.account.data.length===184&&q.account.owner.equals(c.program));
  if(q&&equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))oldKey=pk(q.account.data.slice(112,144)).toString();
  }
- const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=oldKey;b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'CyberPunk':'Notebook');b.title=r.pubkey.toString();buttons.append(b);}
- if(current()){if(buttons.childNodes.length){
-  const count=buttons.childNodes.length;out.replaceChildren(buttons);
-  if(count>1){const all=document.createElement('button');all.type='button';all.className='action';all.dataset.boxOpenAll='1';all.textContent=count>20?'ABRIR 20 CAIXAS ('+count+' pendentes)':'ABRIR TODAS ('+count+')';out.prepend(all);}
+ const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=oldKey;b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'CyberPunk':'Notebook');b.title=r.pubkey.toString();groups[d[40]].push(b);}
+ if(current()){if(groups.some(g=>g.length)){
+  const content=document.createDocumentFragment();
+  for(let kind=0;kind<2;kind++){
+   const entries=groups[kind];if(!entries.length)continue;
+   const name=kind===0?'CyberPunks':'Notebooks';
+   const section=document.createElement('div');section.style.cssText='display:flex;flex-direction:column;gap:8px;margin:12px 0';
+   const title=document.createElement('strong');title.textContent=name+' · '+entries.length+' pendente(s)';section.append(title);
+   if(entries.length>1){
+    const all=document.createElement('button');all.type='button';all.className='action';all.dataset.boxOpenAll=String(kind);all.textContent='ABRIR '+Math.min(entries.length,10)+' '+name.toUpperCase();section.append(all);
+   }
+   const individual=document.createElement('details');const summary=document.createElement('summary');summary.textContent='Abrir individualmente';individual.append(summary,...entries);section.append(individual);
+   if(entries.length===1){section.append(entries[0]);individual.remove();}
+   content.append(section);
+  }
+  out.replaceChildren(content);
  }else out.textContent='Você ainda não tem caixas para abrir.';}
  }catch(err){if(current()){console.warn('Consulta de caixas:',err);out.textContent='Não foi possível carregar suas caixas. Tente atualizar.';}}
 }
@@ -1965,7 +1987,9 @@ body.addEventListener('click',async e=>{
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-open-all]');if(!btn||busy)return;
  const out=document.getElementById('hcPendingBoxes');if(!out)return;
- const pending=Array.from(out.querySelectorAll('[data-box-reveal]'),b=>({receipt:b.dataset.boxReveal,oldKey:b.dataset.randomness,kind:Number(b.dataset.kind)})).slice(0,20);
+ const kind=Number(btn.dataset.boxOpenAll);
+ if(![0,1].includes(kind))return;
+ const pending=hcSelectRevealBatch(Array.from(out.querySelectorAll('[data-box-reveal]'),b=>({receipt:b.dataset.boxReveal,oldKey:b.dataset.randomness,kind:Number(b.dataset.kind)})),kind);
  if(!pending.length)return;
  const owner=connected;beginBusy('Abrir caixas em lote');btn.disabled=true;const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';out.before(status);
  const say=msg=>{status.textContent=msg;};let completed=[],attempted=[],error=null,c=null;
