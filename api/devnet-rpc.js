@@ -1,10 +1,24 @@
-// CyberCity Devnet: server-side read-only RPC, no signing or transaction submission.
+// CyberCity Devnet: reads and already-signed game transactions; no server signing.
+const {VersionedTransaction}=require('@solana/web3.js');
 const PROGRAM='7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP';
+const CONFIG='6jCXDTTviBHyAoj1BWNRUuXyumVAf9m7yoTN81KQLmwp';
 const READ=new Set(['getAccountInfo','getMultipleAccounts','getLatestBlockhash','getGenesisHash','isBlockhashValid','getFeeForMessage','getBalance','getMinimumBalanceForRentExemption','getTokenAccountsByOwner','getProgramAccounts','getSignatureStatuses','getTokenAccountBalance','getBlockHeight','getTransaction','getSignaturesForAddress','getSignatureStatus','getSlot','getBlockTime','simulateTransaction','minimumLedgerSlot']);
 const buckets=new Map();let total={at:0,n:0};
 function allowed(r){
- if(!r||r.jsonrpc!=='2.0'||!['string','number'].includes(typeof r.id)||!READ.has(r.method))return false;
+ if(!r||r.jsonrpc!=='2.0'||!['string','number'].includes(typeof r.id)||(!READ.has(r.method)&&r.method!=='sendTransaction'))return false;
  const p=r.params??[];if(!Array.isArray(p)||p.length>6)return false;
+ if(r.method==='sendTransaction'){
+  // Only game transactions, with all signer slots populated and a bounded wire size.
+  if(typeof p[0]!=='string'||p[0].length>1644||p[1]?.encoding!=='base64'||p[1]?.skipPreflight===true)return false;
+  try{
+   const raw=Buffer.from(p[0],'base64');
+   if(raw.length>1232||raw.toString('base64')!==p[0])return false;
+   const tx=VersionedTransaction.deserialize(raw),m=tx.message,keys=m.staticAccountKeys.map(k=>k.toBase58());
+   if(tx.signatures.length!==m.header.numRequiredSignatures||tx.signatures.some(sig=>!sig.some(Boolean)))return false;
+   if(m.addressTableLookups?.length||!keys.includes(CONFIG))return false;
+   return m.compiledInstructions.some(ix=>keys[ix.programIdIndex]===PROGRAM);
+  }catch{return false;}
+ }
  if(r.method==='getProgramAccounts')return p[0]===PROGRAM&&Array.isArray(p[1]?.filters)&&p[1].filters.some(f=>Number.isInteger(f.dataSize));
  if(['getMultipleAccounts','getSignatureStatuses'].includes(r.method)&&(!Array.isArray(p[0])||p[0].length>100))return false;
  if(r.method==='getSignaturesForAddress'&&p[1]?.limit>100)return false;
@@ -34,7 +48,7 @@ function createHandler(fetcher=fetch,env=()=>process.env.HELIUS_DEVNET_RPC_URL){
    if(!body)return reply(400,-32600,'Missing body');
    const payload=JSON.stringify(body);if(Buffer.byteLength(payload)>24576)return reply(413,-32600,'Request too large');
    const entries=Array.isArray(body)?body:[body];
-   if(!entries.length||entries.length>8||!entries.every(allowed))return reply(400,-32601,'RPC method not allowed');
+   if(!entries.length||entries.length>8||(entries.some(r=>r?.method==='sendTransaction')&&entries.length!==1)||!entries.every(allowed))return reply(400,-32601,'RPC method not allowed');
    const ip=String(req.headers['x-real-ip']||req.headers['x-forwarded-for']||'unknown').split(',')[0].trim();
    if(!admit(ip,entries.length)){res.setHeader('Retry-After','2');return reply(429,429,'CyberCity RPC rate limit');}
    const endpoint=new URL(env()||'');
