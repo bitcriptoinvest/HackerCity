@@ -1508,7 +1508,8 @@ async function hcSignBoxBatch(provider,owner,txs){
  }
  return reviewed;
 }
-async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted){
+async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operation='compra'){
+ const isOpening=operation==='abertura',action=isOpening?'abertura':'compra';
  const provider=walletProvider(),owner=c.owner,kind=hcWalletKind(provider),legacy=kind==='phantom';
  hcWalletAssert(provider,owner);
  const read=p=>boxDeadline(p,20000,'RPC Devnet indisponível. Consulte Minhas caixas antes de repetir.');
@@ -1517,7 +1518,7 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted){
   const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
   return asLegacy?new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions):new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message());
  };
- status('Verificando o lote de '+plans.length+' caixas e o saldo SOL…');
+ status('Verificando '+action+' de '+plans.length+' caixas e o saldo SOL…');
  const initial=await read(c.r.getLatestBlockhashAndContext('finalized'));
  const balance=await read(c.r.getBalance(owner,'confirmed'));
  let estimate=0;
@@ -1540,7 +1541,7 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted){
  const height=await read(c.r.getBlockHeight({commitment:'confirmed',minContextSlot:slot.slot}));
  if(latest.lastValidBlockHeight-height<45||!(await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}))).value)throw Error('Blockhash sem validade suficiente. Nenhuma compra enviada.');
  const txs=plans.map(plan=>build(plan,latest));
- status('Autorize o lote inteiro em uma solicitação na '+hcWalletLabel(provider)+' · '+plans.length+' caixas. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
+ status('Autorize a '+action+' do lote inteiro em uma solicitação na '+hcWalletLabel(provider)+' · '+plans.length+' caixas. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
  const reviewed=await hcSignBoxBatch(provider,owner,txs);
  const extra=reviewed.reduce((n,x)=>n+x.extraPriority,0n);
  if(BigInt(await read(c.r.getBalance(owner,'confirmed')))<BigInt(estimate)+extra)throw Error('Saldo SOL insuficiente para as taxas do lote assinado. Nenhuma compra enviada.');
@@ -1575,14 +1576,24 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted){
   }));
   if(sent.some(x=>x.status==='rejected')){stopReason='Parte do lote não teve envio confirmado.';break;}
  }
- status('Conferindo '+attempted.length+' transações do lote na Devnet…');
- const results=await Promise.allSettled(attempted.map(async e=>{
-  let found=null;
-  try{const result=await boxDeadline(c.r.confirmTransaction({...latest,signature:e.sig},'confirmed'),65000,'Confirmação pendente.');if(result.value.err)throw Error('Transação rejeitada.');return e;}
-  catch{try{found=(await read(c.r.getSignatureStatuses([e.sig],{searchTransactionHistory:true}))).value[0];}catch{}if(found&&!found.err&&['confirmed','finalized'].includes(found.confirmationStatus))return e;throw Error('Confirmação não verificada: '+e.sig);}
- }));
- for(const result of results)if(result.status==='fulfilled')onConfirmed(result.value.plan,result.value.sig);
- if(stopReason||results.some(x=>x.status==='rejected')||attempted.length!==entries.length)throw Error((stopReason||'Nem todas as compras foram confirmadas.')+' Confira Minhas caixas e as assinaturas antes de repetir. Nenhuma transação foi assinada novamente.');
+ // A single status query per polling round avoids opening many WebSockets
+ // and hitting the public Devnet RPC with one request per signature.
+ const remaining=new Map(attempted.map(e=>[e.sig,e]));let rejected=0,settled=0;
+ const until=Date.now()+65000;
+ while(remaining.size&&Date.now()<until){
+  const signatures=[...remaining.keys()];
+  try{
+   const response=await boxDeadline(c.r.getSignatureStatuses(signatures,{searchTransactionHistory:true}),8000,'Consulta de confirmação indisponível.');
+   for(let i=0;i<signatures.length;i++){
+    const found=response.value[i],e=remaining.get(signatures[i]);
+    if(found?.err){remaining.delete(e.sig);rejected++;}
+    else if(found&&['confirmed','finalized'].includes(found.confirmationStatus)){remaining.delete(e.sig);settled++;onConfirmed(e.plan,e.sig);}
+   }
+  }catch{}
+  status('Confirmando '+action+' · '+settled+'/'+entries.length+' caixas confirmadas'+(rejected?' · '+rejected+' rejeitadas':'')+'…');
+  if(remaining.size)await new Promise(resolve=>setTimeout(resolve,2000));
+ }
+ if(stopReason||remaining.size||rejected||attempted.length!==entries.length)throw Error((stopReason||'Nem todas as transações de '+action+' foram confirmadas.')+' Confira Minhas caixas, o inventário e as assinaturas antes de repetir. Nenhuma transação foi assinada novamente.');
 }
 
 const characterRegistryKey=c=>dexP(c,enc('character-registry-v1'),c.config.toBytes());
@@ -1750,10 +1761,10 @@ function startBoxPresentation(kind){
 }
 const ORAO_PID='VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y';
 function oraoP(...seeds){return solanaWeb3.PublicKey.findProgramAddressSync(seeds,pk(ORAO_PID))[0]}
-async function oraoSetup(c,receipt){
+async function oraoSetup(c,receipt,networkState=null){
  const seed=crypto.getRandomValues(new Uint8Array(32));
  const network=oraoP(enc('orao-vrf-network-configuration')),randomness=oraoP(enc('orao-vrf-randomness-request'),seed),request=dexP(c,enc('box-orao'),receipt.toBytes());
- const state=await c.r.getAccountInfo(network,'confirmed');
+ const state=networkState||await boxDeadline(c.r.getAccountInfo(network,'confirmed'),15000,'Configuração ORAO indisponível.');
  if(!state||!state.owner.equals(pk(ORAO_PID))||state.data.length<80||!equal(state.data.slice(0,8),Uint8Array.of(212,237,148,56,97,245,51,169)))throw Error('ORAO Devnet indisponível: configuração não encontrada.');
  const treasury=pk(state.data.slice(40,72));
  return {seed,randomness,request,keys:[meta(network,false,true),meta(treasury,false,true),meta(randomness,false,true),meta(pk(ORAO_PID)),meta(request,false,true)]};
@@ -1815,6 +1826,53 @@ async function prepareBoxOpening(receipt,oldKey,kind,scene){
  return {c,item,unique,ixs:[await dexIx(c,unique?'reveal_character_orao':'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(receipt,false,true),meta(randomness),meta(request),meta(item,false,true),meta(sys()),...(unique?[meta(characterRegistryKey(c),false,true),meta(characterIdentityKey(c,item),false,true)]:[])])]};
 
 }
+// Prepare the entire reveal batch before requesting any signatures.
+ // Use a single ORAO snapshot per polling round; no per-box waits or migration
+ // prompts in a batch. All existing receipts stay independently recoverable.
+async function hcPrepareRevealBatch(c,pending,status){
+ const owner=c.owner.toString(),provider=walletProvider();
+ hcWalletAssert(provider,c.owner);
+ const read=p=>boxDeadline(p,12000,'Consulta Devnet demorou. Suas caixas continuam disponíveis.');
+ if(!(await read(c.r.getGenesisHash())).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+ const receipts=pending.map(e=>pk(e.receipt));
+ if(!receipts.length||receipts.length>20||new Set(pending.map(e=>e.receipt)).size!==receipts.length||pending.some(e=>![0,1].includes(e.kind)))throw Error('Seleção de caixas inválida.');
+ const requestKeys=receipts.map(receipt=>dexP(c,enc('box-orao'),receipt.toBytes()));
+ const [rows,requests,receiptDisc,requestDisc]=await Promise.all([read(c.r.getMultipleAccountsInfo(receipts,'confirmed')),read(c.r.getMultipleAccountsInfo(requestKeys,'confirmed')),disc('account:BoxReceipt'),disc('account:BoxOraoRequest')]);
+ const active=[],already=[];
+ for(let i=0;i<receipts.length;i++){
+  const receipt=receipts[i],kind=pending[i].kind,rr=rows[i],ra=requests[i],request=requestKeys[i],item=dexP(c,enc('item'),receipt.toBytes());
+  if(!rr||!rr.owner.equals(c.program)||rr.data.length!==59||!equal(rr.data.slice(0,8),receiptDisc)||!pk(rr.data.slice(8,40)).equals(c.owner)||rr.data[40]!==kind||![0,1].includes(rr.data[58]))throw Error('Recibo de caixa inválido. Nenhuma entrega enviada.');
+  const validRequest=ra&&ra.owner.equals(c.program)&&[104,105].includes(ra.data.length)&&equal(ra.data.slice(0,8),requestDisc)&&pk(ra.data.slice(8,40)).equals(receipt);
+  if(rr.data[58]===1){if(ra&&!validRequest)throw Error('Pedido ORAO inválido.');already.push({receipt,item,kind,unique:kind===0&&ra?.data.length===105});continue;}
+  if(!validRequest)throw Error(pending[i].oldKey?'Existe uma caixa antiga que precisa ser recuperada individualmente antes da abertura em lote. Nenhuma entrega enviada.':'Pedido ORAO não localizado ou inválido. Atualize Minhas caixas. Nenhuma entrega enviada.');
+  const seed=ra.data.slice(40,72),randomness=pk(ra.data.slice(72,104));
+  if(!randomness.equals(oraoP(enc('orao-vrf-randomness-request'),seed)))throw Error('Conta ORAO inválida.');
+  active.push({receipt,item,kind,request,seed,randomness,unique:kind===0&&ra.data.length===105});
+ }
+ const ready=new Set(),deadline=Date.now()+75000;
+ while(ready.size<active.length&&Date.now()<deadline){
+  hcWalletAssert(provider,c.owner);
+  const remaining=active.filter(e=>!ready.has(e.receipt.toString()));
+  let oracles=null;try{oracles=await read(c.r.getMultipleAccountsInfo(remaining.map(e=>e.randomness),'confirmed'));}catch{}
+  if(oracles)for(let i=0;i<remaining.length;i++){
+   const oracle=oracles[i],e=remaining[i];
+   if(!oracle||!oracle.owner.equals(pk(ORAO_PID))||oracle.data.length<73||!equal(oracle.data.slice(0,8),Uint8Array.of(139,239,184,215,227,86,191,226)))continue;
+   if(oracle.data[8]!==1)continue;
+   if(oracle.data.length<137||!pk(oracle.data.slice(9,41)).equals(c.owner)||!equal(oracle.data.slice(41,73),e.seed))throw Error('Resultado ORAO inválido. Nenhuma entrega enviada.');
+   ready.add(e.receipt.toString());
+  }
+  status('Sorteios ORAO confirmados: '+ready.size+'/'+active.length+' · aguardando os demais antes da assinatura única…');
+  if(ready.size<active.length)await new Promise(resolve=>setTimeout(resolve,1800));
+ }
+ if(ready.size!==active.length)throw Error(ready.size+'/'+active.length+' sorteios concluídos. Os demais continuam pendentes no ORAO. Nenhuma entrega enviada. Atualize Minhas caixas e retome sem comprar novamente.');
+ hcWalletAssert(provider,c.owner);
+ const plans=[];
+ for(const e of active){
+  const ix=await dexIx(c,e.unique?'reveal_character_orao':'reveal_box_orao',[meta(c.owner,true,true),meta(c.config),meta(e.receipt,false,true),meta(e.randomness),meta(e.request),meta(e.item,false,true),meta(sys()),...(e.unique?[meta(characterRegistryKey(c),false,true),meta(characterIdentityKey(c,e.item),false,true)]:[])]);
+  plans.push({...e,ixs:[ix]});
+ }
+ return {plans,already};
+}
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
  const out=document.getElementById('hcPendingBoxes');if(!out)return;
@@ -1836,7 +1894,7 @@ async function refreshBoxShelf(){
  const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=oldKey;b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'CyberPunk':'Notebook');b.title=r.pubkey.toString();buttons.append(b);}
  if(current()){if(buttons.childNodes.length){
   const count=buttons.childNodes.length;out.replaceChildren(buttons);
-  if(count>1){const all=document.createElement('button');all.type='button';all.className='action';all.dataset.boxOpenAll='1';all.textContent='ABRIR TODAS ('+count+')';out.prepend(all);}
+  if(count>1){const all=document.createElement('button');all.type='button';all.className='action';all.dataset.boxOpenAll='1';all.textContent=count>20?'ABRIR 20 CAIXAS ('+count+' pendentes)':'ABRIR TODAS ('+count+')';out.prepend(all);}
  }else out.textContent='Você ainda não tem caixas para abrir.';}
  }catch(err){if(current()){console.warn('Consulta de caixas:',err);out.textContent='Não foi possível carregar suas caixas. Tente atualizar.';}}
 }
@@ -1855,22 +1913,29 @@ body.addEventListener('click',async e=>{
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-box-open-all]');if(!btn||busy)return;
  const out=document.getElementById('hcPendingBoxes');if(!out)return;
- const pending=Array.from(out.querySelectorAll('[data-box-reveal]'),b=>({receipt:b.dataset.boxReveal,oldKey:b.dataset.randomness,kind:Number(b.dataset.kind)}));
- if(!pending.length||!confirm('Abrir '+pending.length+' caixas já compradas? Nenhuma nova compra em HC ou USDI. Assine as entregas na carteira; taxas SOL Devnet podem ser cobradas.'))return;
- const owner=connected;beginBusy('Abrir todas as caixas');btn.disabled=true;const status=document.createElement('p');status.setAttribute('role','status');status.style.whiteSpace='pre-wrap';out.before(status);
- let opened=0;const rewards=[];const scene={setStatus:msg=>{status.textContent='Abertura '+(opened+1)+'/'+pending.length+' · '+msg;},onSigning:(active,label)=>{status.textContent='Abertura '+(opened+1)+'/'+pending.length+' · '+(active?'Confirme na '+label:'Verificando entrega…');}};
+ const pending=Array.from(out.querySelectorAll('[data-box-reveal]'),b=>({receipt:b.dataset.boxReveal,oldKey:b.dataset.randomness,kind:Number(b.dataset.kind)})).slice(0,20);
+ if(!pending.length)return;
+ const owner=connected;beginBusy('Abrir caixas em lote');btn.disabled=true;const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';out.before(status);
+ const say=msg=>{status.textContent=msg;};let completed=[],attempted=[],error=null,c=null;
  try{
-  for(const entry of pending){
-   if(connected!==owner||walletProvider()?.publicKey?.toString()!==owner)throw Error('Carteira alterada.');
-   const {c,item,ixs,unique}=await prepareBoxOpening(pk(entry.receipt),entry.oldKey?pk(entry.oldKey):null,entry.kind,scene);
-   if(c.owner.toString()!==owner)throw Error('Carteira alterada.');
-   if(ixs.length)await sbBoxTx(c,ixs,[],scene.setStatus,scene.onSigning);
-   const reward=await boxDeadline(readBoxReward(c,item,entry.kind,unique),15000,'Consulte o inventário antes de retomar.');
-   rewards.push(reward.name);opened++;
+  say('Verificando caixas compradas e sorteios ORAO… Nenhum HC ou USDI será cobrado novamente.');
+  c=await boxDeadline(context(),15000,'Carteira ou RPC indisponível.');if(c.owner.toString()!==owner)throw Error('Carteira alterada.');
+  const {plans,already}=await hcPrepareRevealBatch(c,pending,say);
+  completed=already.map(plan=>({plan,sig:null}));
+  if(plans.length)await hcBuySignedBoxBatch(c,plans,say,(plan,sig)=>{completed.push({plan,sig});},sig=>{attempted.push(sig);},'abertura');
+ }catch(err){error=String(err.message||err);}
+ try{
+  const verified=[],unverified=[];
+  if(c&&connected===owner){
+   for(let i=0;i<completed.length;i+=4){
+    const group=completed.slice(i,i+4);
+    const results=await Promise.allSettled(group.map(({plan})=>boxDeadline(readBoxReward(c,plan.item,plan.kind,plan.unique),12000,'Consulte inventário.')));
+    results.forEach((result,j)=>{if(result.status==='fulfilled')verified.push(result.value.name);else unverified.push(group[j].plan.item.toString());});
+   }
   }
-  status.textContent=opened+' caixas abertas!\n'+rewards.join(' · ');
- }catch(err){status.textContent=opened+'/'+pending.length+' caixas verificadas. '+String(err.message||err)+'\nAs restantes podem ser retomadas em Minhas caixas. Não compre novamente.';}
- finally{busy=false;btn.disabled=false;void refreshBoxShelf();void syncWalletCity();}
+  const confirmedSigs=new Set(completed.map(e=>e.sig)),uncertain=attempted.filter(sig=>!confirmedSigs.has(sig));
+  say(completed.length+'/'+pending.length+' caixas com abertura confirmada.'+(verified.length?'\n'+verified.join(' · '):'')+(unverified.length?'\nAlguns itens ainda não puderam ser consultados. Atualize o inventário.':'')+(error?'\n'+error:'')+(uncertain.length?'\nAssinaturas a conferir:\n'+uncertain.join('\n'):'')+'\nCaixas restantes permanecem em Minhas caixas. Não compre novamente.');
+ }finally{busy=false;btn.disabled=false;void refreshBoxShelf();void syncWalletCity();}
 });
 body.addEventListener('click',async e=>{
  const btn=e.target.closest('[data-test-box],[data-box-batch]');if(!btn||busy)return;beginBusy("Compra de caixa");btn.disabled=true;
@@ -1894,12 +1959,14 @@ body.addEventListener('click',async e=>{
  const total=(kinds.length*(currency===0?25000:2.5)).toLocaleString('pt-BR')+(currency===0?' HC':' USDI');
  if(!batch&&!confirm('Comprar e abrir caixa de teste por '+total+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
  const plans=[];
+ const oracleState=batch?await boxDeadline(c.r.getAccountInfo(oraoP(enc('orao-vrf-network-configuration')),'confirmed'),15000,'Configuração ORAO indisponível. Nenhuma compra enviada.'):null;
+ if(batch&&!oracleState)throw Error('Configuração ORAO indisponível. Nenhuma compra enviada.');
  let lastReceipt=null;
  for(const kind of kinds){
  if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Consulte Minhas caixas.');
  submitted=null;
  const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order);
- const o=await oraoSetup(c,receipt),ixs=[];
+ const o=await oraoSetup(c,receipt,oracleState),ixs=[];
  for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys()),meta(characterRegistryKey(c),false,true)],[kind,currency,...order,...o.seed]);
  if(batch){plans.push({receipt,kind,ixs:[...ixs,purchase]});continue;}
