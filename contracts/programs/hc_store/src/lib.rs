@@ -3066,12 +3066,12 @@ pub struct CancelMilitaryInvite<'info>{
 #[account]
 pub struct CharacterExperience{pub hacker:Pubkey,pub mined_numerator:u128}
 // Two XP per HC produced, with exact fractional HC retained.
-// Level 1 starts at zero; level 2 costs 100 XP; level 100 caps at 50,000 XP.
+// Level 1 starts at zero; level 2 costs 100 XP; level 100 caps at 100,000 XP.
 const XP_HC_NUMERATOR:u128=500_000*3600;
 const EXPERIENCE_MAX_LEVEL:u64=100;
 fn experience_threshold(level:u64)->u64 {
     let n=level.clamp(1,EXPERIENCE_MAX_LEVEL)-1;
-    100*n+40_100*n*n.saturating_sub(1)/(99*98)
+    100*n+90_100*n*n.saturating_sub(1)/(99*98)
 }
 fn experience_level(mined_numerator:u128)->u64 {
     let xp=mined_numerator/XP_HC_NUMERATOR;
@@ -3099,7 +3099,7 @@ pub struct CheckpointMiningExperience<'info>{
 #[cfg(test)]
 mod military_experience_tests{
     use super::*;
-    #[test]fn thresholds(){assert_eq!(military_rank(19),0);for i in 1..=5{assert_eq!(military_rank(i*20),i as u8);assert_eq!(military_rank(i*20-1),i as u8-1);}assert_eq!(military_rank(500),5);assert_eq!(experience_level(100*XP_HC_NUMERATOR-1),1);assert_eq!(experience_level(100*XP_HC_NUMERATOR),2);assert_eq!(experience_threshold(100),50_000);assert_eq!(experience_level(u128::MAX),100);for level in 2..=100{let threshold=u128::from(experience_threshold(level))*XP_HC_NUMERATOR;assert_eq!(experience_level(threshold-1),level-1);assert_eq!(experience_level(threshold),level);assert!(experience_threshold(level)>experience_threshold(level-1));}}
+    #[test]fn thresholds(){assert_eq!(military_rank(19),0);for i in 1..=5{assert_eq!(military_rank(i*20),i as u8);assert_eq!(military_rank(i*20-1),i as u8-1);}assert_eq!(military_rank(500),5);assert_eq!(experience_level(100*XP_HC_NUMERATOR-1),1);assert_eq!(experience_level(100*XP_HC_NUMERATOR),2);assert_eq!(experience_threshold(100),100_000);assert_eq!(experience_level(u128::MAX),100);for level in 2..=100{let threshold=u128::from(experience_threshold(level))*XP_HC_NUMERATOR;assert_eq!(experience_level(threshold-1),level-1);assert_eq!(experience_level(threshold),level);assert!(experience_threshold(level)>experience_threshold(level-1));}}
 }
 
 fn technology_bps_from_accounts(program:&Pubkey,player:&Pubkey,owner:&Pubkey,remaining:&[AccountInfo])->Result<u64>{
