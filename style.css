@@ -476,3 +476,6 @@ body.wallet-locked .game,body.wallet-locked #modal{visibility:hidden;pointer-eve
   background:linear-gradient(145deg,#26203e,#172635 74%);
 }
 .cc-trading-demo .cc-trading-pair {color:#dfc9ff}
+
+/* Technology: blue pavilion behind Exchange; Mineração remains in its original building. */
+.b-lab{left:46.5%;top:1.2%;width:11.2%;height:18.3%;right:auto;bottom:auto;--silhouette:polygon(47.1% 14.4%,48.6% 12.2%,49.1% 7.4%,50.5% 3.2%,52.0% 1.4%,53.7% 3.4%,55.2% 7.5%,56.1% 13.5%,57.2% 16.4%,55.5% 18.8%,49.2% 18.9%,46.7% 17.6%);--pivot:51.8% 18.9%;}
