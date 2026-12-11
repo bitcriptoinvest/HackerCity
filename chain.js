@@ -402,6 +402,7 @@ async function send(c,name,keys,args=[],options={}){const provider=walletProvide
  }}
  tx.add(await dexIx(c,name,keys,args));
  hcPrepareLegacy(tx,provider,registration||name==='purchase'?200000:400000);
+ attachMiningExperience(tx);
  options.progress?.('Simulando '+name+' na Devnet…');const sim=await c.r.simulateTransaction(tx);if(sim.value.err)throw Error('Simulação: '+JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).slice(-4).join(' '));
  options.progress?.('Aguardando assinatura na '+hcWalletLabel(provider)+'…');const signed=await hcSignGameTx(tx,c.owner,provider,c.r);
 options.progress?.('Enviando transação assinada à Devnet…');const signature=await c.r.sendRawTransaction(signed.serialize());options.submitted?.(signature);options.progress?.('Transação enviada. Aguardando confirmação…');const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Transação rejeitada: '+JSON.stringify(result.value.err));if(registeredRef){options.progress?.('Verificando vínculo na blockchain…');await verifyReferral(c,registeredRef);clearPendingInvite();}return signature;}
@@ -1319,6 +1320,7 @@ async function dexTx(c,ixs,progress=()=>{}){
  const fresh=async()=>boxDeadline(c.r.getLatestBlockhashAndContext('finalized'),15000,'Devnet indisponível ao consultar blockhash.');
  let {context:slot,value:latest}=await fresh();
  const tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});tx.add(...ixs);hcPrepareLegacy(tx,provider);
+ attachMiningExperience(tx);
  let sim=await boxDeadline(c.r.simulateTransaction(tx),20000,'Não foi possível simular a transação.');
  if(sim.value.err==='BlockhashNotFound'){
   ({context:slot,value:latest}=await fresh());tx.recentBlockhash=latest.blockhash;tx.lastValidBlockHeight=latest.lastValidBlockHeight;
@@ -1358,7 +1360,16 @@ async function dexIx(c,name,keys,args=[]){
   // Avoid adding unnecessary accounts for users who have not researched technology.
   if(await c.r.getAccountInfo(tech,'confirmed'))keys=[...keys,meta(tech)];
  }
- if(genesisSettlingInstructions.has(name)||name==='checkpoint_mining_experience'||name==='reveal_technology')keys=[...keys,meta(genesisMissionKey(c))];return new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])})}
+ const genesisLast=genesisSettlingInstructions.has(name)||name==='checkpoint_mining_experience'||name==='reveal_technology';
+ if(genesisLast)keys=[...keys,meta(genesisMissionKey(c))];
+ const ix=new solanaWeb3.TransactionInstruction({programId:c.program,keys,data:Uint8Array.from([...await disc('global:'+name),...args])});
+ if(technologyMiningInstructions.has(name)||technologyGenesisInstructions.has(name)||name==='reveal_technology'){
+  const player=name==='grant_equipment'?keys[2].pubkey:c.player;
+  const pairs=await miningExperiencePairs(c,player);
+  if(pairs.length)experienceInstructions.set(ix,{pairs,genesisLast});
+ }
+ return ix;
+}
 body.addEventListener('click',async e=>{const btn=e.target.closest('[data-dex-refresh],[data-dex-swap],[data-pool-init],[data-pool-fund],[data-pool-withdraw]');if(!btn||busy)return;if(btn.hasAttribute('data-dex-swap')){clearTimeout(dexQuoteTimer);++dexQuoteVersion;}const out=document.getElementById('hcDexStatus');if(!out)return;let priceMoved=false;++dexSnapshotVersion;beginBusy("Operação DEX");btn.disabled=true;out.classList.remove('dex-warning');try{const c=await context();if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet');const m=meta,w=k=>m(k,false,true),owner=m(c.owner,true,true),config=m(c.config),player=m(c.player),token=m(dexToken()),system=m(sys()),rent=m(dexRent());
 if(btn.hasAttribute('data-pool-init')||btn.hasAttribute('data-pool-fund')||btn.hasAttribute('data-pool-withdraw')){if(!isCreator())throw Error('Acesso restrito');const k=Number(document.getElementById('hcPoolCurrency').value),p=await dexPool(c,k);if(btn.hasAttribute('data-pool-init')){if(!c.paused)throw Error('Pause a economia primeiro');const ixs=[];if(!await c.r.getAccountInfo(p.token))ixs.push(await dexIx(c,'initialize_exchange',[owner,config,m(p.mint),m(p.usdi),w(p.token),token,system,rent],[k]));if(!await c.r.getAccountInfo(p.sol))ixs.push(await dexIx(c,'initialize_sol_pool',[owner,config,w(p.sol),system],[k]));if(ixs.length)await dexTx(c,ixs);}else if(btn.hasAttribute('data-pool-withdraw')){if(!c.paused)throw Error('Pause a economia primeiro');const optional=(raw,dec)=>{const v=raw.trim().replace(',','.');return !v||/^0+(?:\.0+)?$/.test(v)?0n:dexUnits(v,dec)};const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo para retirar.');const [rs,rt]=await dexRes(c,p);if(n>rt||s>rs)throw Error('Reservas insuficientes');const ap=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ap)[0];if(!confirm('Retirar '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL para a carteira administrativa?'))return;await dexTx(c,[new solanaWeb3.TransactionInstruction({programId:ap,keys:[owner,w(ata),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}),await dexIx(c,'withdraw_pool_liquidity',[owner,config,w(p.sol),m(p.mint),w(p.token),w(ata),token,...(k===1?[m(dexP(c,enc('genesis-liquidity-v2'),c.config.toBytes()))]:[])],[k,...dexU64(s),...dexU64(n)])]);}else{await dexRes(c,p);const optional=(raw,dec)=>!raw.trim()||/^0+(?:\.0+)?$/.test(raw.trim())?0n:dexUnits(raw.trim(),dec);const n=optional(document.getElementById('hcPoolTokens').value,6),s=optional(document.getElementById('hcPoolSol').value,9);if(n===0n&&s===0n)throw Error('Informe pelo menos um valor positivo.');const ata=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'))[0];if(!confirm('Doar liquidez de '+dexFmt(n,k)+' '+dexNames[k]+' e '+dexFmt(s,2)+' SOL? Retirada administrativa somente com economia pausada.'))return;await dexTx(c,[...(n>0n?[new solanaWeb3.TransactionInstruction({programId:dexToken(),keys:[w(ata),m(p.mint),w(p.token),owner],data:Uint8Array.from([12,...dexU64(n),6])})]:[]),...(s>0n?[solanaWeb3.SystemProgram.transfer({fromPubkey:c.owner,toPubkey:p.sol,lamports:s})]:[])]);}const [s,t]=await dexRes(c,p);out.textContent='Reservas: '+dexDisplay(t,k)+' '+dexNames[k]+' / '+dexDisplay(s,2)+' SOL';refreshDexSnapshot();return;}
 const from=Number(document.getElementById('hcDexFrom').value),to=Number(document.getElementById('hcDexTo').value);if(from===to)throw Error('Escolha moedas diferentes');const raw=document.getElementById('hcDexAmount').value,n=dexUnits(raw,from===2?9:6),bps=dexSlippage(),wallet=dexP(c,enc('personal-sol'),c.player.toBytes()),ixs=[];await dexCheckFunds(c,from,n);const plan=await dexPlan(c,from,to,n,bps);
@@ -3311,5 +3322,26 @@ body.addEventListener('click',async e=>{
   await syncWalletCity();ccTeamRender(true);toast('Registro de XP confirmado.');
  }catch(err){toast(String(err.message||err));}finally{busy=false;if(b.isConnected)b.disabled=false;}
 });
+
+const experienceInstructions=new WeakMap();
+async function miningExperiencePairs(c,player){
+ // Batch account reads; only registered, canonical active assignments are eligible.
+ const assignments=Array.from({length:24},(_,i)=>dexP(c,enc('assignment'),player.toBytes(),Uint8Array.of(i)));
+ const records=await c.r.getMultipleAccountsInfo(assignments,'confirmed'),ad=await disc('account:EquipmentAssignment'),items=[];
+ records.forEach((a,i)=>{if(!a)return;if(!a.owner.equals(c.program)||a.data.length!==72||!equal(a.data.slice(0,8),ad))return;items.push({assignment:assignments[i],hacker:pk(a.data.slice(8,40))});});
+ const xp=await readCharacterExperience(c,items.map(x=>x.hacker));
+ return items.filter(x=>xp.get(x.hacker.toBase58())?.registered).map(x=>[meta(x.assignment),meta(characterExperienceKey(c,x.hacker),false,true)]);
+}
+function attachMiningExperience(tx){
+ // Respect the Solana legacy packet limit; never create an oversized transaction.
+ // If a large team does not fit, fail before signature rather than silently dropping XP.
+ for(const ix of tx.instructions){
+  const entry=experienceInstructions.get(ix);if(!entry)continue;
+  const offset=ix.keys.length-(entry.genesisLast?1:0);
+  ix.keys.splice(offset,0,...entry.pairs.flat());
+ }
+ let fits=false;try{const message=tx.compileMessage();fits=message.serialize().length+1+message.header.numRequiredSignatures*64<=1232;}catch{}
+ if(!fits&&tx.instructions.some(ix=>experienceInstructions.has(ix)))throw Error('Equipe grande: a transação com XP excede o limite da rede. A integração de XP para equipes grandes precisa de uma atualização; nenhuma transação foi enviada.');
+}
 
 })();
