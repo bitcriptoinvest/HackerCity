@@ -46,7 +46,30 @@ function hcRpcFetchFactory(fetcher,clock=()=>Date.now(),sleep=ms=>new Promise(re
  };
 }
 let hcSharedRpc=null;
-const rpc=()=>hcSharedRpc||(hcSharedRpc=new solanaWeb3.Connection('https://api.devnet.solana.com',{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:hcRpcFetchFactory((...args)=>fetch(...args))}));
+// Prefer Helius for reads via our same-origin relay. The public Devnet RPC
+// stays the transport for signed writes and WebSockets; writes never fall back.
+function hcDevnetTransport(fetcher,origin){
+ let relayUntil=0;
+ return async(input,init)=>{
+  let request=null;try{request=JSON.parse(init?.body||'null');}catch{}
+  const messages=Array.isArray(request)?request:[request];
+  const reads=messages.length>0&&messages.every(x=>typeof x?.method==='string'&&(/^(get|is)[A-Z]/.test(x.method)||['simulateTransaction','minimumLedgerSlot'].includes(x.method)));
+  if(reads&&Date.now()>=relayUntil){
+   try{
+    const response=await fetcher(origin+'/api/devnet-rpc',init);
+    if(response.ok)return response;
+    if(![400,403,404,405,429,500,502,503,504].includes(response.status))return response;
+    if([403,404,429,500,502,503,504].includes(response.status))relayUntil=Date.now()+15000;
+    try{await response.body?.cancel();}catch{}
+   }catch(err){
+    if(init?.signal?.aborted)throw err;
+    relayUntil=Date.now()+15000;
+   }
+  }
+  return fetcher(input,init);
+ };
+}
+const rpc=()=>hcSharedRpc||(hcSharedRpc=new solanaWeb3.Connection('https://api.devnet.solana.com',{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:hcRpcFetchFactory(hcDevnetTransport((...args)=>fetch(...args),location.origin))}));
 const pk=x=>new solanaWeb3.PublicKey(x), enc=x=>new TextEncoder().encode(x);
 const disc=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc(x))).slice(0,8);
 const equal=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
