@@ -966,13 +966,14 @@ pub mod hc_store {
         require!(!ctx.accounts.config.paused,StoreError::Paused);
         let t=&mut ctx.accounts.technology;
         require!(!t.pending && t.discoveries<300,StoreError::InvalidItem);
-        require!(ctx.accounts.personal.amount>=TECHNOLOGY_PRICE,StoreError::InsufficientReserve);
+        let price=technology_price(t.discoveries);
+        require!(ctx.accounts.personal.amount>=price,StoreError::InsufficientReserve);
         let bump=[ctx.bumps.config];
         let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
         token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{
             from:ctx.accounts.personal.to_account_info(),mint:ctx.accounts.mint.to_account_info(),
             to:ctx.accounts.reserve.to_account_info(),authority:ctx.accounts.config.to_account_info()
-        },&[seeds]),TECHNOLOGY_PRICE,6)?;
+        },&[seeds]),price,6)?;
         request_orao(&ctx.accounts.owner.to_account_info(),&ctx.accounts.network.to_account_info(),&ctx.accounts.oracle_treasury.to_account_info(),&ctx.accounts.randomness.to_account_info(),&ctx.accounts.system_program.to_account_info(),&ctx.accounts.orao_program.to_account_info(),seed)?;
         t.attempts=t.attempts.checked_add(1).ok_or(StoreError::Overflow)?;
         t.pending=true;t.seed=seed;
@@ -2858,6 +2859,11 @@ fn technology_level(discoveries:u16)->u8 {
     TECHNOLOGY_THRESHOLDS.iter().filter(|&&n|discoveries>=n).count() as u8
 }
 fn technology_chance(discoveries:u16)->u8 {60-5*(technology_level(discoveries)-1)}
+fn technology_price(discoveries:u16)->u64 {
+    let mut price=TECHNOLOGY_PRICE;
+    for _ in 1..technology_level(discoveries) {price=price*3/2;}
+    price
+}
 fn technology_roll(data:&[u8],owner:Pubkey,seed:&[u8;32])->Result<u8>{
     require!(data.len()>=137 && data[..8]==[139,239,184,215,227,86,191,226] && data[8]==1,StoreError::InvalidItem);
     require!(data[9..41]==owner.to_bytes() && data[41..73]==seed[..],StoreError::InvalidItem);
@@ -2919,6 +2925,8 @@ mod technology_progress_tests {
     #[test] fn boundaries(){
         for (i,&n) in TECHNOLOGY_THRESHOLDS.iter().enumerate(){assert_eq!(technology_level(n),i as u8+1);assert_eq!(technology_chance(n),60-i as u8*5);}
         assert_eq!(technology_level(299),9);assert_eq!(technology_level(300),10);
+        let expected=[1_000_000_000u64,1_500_000_000,2_250_000_000,3_375_000_000,5_062_500_000,7_593_750_000,11_390_625_000,17_085_937_500,25_628_906_250,38_443_359_375];
+        for (i,&n) in TECHNOLOGY_THRESHOLDS.iter().enumerate(){assert_eq!(technology_price(n),expected[i]);}
     }
     #[test] fn verified_roll(){
         let owner=Pubkey::new_unique();let seed=[42;32];let mut d=vec![0u8;137];
