@@ -965,7 +965,7 @@ pub mod hc_store {
     pub fn start_technology(ctx:Context<StartTechnology>,seed:[u8;32])->Result<()> {
         require!(!ctx.accounts.config.paused,StoreError::Paused);
         let t=&mut ctx.accounts.technology;
-        require!(!t.pending && t.discoveries<300,StoreError::InvalidItem);
+        require!(!t.pending && t.discoveries<TECHNOLOGY_MAX_LEVEL,StoreError::InvalidItem);
         let price=technology_price(t.discoveries);
         require!(ctx.accounts.personal.amount>=price,StoreError::InsufficientReserve);
         let bump=[ctx.bumps.config];
@@ -981,7 +981,7 @@ pub mod hc_store {
     }
     pub fn reveal_technology(ctx:Context<RevealTechnology>)->Result<()> {
         let t=&mut ctx.accounts.technology;
-        require!(t.pending,StoreError::InvalidItem);
+        require!(t.pending && t.discoveries<TECHNOLOGY_MAX_LEVEL,StoreError::InvalidItem);
         let info=ctx.accounts.randomness.to_account_info();
         require_keys_eq!(*info.owner,ORAO_ID,StoreError::InvalidItem);
         require_keys_eq!(orao_address(&t.seed),info.key(),StoreError::InvalidItem);
@@ -2854,16 +2854,20 @@ mod orao_tests{
 
 const TECHNOLOGY_PRICE:u64=1_000_000_000;
 const CLAN_CREATION_PRICE:u64=50_000_000_000;
-const TECHNOLOGY_THRESHOLDS:[u16;10]=[0,5,15,30,50,80,120,170,230,300];
-fn technology_level(discoveries:u16)->u8 {
-    TECHNOLOGY_THRESHOLDS.iter().filter(|&&n|discoveries>=n).count() as u8
+const TECHNOLOGY_MAX_LEVEL:u16=10;
+// Each verified successful research advances exactly one level.
+// Zero discoveries means level 0 and no production bonus.
+fn technology_level(discoveries:u16)->u8 {discoveries.min(TECHNOLOGY_MAX_LEVEL) as u8}
+fn technology_chance(discoveries:u16)->u8 {
+    if discoveries>=TECHNOLOGY_MAX_LEVEL {0} else {60-5*technology_level(discoveries)}
 }
-fn technology_chance(discoveries:u16)->u8 {60-5*(technology_level(discoveries)-1)}
 fn technology_price(discoveries:u16)->u64 {
+    if discoveries>=TECHNOLOGY_MAX_LEVEL {return 0;}
     let mut price=TECHNOLOGY_PRICE;
-    for _ in 1..technology_level(discoveries) {price=price*3/2;}
+    for _ in 0..technology_level(discoveries) {price=price*3/2;}
     price
 }
+fn technology_bonus_bps(discoveries:u16)->u64 {500*u64::from(technology_level(discoveries))}
 fn technology_roll(data:&[u8],owner:Pubkey,seed:&[u8;32])->Result<u8>{
     require!(data.len()>=137 && data[..8]==[139,239,184,215,227,86,191,226] && data[8]==1,StoreError::InvalidItem);
     require!(data[9..41]==owner.to_bytes() && data[41..73]==seed[..],StoreError::InvalidItem);
@@ -2923,10 +2927,18 @@ pub struct RevealTechnology<'info>{
 mod technology_progress_tests {
     use super::*;
     #[test] fn boundaries(){
-        for (i,&n) in TECHNOLOGY_THRESHOLDS.iter().enumerate(){assert_eq!(technology_level(n),i as u8+1);assert_eq!(technology_chance(n),60-i as u8*5);}
-        assert_eq!(technology_level(299),9);assert_eq!(technology_level(300),10);
         let expected=[1_000_000_000u64,1_500_000_000,2_250_000_000,3_375_000_000,5_062_500_000,7_593_750_000,11_390_625_000,17_085_937_500,25_628_906_250,38_443_359_375];
-        for (i,&n) in TECHNOLOGY_THRESHOLDS.iter().enumerate(){assert_eq!(technology_price(n),expected[i]);}
+        for i in 0u16..10 {
+            assert_eq!(technology_level(i),i as u8);
+            assert_eq!(technology_chance(i),60-i as u8*5);
+            assert_eq!(technology_price(i),expected[i as usize]);
+            assert_eq!(technology_bonus_bps(i),u64::from(i)*500);
+        }
+        assert_eq!(technology_level(10),10);
+        assert_eq!(technology_bonus_bps(10),5000);
+        assert_eq!(technology_chance(10),0);
+        assert_eq!(technology_price(10),0);
+        assert_eq!(technology_bonus_bps(u16::MAX),5000);
     }
     #[test] fn verified_roll(){
         let owner=Pubkey::new_unique();let seed=[42;32];let mut d=vec![0u8;137];
