@@ -65,7 +65,7 @@ function renderList(){
  const sig=JSON.stringify([ready,authBusy,authOwner,authError,[...wallets]]);if(list===listNode&&sig===listSignature)return;listNode=list;listSignature=sig;
  list.replaceChildren();
  const intro=document.createElement('p');intro.textContent=ready?wallets.size+' jogador(es) nesta cidade · Devnet':'Multiplayer ainda não conectado.';list.append(intro);
- if(!ready&&local()){const b=document.createElement('button');b.type='button';b.className='action';b.textContent=authBusy?'Aguardando autenticação…':authOwner===local()?.owner?'Reconectar cidade':'Autenticar carteira · sem taxa';b.disabled=authBusy;b.onclick=()=>void authorize(true);list.append(b);const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'A entrada no multiplayer é automática. Se a carteira não abrir a assinatura ou você cancelar, toque para tentar novamente. Não é uma transação.';list.append(hint);}
+ if(!ready&&local()){const hint=document.createElement('p');hint.className='muted';hint.textContent=authError||'Conexão automática com a cidade compartilhada.';list.append(hint);if(authOwner===local()?.owner){const b=document.createElement('button');b.type='button';b.className='action';b.textContent='Reconectar cidade';b.onclick=()=>void authorize(false);list.append(b);}}
  for(const [address,v] of wallets){const row=document.createElement('div');row.className='item';const title=document.createElement('span');title.textContent='CyberPunk '+short(address)+(v.local?' (você)':'');const count=document.createElement('strong');count.textContent=v.count+' CyberPunk(s)';row.append(title,count);list.append(row);}
 }
 badge.onclick=()=>{openPanel('ranking');renderList();};
@@ -141,7 +141,7 @@ async function getClient(){
  if(!clientPromise)clientPromise=(async()=>{
   if(!config.url||!config.key)throw Error('Configuração indisponível');
   const {createClient}=await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.89.0/+esm');
-  client=createClient(config.url,config.key,{auth:{persistSession:true,storage:sessionStorage,storageKey:'hc-mp-auth-v1',autoRefreshToken:true,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:2}}});
+  client=createClient(config.url,config.key,{auth:{persistSession:true,storage:localStorage,storageKey:'hc-mp-auth-v1',autoRefreshToken:true,detectSessionInUrl:false},realtime:{params:{eventsPerSecond:2}}});
   client.auth.onAuthStateChange((event,session)=>{if(event==='SIGNED_OUT'||(authOwner&&Array.isArray(session?.user?.identities)&&session.user.identities.length>0&&!matchesUser(session.user,authOwner))){authOwner=null;authChecked=null;void stop();}});
   return client;
  })().catch(e=>{clientPromise=null;throw e;});
@@ -158,7 +158,7 @@ async function authorize(interactive=false){
   let user=null;
   if(session){const response=await c.auth.getUser();if(!response.error)user=response.data.user;}
   if(!matchesUser(user,p.owner)){
-   if(!interactive){status('Autenticar multiplayer');return;}
+   if(!interactive){status('Sessão indisponível · entre novamente');return;}
    const provider=walletProvider();
    const check=()=>{if(local()?.owner!==p.owner||walletProvider()!==provider||walletPublicKey(provider?.publicKey)!==p.owner)throw Error('A carteira mudou. Tente novamente.');};
    check();
@@ -196,9 +196,10 @@ async function authorize(interactive=false){
   authOwner=p.owner;await c.realtime.setAuth(session.access_token);
   if(local()?.owner!==p.owner){authOwner=null;return;}
   await start(p);
- }catch(e){authError=String(e?.message||e);status('Autenticar multiplayer');console.warn('CyberCity login:',authError);}
+ }catch(e){authError=String(e?.message||e);status('Sessão indisponível');console.warn('CyberCity login:',authError);}
  finally{authBusy=false;renderList();}
 }
+window.CCGameSessionLogin=()=>authorize(true);
 async function start(p){
  if(starting||authOwner!==p.owner||ready)return;
  starting=true;const g=++generation;owner=p.owner;status('Conectando multiplayer');
@@ -225,7 +226,7 @@ setInterval(async()=>{
  const p=local();
  if(!p){if(owner||channel)await stop();if(!connected){authOwner=null;authChecked=null;}status('Multiplayer: conecte e cadastre');return;}
  if(owner&&owner!==p.owner){await stop();authOwner=null;authChecked=null;}
- if(authOwner!==p.owner){if(shouldAutoAuthorize(p))void authorize(true);return;}
+ if(authOwner!==p.owner){if(shouldAutoAuthorize(p))void authorize(false);return;}
  if(!ready&&!starting&&!authBusy&&Date.now()>retryAt){retryAt=Date.now()+15000;await stop();await start(p);return;}
  for(const [key,v] of remotes)if(Date.now()-v.seen>22000)remove(key);
  if(ready){count();await send();}
@@ -246,7 +247,8 @@ function clanInput(parent,label,max){const l=clanNode('label',label),i=document.
 async function clanRequest(action='state',payload={}){
  const p=local();if(!p)throw Error('Conecte a carteira e conclua o cadastro.');
  const c=await getClient();const {data:{session}}=await c.auth.getSession();
- if(!session||authOwner!==p.owner)throw Error('Autentique a carteira no multiplayer primeiro.');
+ if(!session)throw Error('Sessão do jogo indisponível. Entre novamente pelo endereço oficial.');
+ const verified=await c.auth.getUser(session.access_token);if(verified.error||!matchesUser(verified.data.user,p.owner))throw Error('Sessão do jogo inválida. Entre novamente.');
  const r=await fetch('/api/clans',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({wallet:p.owner,action,data:payload}),signal:AbortSignal.timeout(16000)});
  const result=await r.json();if(!r.ok)throw Error(result.error||'Serviço indisponível.');
  if(local()?.owner!==p.owner)throw Error('A carteira mudou.');
@@ -262,7 +264,7 @@ async function clanRun(root,action='state',payload={}){
  finally{clanLoading=false;}
 }
 function clanLoginControls(root){
- clanButton(root,'Autenticar / atualizar',async()=>{if(!local()){root.querySelector('#ccClanStatus').textContent='Conecte sua carteira e entre na cidade.';return;}if(authOwner!==local()?.owner)await authorize(true);await clanRun(root);});
+ clanButton(root,'Atualizar',()=>void clanRun(root));
 }
 function clanRender(root,state){
  root.replaceChildren();
@@ -304,5 +306,5 @@ setInterval(()=>{
  if(clanLoading)return;
  clanRoot=root;clanOwner=p?.owner;
  root.replaceChildren();const status=clanNode('p','Autenticando carteira…','muted');status.id='ccClanStatus';root.append(status);
- if(p&&authOwner===p.owner)void clanRun(root);else{status.textContent='Autentique sua carteira para acessar os clãs.';clanLoginControls(root);}
+ if(p)void clanRun(root);else{status.textContent='Entre na cidade para acessar os clãs.';clanLoginControls(root);}
 },650);
