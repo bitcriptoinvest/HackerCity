@@ -288,6 +288,13 @@ function clanRender(root,state){
    clanButton(root,'Convidar jogador',()=>run('invite',{wallet:address.value.trim()}));
    for(const i of state.outgoing||[]){const row=clanNode('div',undefined,'item');row.append(clanNode('span','Convite: '+short(i.wallet)));clanButton(row,'Cancelar convite',()=>run('cancel_invite',{wallet:i.wallet}));root.append(row);}
   }
+  const command=clanNode('section',undefined,'hc-command-panel');
+  command.style.cssText='border:1px solid #8271bd;border-radius:10px;padding:12px;margin:12px 0;background:#151529';
+  command.append(clanNode('h3','⚔ CYBER COMMAND'),clanNode('p','Hierarquia militar · patentes por experiência'),clanNode('p','Patente pessoal: aguardando integração da experiência.','muted'));
+  for(const [rank,level,emblem] of [['Soldado',10,'🛡'],['Sargento',20,'🎖'],['Capitão',30,'⭐'],['Coronel',40,'🌟'],['General',50,'👑']]){
+   const line=clanNode('div',undefined,'item');line.append(clanNode('strong',emblem+' '+rank),clanNode('span','Nível '+level+' · 2% futuro'));command.append(line);
+  }
+  command.append(clanNode('p','Guerra e recompensas de comando desativadas. Nenhuma comissão é cobrada ou paga.','muted'));root.append(command);
   root.append(clanNode('h3','Membros'));
   for(const m of state.members){const row=clanNode('div',undefined,'item');const t=clanNode('span',short(m.wallet)+(m.wallet===me?' (você)':'')+' · '+clanRoles[m.role]);t.title=m.wallet;row.append(t);
    if(clan.role==='leader'&&m.wallet!==me){clanButton(row,m.role==='officer'?'Rebaixar':'Promover',()=>run(m.role==='officer'?'demote':'promote',{wallet:m.wallet}));clanButton(row,'Expulsar',()=>{if(confirm('Remover este membro?'))run('kick',{wallet:m.wallet});});clanButton(row,'Transferir liderança',()=>{if(confirm('Transferir a liderança para este jogador?'))run('transfer',{wallet:m.wallet});});}
