@@ -35,5 +35,18 @@
     "api/creators.js": {
       "maxDuration": 240
     }
-  }
+  },
+  "redirects": [
+    {
+      "source": "/game.html",
+      "has": [
+        {
+          "type": "host",
+          "value": "hackercity-[a-z0-9-]+-sdfsdafadsfsd.vercel.app"
+        }
+      ],
+      "destination": "https://play.cyber-city.fun/game.html",
+      "permanent": false
+    }
+  ]
 }
