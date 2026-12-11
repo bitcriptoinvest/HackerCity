@@ -1027,19 +1027,34 @@ pub mod hc_store {
     }
     pub fn invite_military_member(ctx:Context<InviteMilitaryMember>)->Result<()> {
         require!(!ctx.accounts.config.paused,StoreError::Paused);
-        require!(ctx.accounts.clan.members<20,StoreError::InvalidItem);
-        let i=&mut ctx.accounts.invite;i.clan=ctx.accounts.clan.key();i.recipient=ctx.accounts.recipient.key();
+        require!(ctx.accounts.clan.members>0 && ctx.accounts.clan.members<20,StoreError::InvalidItem);
+        let i=&mut ctx.accounts.invite;i.clan=ctx.accounts.clan.key();i.recipient=ctx.accounts.recipient.key();i.payer=ctx.accounts.leader.key();
         Ok(())
     }
     pub fn accept_military_invite(ctx:Context<AcceptMilitaryInvite>)->Result<()> {
         require!(!ctx.accounts.config.paused,StoreError::Paused);
-        let c=&mut ctx.accounts.clan;require!(c.members<20,StoreError::InvalidItem);c.members+=1;
+        let c=&mut ctx.accounts.clan;require!(c.members>0 && c.members<20,StoreError::InvalidItem);c.members+=1;
         let m=&mut ctx.accounts.membership;m.owner=ctx.accounts.owner.key();m.clan=c.key();Ok(())
     }
     pub fn leave_military_clan(ctx:Context<LeaveMilitaryClan>)->Result<()> {
         let c=&mut ctx.accounts.clan;
         require_keys_neq!(c.leader,ctx.accounts.owner.key(),StoreError::InvalidItem);
         c.members=c.members.checked_sub(1).ok_or(StoreError::Overflow)?;Ok(())
+    }
+    pub fn kick_military_member(ctx:Context<KickMilitaryMember>)->Result<()> {
+        require_keys_neq!(ctx.accounts.leader.key(),ctx.accounts.membership.owner,StoreError::InvalidItem);
+        ctx.accounts.clan.members=ctx.accounts.clan.members.checked_sub(1).ok_or(StoreError::Overflow)?;
+        Ok(())
+    }
+    pub fn transfer_military_leadership(ctx:Context<TransferMilitaryLeadership>)->Result<()> {
+        require_keys_neq!(ctx.accounts.leader.key(),ctx.accounts.membership.owner,StoreError::InvalidItem);
+        ctx.accounts.clan.leader=ctx.accounts.membership.owner;Ok(())
+    }
+    pub fn disband_military_clan(ctx:Context<DisbandMilitaryClan>)->Result<()> {
+        require!(ctx.accounts.clan.members==1,StoreError::InvalidItem);ctx.accounts.clan.members=0;Ok(())
+    }
+    pub fn cancel_military_invite(ctx:Context<CancelMilitaryInvite>)->Result<()> {
+        require!(ctx.accounts.actor.key()==ctx.accounts.invite.recipient || ctx.accounts.actor.key()==ctx.accounts.invite.payer,StoreError::InvalidItem);Ok(())
     }
     pub fn initialize_character_experience(ctx:Context<InitializeCharacterExperience>)->Result<()> {
         require!(ctx.accounts.hacker.kind==0,StoreError::InvalidEquipment);
@@ -2986,7 +3001,7 @@ impl MilitaryClan{pub const SPACE:usize=8+32+4+32+4+6+1;}
 #[account]
 pub struct MilitaryMembership {pub owner:Pubkey,pub clan:Pubkey}
 #[account]
-pub struct MilitaryInvite {pub clan:Pubkey,pub recipient:Pubkey}
+pub struct MilitaryInvite {pub clan:Pubkey,pub recipient:Pubkey,pub payer:Pubkey}
 #[derive(Accounts)]
 pub struct CreateMilitaryClan<'info>{
     #[account(mut)] pub owner:Signer<'info>,
@@ -3007,7 +3022,7 @@ pub struct InviteMilitaryMember<'info>{
     #[account(has_one=leader)] pub clan:Account<'info,MilitaryClan>,
     /// CHECK: recipient's wallet must sign acceptance.
     pub recipient:UncheckedAccount<'info>,
-    #[account(init,payer=leader,space=72,seeds=[b"military-invite-v1",clan.key().as_ref(),recipient.key().as_ref()],bump)] pub invite:Account<'info,MilitaryInvite>,
+    #[account(init,payer=leader,space=104,seeds=[b"military-invite-v1",clan.key().as_ref(),recipient.key().as_ref()],bump)] pub invite:Account<'info,MilitaryInvite>,
     pub system_program:Program<'info,System>,
 }
 #[derive(Accounts)]
@@ -3018,7 +3033,7 @@ pub struct AcceptMilitaryInvite<'info>{
     #[account(mut)] pub clan:Account<'info,MilitaryClan>,
     #[account(mut,close=leader,has_one=clan,constraint=invite.recipient==owner.key() @ StoreError::InvalidItem,seeds=[b"military-invite-v1",clan.key().as_ref(),owner.key().as_ref()],bump)] pub invite:Account<'info,MilitaryInvite>,
     /// CHECK: refund invitation rent to the clan leader who funded it.
-    #[account(mut,address=clan.leader)] pub leader:UncheckedAccount<'info>,
+    #[account(mut,address=invite.payer)] pub leader:UncheckedAccount<'info>,
     #[account(init,payer=owner,space=72,seeds=[b"military-member-v1",player.key().as_ref()],bump)] pub membership:Account<'info,MilitaryMembership>,
     pub system_program:Program<'info,System>,
 }
@@ -3031,6 +3046,33 @@ pub struct LeaveMilitaryClan<'info>{
     #[account(mut,close=owner,has_one=owner,has_one=clan,seeds=[b"military-member-v1",player.key().as_ref()],bump)] pub membership:Account<'info,MilitaryMembership>,
 }
 
+#[derive(Accounts)]
+pub struct KickMilitaryMember<'info>{
+    pub leader:Signer<'info>,
+    #[account(mut,has_one=leader)] pub clan:Account<'info,MilitaryClan>,
+    #[account(mut,close=recipient,has_one=clan,constraint=membership.owner==recipient.key() @ StoreError::InvalidItem)] pub membership:Account<'info,MilitaryMembership>,
+    /// CHECK: receives rent of own closed membership.
+    #[account(mut,address=membership.owner)] pub recipient:UncheckedAccount<'info>,
+}
+#[derive(Accounts)]
+pub struct TransferMilitaryLeadership<'info>{
+    pub leader:Signer<'info>,
+    #[account(mut,has_one=leader)] pub clan:Account<'info,MilitaryClan>,
+    #[account(has_one=clan)] pub membership:Account<'info,MilitaryMembership>,
+}
+#[derive(Accounts)]
+pub struct DisbandMilitaryClan<'info>{
+    #[account(mut)] pub leader:Signer<'info>,
+    #[account(mut,has_one=leader)] pub clan:Account<'info,MilitaryClan>,
+    #[account(mut,close=leader,has_one=clan,constraint=membership.owner==leader.key() @ StoreError::InvalidItem)] pub membership:Account<'info,MilitaryMembership>,
+}
+#[derive(Accounts)]
+pub struct CancelMilitaryInvite<'info>{
+    pub actor:Signer<'info>,
+    #[account(mut,close=payer,has_one=payer,seeds=[b"military-invite-v1",invite.clan.as_ref(),invite.recipient.as_ref()],bump)] pub invite:Account<'info,MilitaryInvite>,
+    /// CHECK: original invitation rent payer.
+    #[account(mut,address=invite.payer)] pub payer:UncheckedAccount<'info>,
+}
 #[account]
 pub struct CharacterExperience{pub hacker:Pubkey,pub mining_seconds:u64}
 // Devnet initial tuning: one XP per productive minute; 100 XP per level.
