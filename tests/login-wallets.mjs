@@ -186,3 +186,20 @@ const phantomTx=gameLegacy();
 assert.equal(await ctxReal.hcSignGameTx(phantomTx,kp.publicKey,{kind:'phantom',signTransaction:async tx=>{tx.sign(kp);return tx;}},{}),phantomTx);
 assert.match(source,/const signature=loginSignatureId\(signed\)/);
 console.log('Shared game transactions: Solflare v0, finalized Devnet hash, explicit high-fee consent, signed simulation, and unchanged Phantom flow passed.');
+
+const {default:rpcRelay}=await import('../api/devnet-rpc.js');
+const gameProgram=new web3.PublicKey('7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP');
+const gameConfig=new web3.PublicKey('6jCXDTTviBHyAoj1BWNRUuXyumVAf9m7yoTN81KQLmwp');
+const relayIx=new web3.TransactionInstruction({programId:gameProgram,keys:[{pubkey:kp.publicKey,isSigner:true,isWritable:true},{pubkey:gameConfig,isSigner:false,isWritable:false}],data:Buffer.from([1,2,3])});
+const relayLegacy=new web3.Transaction({feePayer:kp.publicKey,recentBlockhash:bh}).add(relayIx);
+relayLegacy.sign(kp);
+const relayV0=new web3.VersionedTransaction(new web3.TransactionMessage({payerKey:kp.publicKey,recentBlockhash:bh,instructions:[relayIx]}).compileToV0Message());
+relayV0.sign([kp]);
+for(const raw of [relayLegacy.serialize(),relayV0.serialize()]){
+ const input=Buffer.from(raw).toString('base64');
+ assert.equal(rpcRelay.validateSigned([input,{encoding:'base64'}]),null);
+ const tampered=Buffer.from(raw);tampered[1]^=1;
+ assert.match(rpcRelay.validateSigned([tampered.toString('base64'),{encoding:'base64'}]),/Assinatura/);
+ assert.equal(rpcRelay.validateSigned([input,{encoding:'base64',skipPreflight:true}]),'Simulação obrigatória');
+}
+console.log('Helius relay accepts signed legacy and v0 game transactions and rejects tampering.');
