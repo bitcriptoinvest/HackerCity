@@ -3376,7 +3376,7 @@ async function militaryChoices(c){
 }
 function militaryLevel(x){const xp=(x?.minedNumerator||0n)/1800000000n;let l=1;while(l<100&&xp>=BigInt(experienceThreshold(l+1)))l++;return l;}
 function militaryString(s){const bytes=enc(s),len=new Uint8Array(4);new DataView(len.buffer).setUint32(0,bytes.length,true);return [...len,...bytes];}
-window.CCMilitaryClan=async function(root,expectedOwner){
+async function renderMilitaryClan(root,expectedOwner){
  if(!root?.isConnected)return;
  const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  root.replaceChildren(node('h3','CYBER COMMAND · CLÃ MILITAR'),node('p','Consultando blockchain…','muted'));
@@ -3391,7 +3391,7 @@ window.CCMilitaryClan=async function(root,expectedOwner){
   status.textContent='';
   const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),system=meta(sys()),w=k=>meta(k,false,true);
   const input=(label,max)=>{const l=node('label',label),i=node('input');i.maxLength=max;l.append(i);root.append(l);return i;};
-  const action=(parent,label,fn)=>{const b=node('button',label,'action');b.type='button';b.onclick=async()=>{if(busy)return;if(connected!==expectedOwner){status.textContent='Carteira mudou.';return;}beginBusy(label);b.disabled=true;try{const ix=await fn();if(ix){await dexTx(c,[ix]);if(root.isConnected)await window.CCMilitaryClan(root,expectedOwner);}}catch(e){status.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}};parent.append(b);return b;};
+  const action=(parent,label,fn)=>{const b=node('button',label,'action');b.type='button';b.onclick=async()=>{if(busy)return;if(connected!==expectedOwner){status.textContent='Carteira mudou.';return;}beginBusy(label);b.disabled=true;try{const ix=await fn();if(ix){await dexTx(c,[ix]);if(root.isConnected)await renderMilitaryClan(root,expectedOwner);}}catch(e){status.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}};parent.append(b);return b;};
   if(!clan){
    root.append(node('p','Escolha um único CyberPunk equipado. Ele permanecerá vinculado até você sair do clã.'));
    const choices=await militaryChoices(c),select=node('select'),empty=node('option','Selecione seu representante');empty.value='';select.append(empty);
@@ -3423,5 +3423,7 @@ window.CCMilitaryClan=async function(root,expectedOwner){
   }
  }catch(e){status.textContent=String(e.message||e);}
 };
+
+if(typeof window!=='undefined')window.CCMilitaryClan=renderMilitaryClan;
 
 })();
