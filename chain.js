@@ -11,14 +11,25 @@ function hcRpcFetchFactory(fetcher,clock=()=>Date.now(),sleep=ms=>new Promise(re
   let request=null;try{request=JSON.parse(init?.body||'null');}catch{}
   const messages=Array.isArray(request)?request:[request];
   const retryable=messages.length>0&&messages.every(x=>readOnly(x?.method));
+  const queuedAt=clock();
   const run=async()=>{
    let response;
    for(let attempt=0;attempt<(retryable?3:1);attempt++){
     const delay=Math.max(0,nextStart-clock(),cooldown-clock());
+    // Discard stale queued work rather than letting it block a new login
+    // or transmit after the UI has already timed out.
+    if(clock()-queuedAt+delay>7000)throw Error('RPC Devnet temporariamente ocupado (429 ou fila saturada). Nenhuma nova requisição enviada.');
     if(delay)await sleep(delay);
     if(init?.signal?.aborted)throw new DOMException('Consulta cancelada.','AbortError');
     nextStart=clock()+350;
-    response=await fetcher(input,init);
+    const controller=new AbortController(),signal=init?.signal;
+    const abort=()=>controller.abort();
+    signal?.addEventListener('abort',abort,{once:true});
+    const timer=setTimeout(abort,8000);
+    try{
+     if(signal?.aborted)abort();
+     response=await fetcher(input,{...init,signal:controller.signal});
+    }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
     if(response.status!==429)return response;
     const raw=response.headers?.get('Retry-After'),seconds=raw!==null&&raw!==undefined&&raw!==''?Number(raw):NaN;
     const date=raw&&!Number.isFinite(seconds)?Date.parse(raw):NaN;
@@ -26,7 +37,7 @@ function hcRpcFetchFactory(fetcher,clock=()=>Date.now(),sleep=ms=>new Promise(re
     // Respect provider cooldown across all calls; do not hold the current request
     // through a long Retry-After or retry writes.
     cooldown=Math.max(cooldown,clock()+wait);
-    if(!retryable||attempt===2||wait>5000)return response;
+    if(!retryable||attempt===2||wait>5000||clock()-queuedAt+wait>7000)return response;
     try{await response.body?.cancel();}catch{}
    }
    return response;
@@ -879,6 +890,7 @@ function renderCurrentMining(p,c){
 let hcCitySyncInFlight=null;
  async function syncWalletCity(){
  const owner=connected;
+ if(owner&&typeof window.HC_MULTIPLAYER_LOGIN_READY==='function'&&!window.HC_MULTIPLAYER_LOGIN_READY())return;
  if(hcCitySyncInFlight?.owner===owner)return hcCitySyncInFlight.task;
  const marker={owner,task:null};hcCitySyncInFlight=marker;
  marker.task=hcSyncWalletCityNow().finally(()=>{if(hcCitySyncInFlight===marker)hcCitySyncInFlight=null;});return marker.task;
@@ -1073,6 +1085,7 @@ body.addEventListener('click',async e=>{
 let referralReadNode=null,referralReadOwner=null,referralReadVersion=0;
 async function refreshMyReferrer(){
  const out=document.getElementById('hcReferralStatus');
+ if(connected&&!window.HC_MULTIPLAYER_LOGIN_READY?.())return;
  if(!out){referralReadNode=null;referralReadOwner=null;++referralReadVersion;return;}
  const address=connected||null;
  if(out===referralReadNode&&address===referralReadOwner)return;
@@ -1193,7 +1206,7 @@ async function dexExternal(c,k,p){
 }
 let dexSnapshotVersion=0,dexSnapshotInFlight=false,dexSnapshotQueued=false;
 async function refreshDexSnapshot(){
- const root=body.querySelector('.dex-terminal');if(!root||modal.hidden||document.hidden||!connected)return;if(busy||dexSnapshotInFlight){dexSnapshotQueued=true;return;}dexSnapshotQueued=false;
+ const root=body.querySelector('.dex-terminal');if(!root||modal.hidden||document.hidden||!connected||!window.HC_MULTIPLAYER_LOGIN_READY?.())return;if(busy||dexSnapshotInFlight){dexSnapshotQueued=true;return;}dexSnapshotQueued=false;
  const owner=connected,version=++dexSnapshotVersion;dexSnapshotInFlight=true;
  const valid=()=>version===dexSnapshotVersion&&root.isConnected&&!modal.hidden&&owner===connected&&!busy;
  const write=(sel,value)=>{if(valid()){const el=root.querySelector(sel);if(el)el.textContent=value;}};
@@ -2023,6 +2036,7 @@ function hcSelectRevealBatch(entries,kind){
 let boxShelfVersion=0;
 async function refreshBoxShelf(){
  const out=document.getElementById('hcPendingBoxes');if(!out)return;
+ if(connected&&!window.HC_MULTIPLAYER_LOGIN_READY?.()){out.textContent='Conclua a conexão da carteira para consultar as caixas.';return;}
  const version=++boxShelfVersion,owner=connected;
  if(out.dataset.owner!==(owner||'')){out.textContent='Buscando suas caixas…';out.dataset.owner=owner||'';}
  if(!owner){out.textContent='Conecte a carteira para ver suas caixas.';return;}
@@ -2599,7 +2613,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     faucet.style.display=balance<needed?'inline-block':'none';
     register.style.display=balance>=needed?'inline-block':'none';register.disabled=balance<needed;
     if(balance<needed)retryVisible('Atualizar saldo');
-   }catch(err){console.warn('Login:',err);say(String(err.message||err));retryVisible();}
+   }catch(err){console.warn('Login:',err);const detail=String(err.message||err);say(/429|rate limit|temporariamente ocupado|demorou|timeout|abort|failed to fetch/i.test(detail)?'A rede Solana Devnet está temporariamente ocupada ou não respondeu. Nenhum cadastro foi enviado nesta consulta. Tente novamente sem trocar de carteira.':detail);retryVisible();}
    finally{checking=false;}
   }
   retry.onclick=()=>void verify();
@@ -2675,7 +2689,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
 
 const hcAutoReads=new WeakMap();
 function hcLoadVisibleMenu(){
- if(modal.hidden||document.hidden||!connected||busy)return;
+ if(modal.hidden||document.hidden||!connected||busy||!window.HC_MULTIPLAYER_LOGIN_READY?.())return;
  for(const selector of ['[data-referral-link]','[data-team-refresh]','[data-inventory-load]','[data-hc-shop-load]','[data-hc-premium-load]']){
   const button=body.querySelector(selector);
   if(!button||button.disabled||hcAutoReads.get(button)===connected)continue;
@@ -2894,7 +2908,7 @@ function genesisPaintWithdrawal(){
 }
 body.addEventListener('input',e=>{if(e.target.id==='genesisAmount')genesisPaintPair();if(e.target.id==='genesisWithdrawAmount')genesisPaintWithdrawal();});
 async function genesisRefresh(force=false){
- const out=document.getElementById('genesisStatus');if(!out||modal.hidden||!connected||busy||(!force&&genesisReading))return;
+ const out=document.getElementById('genesisStatus');if(!out||modal.hidden||!connected||busy||!window.HC_MULTIPLAYER_LOGIN_READY?.()||(!force&&genesisReading))return;
  if(!force&&genesisNode===out&&Date.now()-genesisLast<15000)return;
  const version=++genesisRefreshVersion;
  genesisNode=out;genesisLast=Date.now();genesisReading=true;genesisReserves=null;genesisPaintPair();genesisPaintWithdrawal();
@@ -2933,7 +2947,7 @@ data.missions[1]=()=>idlehubMissionView().replace(
 let idlehubReadVersion=0,idlehubNode=null,idlehubLast=0,idlehubReading=false,idlehubOwner=null;
 async function refreshIdleHubMission(force=false){
  const out=document.getElementById('idlehubMissionStatus'),link=document.getElementById('idlehubVoteLink'),prepare=body.querySelector('[data-idlehub-prepare]'),balance=document.getElementById('idlehubVaultBalance'),withdraw=body.querySelector('[data-idlehub-withdraw]');
- if(!out||!link||!prepare||!balance||!withdraw||modal.hidden)return;
+ if(!out||!link||!prepare||!balance||!withdraw||modal.hidden||(connected&&!window.HC_MULTIPLAYER_LOGIN_READY?.()))return;
  const address=connected,changed=idlehubNode!==out||idlehubOwner!==address;
  if(!changed&&!force&&(busy||idlehubReading||Date.now()-idlehubLast<15000))return;
  const version=++idlehubReadVersion;
