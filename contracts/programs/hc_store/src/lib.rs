@@ -3066,10 +3066,18 @@ pub struct CancelMilitaryInvite<'info>{
 #[account]
 pub struct CharacterExperience{pub hacker:Pubkey,pub mined_numerator:u128}
 // One XP per ten HC produced, with exact fractional HC retained.
-// Level cost retained at 100 XP pending confirmation of the progression curve.
+// Level 1 starts at zero; level 2 costs 100 XP; level 50 caps at 50,000 XP.
 const XP_HC_NUMERATOR:u128=10*1_000_000*3600;
+const EXPERIENCE_MAX_LEVEL:u64=50;
+fn experience_threshold(level:u64)->u64 {
+    let n=level.clamp(1,EXPERIENCE_MAX_LEVEL)-1;
+    100*n+45_100*n*n.saturating_sub(1)/(49*48)
+}
 fn experience_level(mined_numerator:u128)->u64 {
-    (1+mined_numerator/XP_HC_NUMERATOR/100).min(u128::from(u64::MAX)) as u64
+    let xp=mined_numerator/XP_HC_NUMERATOR;
+    let mut level=1;
+    while level<EXPERIENCE_MAX_LEVEL && xp>=u128::from(experience_threshold(level+1)){level+=1;}
+    level
 }
 fn military_rank(level:u64)->u8{(level/10).min(5) as u8}
 #[derive(Accounts)]
@@ -3091,7 +3099,7 @@ pub struct CheckpointMiningExperience<'info>{
 #[cfg(test)]
 mod military_experience_tests{
     use super::*;
-    #[test]fn thresholds(){assert_eq!(military_rank(9),0);for i in 1..=5{assert_eq!(military_rank(i*10),i as u8);}assert_eq!(military_rank(500),5);assert_eq!(experience_level(100*XP_HC_NUMERATOR-1),1);assert_eq!(experience_level(100*XP_HC_NUMERATOR),2);}
+    #[test]fn thresholds(){assert_eq!(military_rank(9),0);for i in 1..=5{assert_eq!(military_rank(i*10),i as u8);}assert_eq!(military_rank(500),5);assert_eq!(experience_level(100*XP_HC_NUMERATOR-1),1);assert_eq!(experience_level(100*XP_HC_NUMERATOR),2);assert_eq!(experience_threshold(50),50_000);assert_eq!(experience_level(u128::MAX),50);for level in 2..=50{let threshold=u128::from(experience_threshold(level))*XP_HC_NUMERATOR;assert_eq!(experience_level(threshold-1),level-1);assert_eq!(experience_level(threshold),level);assert!(experience_threshold(level)>experience_threshold(level-1));}}
 }
 
 fn technology_bps_from_accounts(program:&Pubkey,player:&Pubkey,owner:&Pubkey,remaining:&[AccountInfo])->Result<u64>{
