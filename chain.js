@@ -2539,7 +2539,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
  const originalGate=setWalletGate;
  function loginCurrent(owner,epoch){return epoch===loginEpoch&&connected===owner&&walletPublicKey(walletProvider()?.publicKey)===owner;}
  window.HC_MULTIPLAYER_LOGIN_READY=()=>!!connected&&loginComplete===connected;
- function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;originalGate();window.CCLoading?.finish();void syncWalletCity();}
+ async function finishLogin(owner,epoch){if(!loginCurrent(owner,epoch))return;loginComplete=owner;try{await window.CCGameSessionLogin?.();}catch(e){console.warn('CyberCity session:',e);}if(!loginCurrent(owner,epoch))return;originalGate();window.CCLoading?.finish();void syncWalletCity();}
  // Login preflight reads can be repeated; signed registrations cannot.
  async function loginRead(read,label,current,ms=12000){
   let last;
@@ -2651,7 +2651,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
   let c,plan,checking=false,submitting=false,pending=readLoginPending(owner);
   const say=message=>{if(current()&&dialog.open)status.textContent=message;};
   const retryVisible=(label='Tentar novamente')=>{retry.textContent=label;retry.style.display='inline-block';splash?.release();};
-  const finish=()=>{if(!current())return;writeLoginPending(owner,null);if(hasInvite())clearPendingInvite();finishLogin(owner,epoch);dialog.close();};
+  const finish=async()=>{if(!current())return;writeLoginPending(owner,null);if(hasInvite())clearPendingInvite();say('Preparando sua sessão CyberCity…');await finishLogin(owner,epoch);if(current())dialog.close();};
   async function verify(){
    if(checking||submitting||!current()||!dialog.open)return;checking=true;register.disabled=true;register.style.display='none';retry.style.display='none';faucet.style.display='none';
    try{
@@ -2661,7 +2661,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     if(!(await loginRead(()=>c.r.getGenesisHash(),'Verificação da rede',current)).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Conecte-se à Solana Devnet.');
     say('Consultando cadastro, equipamentos e compatibilidade…');
     plan=await boxDeadline(loginPlan(c),180000,'Consulta de cadastro demorou. Tente novamente.');if(!current())return;splash?.set(91);
-    if(!plan.ixs.length){if(pending?.ref)await loginRead(()=>verifyReferral(c,pk(pending.ref)),'Confirmação do vínculo',current);if(current()){syncCityActors(plan.p,owner);finish();}return;}
+    if(!plan.ixs.length){if(pending?.ref)await loginRead(()=>verifyReferral(c,pk(pending.ref)),'Confirmação do vínculo',current);if(current()){syncCityActors(plan.p,owner);await finish();}return;}
     splash?.release();
     if(pending){const result=await boxDeadline(c.r.getSignatureStatuses([pending.signature],{searchTransactionHistory:true}),15000,'Não foi possível verificar a confirmação.');const value=result.value[0];if(value&&!value.err){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}if(!value&&await boxDeadline(c.r.getBlockHeight('confirmed'),15000,'Não foi possível verificar a rede.')<=pending.lastValidBlockHeight){say('Aguardando confirmação do cadastro.');retryVisible('Verificar confirmação');return;}pending=null;writeLoginPending(owner,null);}
     title.textContent=plan.kit?'Bem-vindo à cidade':'Concluir preparação da conta';gift.style.display=plan.kit?'block':'none';
@@ -2688,7 +2688,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     if(!current())return;
     if(hcWalletKind(provider)==='solflare'&&!(await boxDeadline(fresh.r.getGenesisHash(),15000,'Não foi possível verificar a rede.')).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Cadastro Solflare disponível somente na Devnet.');
     if(!current())return;
-    if(!next.ixs.length){finish();return;}
+    if(!next.ixs.length){await finish();return;}
     const previousRef=plan.ref?.toBase58()||null,nextRef=next.ref?.toBase58()||null;
     if(previousRef!==nextRef||!!plan.p!==!!next.p||plan.kit!==next.kit||!equal(plan.sizes,next.sizes))throw Error('O cadastro mudou. Confira novamente antes de autorizar.');
     const {latest,tx,format}=await loginTransaction(fresh,next,provider);
