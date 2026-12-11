@@ -955,6 +955,41 @@ pub mod hc_store {
     }
     // Read-only capability probe: clients must check before paying to create randomness.
     pub fn check_box_layout_v2(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
+    // Separate PDA preserves legacy Player and MiningCycle layouts.
+    pub fn initialize_technology(ctx:Context<InitializeTechnology>)->Result<()> {
+        let t=&mut ctx.accounts.technology;
+        t.owner=ctx.accounts.owner.key();
+        t.discoveries=0;t.attempts=0;t.pending=false;t.seed=[0;32];
+        Ok(())
+    }
+    pub fn start_technology(ctx:Context<StartTechnology>,seed:[u8;32])->Result<()> {
+        require!(!ctx.accounts.config.paused,StoreError::Paused);
+        let t=&mut ctx.accounts.technology;
+        require!(!t.pending && t.discoveries<300,StoreError::InvalidItem);
+        require!(ctx.accounts.personal.amount>=TECHNOLOGY_PRICE,StoreError::InsufficientReserve);
+        let bump=[ctx.bumps.config];
+        let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{
+            from:ctx.accounts.personal.to_account_info(),mint:ctx.accounts.mint.to_account_info(),
+            to:ctx.accounts.reserve.to_account_info(),authority:ctx.accounts.config.to_account_info()
+        },&[seeds]),TECHNOLOGY_PRICE,6)?;
+        request_orao(&ctx.accounts.owner.to_account_info(),&ctx.accounts.network.to_account_info(),&ctx.accounts.oracle_treasury.to_account_info(),&ctx.accounts.randomness.to_account_info(),&ctx.accounts.system_program.to_account_info(),&ctx.accounts.orao_program.to_account_info(),seed)?;
+        t.attempts=t.attempts.checked_add(1).ok_or(StoreError::Overflow)?;
+        t.pending=true;t.seed=seed;
+        Ok(())
+    }
+    pub fn reveal_technology(ctx:Context<RevealTechnology>)->Result<()> {
+        let t=&mut ctx.accounts.technology;
+        require!(t.pending,StoreError::InvalidItem);
+        let info=ctx.accounts.randomness.to_account_info();
+        require_keys_eq!(*info.owner,ORAO_ID,StoreError::InvalidItem);
+        require_keys_eq!(orao_address(&t.seed),info.key(),StoreError::InvalidItem);
+        let roll=technology_roll(&info.try_borrow_data()?,t.owner,&t.seed)?;
+        if roll<technology_chance(t.discoveries) {
+            t.discoveries=t.discoveries.checked_add(1).ok_or(StoreError::Overflow)?;
+        }
+        t.pending=false;t.seed=[0;32];Ok(())
+    }
     pub fn check_box_layout_v3(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
 }
 #[derive(Accounts)]
@@ -2746,5 +2781,82 @@ mod orao_tests{
         assert!(orao_rarity(&d,owner,&seed).is_err());d[8]=1;d[73]=99;
         assert_eq!(orao_rarity(&d,owner,&seed).unwrap(),4);
         assert!(orao_rarity(&d,owner,&[43;32]).is_err());assert!(orao_rarity(&d,Pubkey::new_unique(),&seed).is_err());
+    }
+}
+
+const TECHNOLOGY_PRICE:u64=1_000_000_000;
+const TECHNOLOGY_THRESHOLDS:[u16;10]=[0,5,15,30,50,80,120,170,230,300];
+fn technology_level(discoveries:u16)->u8 {
+    TECHNOLOGY_THRESHOLDS.iter().filter(|&&n|discoveries>=n).count() as u8
+}
+fn technology_chance(discoveries:u16)->u8 {60-5*(technology_level(discoveries)-1)}
+fn technology_roll(data:&[u8],owner:Pubkey,seed:&[u8;32])->Result<u8>{
+    require!(data.len()>=137 && data[..8]==[139,239,184,215,227,86,191,226] && data[8]==1,StoreError::InvalidItem);
+    require!(data[9..41]==owner.to_bytes() && data[41..73]==seed[..],StoreError::InvalidItem);
+    // Rejection sampling avoids modulo bias; extremely rare all-rejected draw uses
+    // a domain-separated digest, then a second rejection pass.
+    use anchor_lang::solana_program::hash::hashv;
+    let mut bytes=[0u8;64];bytes.copy_from_slice(&data[73..137]);
+    for round in 0u8..=15 {
+        if let Some(v)=bytes.iter().copied().find(|v|*v<200){return Ok(v%100);}
+        let h1=hashv(&[b"technology-roll-v1",&bytes,&[round,0]]).to_bytes();
+        let h2=hashv(&[b"technology-roll-v1",&bytes,&[round,1]]).to_bytes();
+        bytes[..32].copy_from_slice(&h1);bytes[32..].copy_from_slice(&h2);
+    }
+    Err(error!(StoreError::InvalidItem))
+}
+#[account]
+pub struct TechnologyProgress {pub owner:Pubkey,pub discoveries:u16,pub attempts:u32,pub pending:bool,pub seed:[u8;32]}
+impl TechnologyProgress {pub const SPACE:usize=8+32+2+4+1+32;}
+#[derive(Accounts)]
+pub struct InitializeTechnology<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(init,payer=owner,space=TechnologyProgress::SPACE,seeds=[b"technology-v1",player.key().as_ref()],bump)] pub technology:Account<'info,TechnologyProgress>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct StartTechnology<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump,has_one=mint)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(mut,has_one=owner,seeds=[b"technology-v1",player.key().as_ref()],bump)] pub technology:Account<'info,TechnologyProgress>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Account<'info,Mint>,
+    #[account(mut,seeds=[b"personal",player.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub personal:Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"reserve",config.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub reserve:Account<'info,TokenAccount>,
+    /// CHECK: validated by request_orao.
+    #[account(mut)] pub network:UncheckedAccount<'info>,
+    /// CHECK: validated by ORAO CPI.
+    #[account(mut)] pub oracle_treasury:UncheckedAccount<'info>,
+    /// CHECK: fresh canonical PDA validated by request_orao.
+    #[account(mut)] pub randomness:UncheckedAccount<'info>,
+    /// CHECK: pinned ORAO program validated by request_orao.
+    #[account(address=ORAO_ID,executable)] pub orao_program:UncheckedAccount<'info>,
+    pub token_program:Program<'info,Token>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct RevealTechnology<'info>{
+    pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(mut,has_one=owner,seeds=[b"technology-v1",player.key().as_ref()],bump)] pub technology:Account<'info,TechnologyProgress>,
+    /// CHECK: owner, seed and fulfilled state verified in handler.
+    pub randomness:UncheckedAccount<'info>,
+}
+#[cfg(test)]
+mod technology_progress_tests {
+    use super::*;
+    #[test] fn boundaries(){
+        for (i,&n) in TECHNOLOGY_THRESHOLDS.iter().enumerate(){assert_eq!(technology_level(n),i as u8+1);assert_eq!(technology_chance(n),60-i as u8*5);}
+        assert_eq!(technology_level(299),9);assert_eq!(technology_level(300),10);
+    }
+    #[test] fn verified_roll(){
+        let owner=Pubkey::new_unique();let seed=[42;32];let mut d=vec![0u8;137];
+        d[..8].copy_from_slice(&[139,239,184,215,227,86,191,226]);d[9..41].copy_from_slice(owner.as_ref());d[41..73].copy_from_slice(&seed);
+        assert!(technology_roll(&d,owner,&seed).is_err());d[8]=1;d[73]=199;
+        assert_eq!(technology_roll(&d,owner,&seed).unwrap(),99);
+        assert!(technology_roll(&d,Pubkey::new_unique(),&seed).is_err());
     }
 }
