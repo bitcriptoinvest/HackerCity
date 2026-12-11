@@ -322,7 +322,7 @@ setInterval(()=>{
   async function respond(action){
    if(inviteBusy||local()?.owner!==wallet||inviteNotice!==panel)return;
    inviteBusy=true;for(const b of panel.querySelectorAll('button'))b.disabled=true;
-   try{const state=await clanRequest(action,{clan_id:invite.clan_id});if(local()?.owner!==wallet||inviteNotice!==panel)return;clearInviteNotice();const root=document.getElementById('ccClanState');if(root?.isConnected&&!clanLoading)clanRender(root,state);inviteNext=0;}
+   try{const state=await clanRequest(action,{clan_id:invite.clan_id});if(local()?.owner!==wallet||inviteNotice!==panel)return;clearInviteNotice();const root=document.getElementById('ccClanState');if(root?.isConnected&&!clanLoading)clanRender(root,state);if(action==='accept'&&state.clan){panel.replaceChildren(clanNode('h3','🎉 Parabéns!'),clanNode('p','Agora você faz parte do clã '+state.clan.emblem+' ['+state.clan.tag+'] '+state.clan.name+'!'));panel.style.borderColor='#42e7a5';clanButton(panel,'Continuar',()=>panel.remove());document.body.append(panel);setTimeout(()=>panel.remove(),15000);}inviteNext=0;}
    catch(e){if(inviteNotice===panel){msg.textContent=String(e.message||e);for(const b of panel.querySelectorAll('button'))b.disabled=false;}}
    finally{inviteBusy=false;}
   }
