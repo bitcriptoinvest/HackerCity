@@ -1,22 +1,28 @@
 // CyberCity Devnet: reads and already-signed game transactions; no server signing.
 const {VersionedTransaction}=require('@solana/web3.js');
+const {createPublicKey,verify}=require('node:crypto');
 const PROGRAM='7CeVcqbzf9tvemcu4zoz3UhVVkfm2qNRkzWK9FRHN9ZP';
 const CONFIG='6jCXDTTviBHyAoj1BWNRUuXyumVAf9m7yoTN81KQLmwp';
+const AUX=new Set(['11111111111111111111111111111111','ComputeBudget111111111111111111111111111111','TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA','ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL','BPFLoaderUpgradeab1e11111111111111111111111','VRFzZoJdhFWL8rkvu87LpKM3RbcVezpMEc6X5GVDr7y']);
+const ED25519_PREFIX=Buffer.from('302a300506032b6570032100','hex');
 const READ=new Set(['getAccountInfo','getMultipleAccounts','getLatestBlockhash','getGenesisHash','isBlockhashValid','getFeeForMessage','getBalance','getMinimumBalanceForRentExemption','getTokenAccountsByOwner','getProgramAccounts','getSignatureStatuses','getTokenAccountBalance','getBlockHeight','getTransaction','getSignaturesForAddress','getSignatureStatus','getSlot','getBlockTime','simulateTransaction','minimumLedgerSlot']);
 const buckets=new Map();let total={at:0,n:0};
 function allowed(r){
  if(!r||r.jsonrpc!=='2.0'||!['string','number'].includes(typeof r.id)||(!READ.has(r.method)&&r.method!=='sendTransaction'))return false;
  const p=r.params??[];if(!Array.isArray(p)||p.length>6)return false;
  if(r.method==='sendTransaction'){
-  // Only game transactions, with all signer slots populated and a bounded wire size.
+  // Verify signed messages and restrict auxiliary instructions to known Devnet programs.
   if(typeof p[0]!=='string'||p[0].length>1644||p[1]?.encoding!=='base64'||p[1]?.skipPreflight===true)return false;
   try{
    const raw=Buffer.from(p[0],'base64');
    if(raw.length>1232||raw.toString('base64')!==p[0])return false;
    const tx=VersionedTransaction.deserialize(raw),m=tx.message,keys=m.staticAccountKeys.map(k=>k.toBase58());
    if(tx.signatures.length!==m.header.numRequiredSignatures||tx.signatures.some(sig=>!sig.some(Boolean)))return false;
-   if(m.addressTableLookups?.length||!keys.includes(CONFIG))return false;
-   return m.compiledInstructions.some(ix=>keys[ix.programIdIndex]===PROGRAM);
+   if(m.addressTableLookups?.length)return false;
+   const programs=m.compiledInstructions.map(ix=>keys[ix.programIdIndex]);
+   if(!programs.length||!(programs.includes(PROGRAM)&&keys.includes(CONFIG))&&!programs.every(id=>AUX.has(id)))return false;
+   const bytes=Buffer.from(m.serialize());
+   return tx.signatures.every((sig,i)=>verify(null,bytes,createPublicKey({key:Buffer.concat([ED25519_PREFIX,Buffer.from(m.staticAccountKeys[i].toBytes())]),format:'der',type:'spki'}),Buffer.from(sig)));
   }catch{return false;}
  }
  if(r.method==='getProgramAccounts')return p[0]===PROGRAM&&Array.isArray(p[1]?.filters)&&p[1].filters.some(f=>Number.isInteger(f.dataSize));
