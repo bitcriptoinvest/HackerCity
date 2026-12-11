@@ -990,6 +990,36 @@ pub mod hc_store {
         }
         t.pending=false;t.seed=[0;32];Ok(())
     }
+    pub fn create_military_clan(ctx:Context<CreateMilitaryClan>,name:String,tag:String)->Result<()> {
+        require!(!ctx.accounts.config.paused,StoreError::Paused);
+        require!(!name.trim().is_empty() && name.as_bytes().len()<=32 && (2..=6).contains(&tag.len()) && tag.bytes().all(|b|b.is_ascii_uppercase()||b.is_ascii_digit()),StoreError::InvalidItem);
+        require!(ctx.accounts.personal.amount>=TECHNOLOGY_PRICE,StoreError::InsufficientReserve);
+        let bump=[ctx.bumps.config];
+        let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
+        token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{
+            from:ctx.accounts.personal.to_account_info(),mint:ctx.accounts.mint.to_account_info(),
+            to:ctx.accounts.reserve.to_account_info(),authority:ctx.accounts.config.to_account_info()
+        },&[seeds]),TECHNOLOGY_PRICE,6)?;
+        let c=&mut ctx.accounts.clan;c.leader=ctx.accounts.owner.key();c.name=name;c.tag=tag;c.members=1;
+        let m=&mut ctx.accounts.membership;m.owner=ctx.accounts.owner.key();m.clan=c.key();
+        Ok(())
+    }
+    pub fn invite_military_member(ctx:Context<InviteMilitaryMember>)->Result<()> {
+        require!(!ctx.accounts.config.paused,StoreError::Paused);
+        require!(ctx.accounts.clan.members<20,StoreError::InvalidItem);
+        let i=&mut ctx.accounts.invite;i.clan=ctx.accounts.clan.key();i.recipient=ctx.accounts.recipient.key();
+        Ok(())
+    }
+    pub fn accept_military_invite(ctx:Context<AcceptMilitaryInvite>)->Result<()> {
+        require!(!ctx.accounts.config.paused,StoreError::Paused);
+        let c=&mut ctx.accounts.clan;require!(c.members<20,StoreError::InvalidItem);c.members+=1;
+        let m=&mut ctx.accounts.membership;m.owner=ctx.accounts.owner.key();m.clan=c.key();Ok(())
+    }
+    pub fn leave_military_clan(ctx:Context<LeaveMilitaryClan>)->Result<()> {
+        let c=&mut ctx.accounts.clan;
+        require_keys_neq!(c.leader,ctx.accounts.owner.key(),StoreError::InvalidItem);
+        c.members=c.members.checked_sub(1).ok_or(StoreError::Overflow)?;Ok(())
+    }
     pub fn check_box_layout_v3(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
 }
 #[derive(Accounts)]
@@ -2859,4 +2889,55 @@ mod technology_progress_tests {
         assert_eq!(technology_roll(&d,owner,&seed).unwrap(),99);
         assert!(technology_roll(&d,Pubkey::new_unique(),&seed).is_err());
     }
+}
+
+#[account]
+pub struct MilitaryClan {pub leader:Pubkey,pub name:String,pub tag:String,pub members:u8}
+impl MilitaryClan{pub const SPACE:usize=8+32+4+32+4+6+1;}
+#[account]
+pub struct MilitaryMembership {pub owner:Pubkey,pub clan:Pubkey}
+#[account]
+pub struct MilitaryInvite {pub clan:Pubkey,pub recipient:Pubkey}
+#[derive(Accounts)]
+pub struct CreateMilitaryClan<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump,has_one=mint)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(init,payer=owner,space=MilitaryClan::SPACE,seeds=[b"military-clan-v1",player.key().as_ref()],bump)] pub clan:Account<'info,MilitaryClan>,
+    #[account(init,payer=owner,space=72,seeds=[b"military-member-v1",player.key().as_ref()],bump)] pub membership:Account<'info,MilitaryMembership>,
+    #[account(constraint=mint.decimals==6 @ StoreError::InvalidMint)] pub mint:Account<'info,Mint>,
+    #[account(mut,seeds=[b"personal",player.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub personal:Account<'info,TokenAccount>,
+    #[account(mut,seeds=[b"reserve",config.key().as_ref()],bump,token::mint=mint,token::authority=config)] pub reserve:Account<'info,TokenAccount>,
+    pub token_program:Program<'info,Token>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct InviteMilitaryMember<'info>{
+    #[account(mut)] pub leader:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=leader)] pub clan:Account<'info,MilitaryClan>,
+    /// CHECK: recipient's wallet must sign acceptance.
+    pub recipient:UncheckedAccount<'info>,
+    #[account(init,payer=leader,space=72,seeds=[b"military-invite-v1",clan.key().as_ref(),recipient.key().as_ref()],bump)] pub invite:Account<'info,MilitaryInvite>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct AcceptMilitaryInvite<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(mut)] pub clan:Account<'info,MilitaryClan>,
+    #[account(mut,close=leader,has_one=clan,constraint=invite.recipient==owner.key() @ StoreError::InvalidItem,seeds=[b"military-invite-v1",clan.key().as_ref(),owner.key().as_ref()],bump)] pub invite:Account<'info,MilitaryInvite>,
+    /// CHECK: refund invitation rent to the clan leader who funded it.
+    #[account(mut,address=clan.leader)] pub leader:UncheckedAccount<'info>,
+    #[account(init,payer=owner,space=72,seeds=[b"military-member-v1",player.key().as_ref()],bump)] pub membership:Account<'info,MilitaryMembership>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct LeaveMilitaryClan<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(mut)] pub clan:Account<'info,MilitaryClan>,
+    #[account(mut,close=owner,has_one=owner,has_one=clan,seeds=[b"military-member-v1",player.key().as_ref()],bump)] pub membership:Account<'info,MilitaryMembership>,
 }
