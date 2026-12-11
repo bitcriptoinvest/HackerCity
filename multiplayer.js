@@ -292,7 +292,7 @@ function clanRender(root,state){
   command.style.cssText='border:1px solid #8271bd;border-radius:10px;padding:12px;margin:12px 0;background:#151529';
   command.append(clanNode('h3','⚔ CYBER COMMAND'),clanNode('p','Hierarquia militar · patentes por experiência'),clanNode('p','Patente pessoal: aguardando integração da experiência.','muted'));
   for(const [rank,level,emblem] of [['Soldado',10,'🛡'],['Sargento',20,'🎖'],['Capitão',30,'⭐'],['Coronel',40,'🌟'],['General',50,'👑']]){
-   const line=clanNode('div',undefined,'item');line.append(clanNode('strong',emblem+' '+rank),clanNode('span','Nível '+level+' · 2% futuro'));command.append(line);
+   const line=clanNode('div',undefined,'item');line.append(clanNode('strong',emblem+' '+rank),clanNode('span','Nível '+level));command.append(line);
   }
   command.append(clanNode('p','Guerra e recompensas de comando desativadas. Nenhuma comissão é cobrada ou paga.','muted'));root.append(command);
   root.append(clanNode('h3','Membros'));
