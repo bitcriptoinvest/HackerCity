@@ -1474,12 +1474,12 @@ async function hcSignBoxBatch(provider,owner,txs){
  const kind=hcWalletKind(provider),legacy=kind==='phantom';
  const message=t=>legacy?t.serializeMessage():t.message.serialize();
  const expected=txs.map(t=>Uint8Array.from(message(t)));
- const walletName={phantom:'Phantom',solflare:'Solflare',brave:'Brave'}[kind];
- const wallet=(globalThis.CCWalletStandard?.get?.()||[]).find(w=>w.name===walletName&&w.accounts?.some(a=>a.address===owner.toString()));
+ const walletNames={phantom:['Phantom'],solflare:['Solflare'],brave:['Brave','Brave Wallet']}[kind]||[];
+ const wallet=(globalThis.CCWalletStandard?.get?.()||[]).find(w=>walletNames.includes(w.name)&&w.accounts?.some(a=>a.address===owner.toString()));
  const feature=wallet?.features?.['solana:signTransaction'],account=wallet?.accounts?.find(a=>a.address===owner.toString());
  const standard=feature&&account?.chains?.includes('solana:devnet')&&wallet.chains?.includes('solana:devnet')&&feature.supportedTransactionVersions?.includes(legacy?'legacy':0);
  let signed;
- if(kind==='solflare'&&standard){
+ if((kind==='solflare'||kind==='brave')&&standard){
   const outputs=await boxDeadline(feature.signTransaction(...txs.map(tx=>({account,chain:'solana:devnet',transaction:Uint8Array.from(tx.serialize())}))),120000,'Assinatura do lote não recebida. Nenhum envio realizado.');
   if(!Array.isArray(outputs)||outputs.length!==txs.length)throw Error('A carteira não retornou todas as assinaturas. Nenhum envio realizado.');
   signed=outputs.map(o=>solanaWeb3.VersionedTransaction.deserialize(Uint8Array.from(o.signedTransaction)));
@@ -1514,17 +1514,37 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
  hcWalletAssert(provider,owner);
  const read=p=>boxDeadline(p,20000,'RPC Devnet indisponível. Consulte Minhas caixas antes de repetir.');
  if(!(await read(c.r.getGenesisHash())).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+ const boxCount=plans.length;
  const build=(plan,latest,asLegacy=legacy)=>{
-  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
+  const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:plan.members?.length>1?1400000:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
   return asLegacy?new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions):new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message());
  };
  status('Verificando '+action+' de '+plans.length+' caixas e o saldo SOL…');
  const initial=await read(c.r.getLatestBlockhashAndContext('finalized'));
  const balance=await read(c.r.getBalance(owner,'confirmed'));
  let estimate=0;
+ // Brave independently validates the blockhash of every transaction. Pack
+ // multiple existing instructions per transaction when size and simulation
+ // allow; keep one signature request for the entire resulting set.
+ if(kind==='brave'&&plans.length>1){
+  const packed=[];
+  const simulation=plan=>read(c.r.simulateTransaction(build(plan,initial.value,false),{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true,accounts:{encoding:'base64',addresses:[owner.toString()]}}));
+  const pack=async members=>{
+   const candidate={members,ixs:members.flatMap(p=>p.ixs)};
+   let fits=false;try{fits=build(candidate,initial.value,false).serialize().length<=1232;}catch{}
+   if(fits){
+    const sim=await simulation(candidate);
+    if(!sim.value.err){packed.push({...candidate,preflight:sim});return;}
+   }
+   if(members.length===1){packed.push(members[0]);return;}
+   const mid=Math.ceil(members.length/2);await pack(members.slice(0,mid));await pack(members.slice(mid));
+  };
+  for(let i=0;i<plans.length;i+=4)await pack(plans.slice(i,i+4));
+  plans=packed;
+ }
  // Independent simulations intentionally overestimate shared ATA creation.
  for(let i=0;i<plans.length;i+=4){
-  const sims=await Promise.all(plans.slice(i,i+4).map(plan=>read(c.r.simulateTransaction(build(plan,initial.value,false),{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true,accounts:{encoding:'base64',addresses:[owner.toString()]}}))));
+  const sims=await Promise.all(plans.slice(i,i+4).map(plan=>plan.preflight?Promise.resolve(plan.preflight):read(c.r.simulateTransaction(build(plan,initial.value,false),{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true,accounts:{encoding:'base64',addresses:[owner.toString()]}}))));
   for(const sim of sims){
    if(sim.value.err){
     const detail=JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).join(' ');
@@ -1537,12 +1557,25 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
   }
  }
  if(!Number.isSafeInteger(estimate)||balance<estimate)throw Error('Saldo SOL Devnet insuficiente para o lote completo. Estimativa conservadora: '+hcLoginFeeSOL(estimate)+' SOL. Nenhuma compra enviada.');
- const {context:slot,value:latest}=await read(c.r.getLatestBlockhashAndContext('finalized'));
- const height=await read(c.r.getBlockHeight({commitment:'confirmed',minContextSlot:slot.slot}));
- if(latest.lastValidBlockHeight-height<45||!(await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}))).value)throw Error('Blockhash sem validade suficiente. Nenhuma compra enviada.');
- const txs=plans.map(plan=>build(plan,latest));
- status('Autorize a '+action+' do lote inteiro em uma solicitação na '+hcWalletLabel(provider)+' · '+plans.length+' caixas. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
- const reviewed=await hcSignBoxBatch(provider,owner,txs);
+ let slot,latest,reviewed;
+ for(let attempt=0;attempt<(kind==='brave'?2:1);attempt++){
+  hcWalletAssert(provider,owner);
+  ({context:slot,value:latest}=await read(c.r.getLatestBlockhashAndContext('finalized')));
+  const height=await read(c.r.getBlockHeight({commitment:'confirmed',minContextSlot:slot.slot}));
+  if(latest.lastValidBlockHeight-height<45||!(await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}))).value)throw Error('Blockhash sem validade suficiente. Nenhuma transação enviada.');
+  const txs=plans.map(plan=>build(plan,latest));
+  status('Autorize a '+action+' do lote inteiro na '+hcWalletLabel(provider)+' · '+boxCount+' caixas em '+plans.length+' transações. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
+  try{reviewed=await hcSignBoxBatch(provider,owner,txs);break;}
+  catch(err){
+   const detail=String(err?.message||err);
+   const blockFailure=err?.code!==4001&&!/reject|declin|recus|cancel|denied/i.test(detail)&&/blockhash|block hash/i.test(detail);
+   if(kind!=='brave'||!blockFailure)throw err;
+   if(attempt)throw Error('A Brave Wallet não validou o bloco da Devnet. Nenhuma transação deste lote foi enviada. Confirme Solana Devnet nas redes da Brave Wallet (RPC https://api.devnet.solana.com), ou tente outra carteira compatível. As caixas já compradas permanecem disponíveis.');
+   status('Brave não validou o bloco. Renovando a mesma operação antes do envio…');
+   await new Promise(resolve=>setTimeout(resolve,1500));
+  }
+ }
+ if(!reviewed)throw Error('Nenhuma assinatura recebida. Nenhuma transação enviada.');
  const extra=reviewed.reduce((n,x)=>n+x.extraPriority,0n);
  if(BigInt(await read(c.r.getBalance(owner,'confirmed')))<BigInt(estimate)+extra)throw Error('Saldo SOL insuficiente para as taxas do lote assinado. Nenhuma compra enviada.');
  // Verify all signed message bytes and signatures before any broadcast.
@@ -1587,10 +1620,10 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
    for(let i=0;i<signatures.length;i++){
     const found=response.value[i],e=remaining.get(signatures[i]);
     if(found?.err){remaining.delete(e.sig);rejected++;}
-    else if(found&&['confirmed','finalized'].includes(found.confirmationStatus)){remaining.delete(e.sig);settled++;onConfirmed(e.plan,e.sig);}
+    else if(found&&['confirmed','finalized'].includes(found.confirmationStatus)){remaining.delete(e.sig);for(const member of e.plan.members||[e.plan]){settled++;onConfirmed(member,e.sig);}}
    }
   }catch{}
-  status('Confirmando '+action+' · '+settled+'/'+entries.length+' caixas confirmadas'+(rejected?' · '+rejected+' rejeitadas':'')+'…');
+  status('Confirmando '+action+' · '+settled+'/'+boxCount+' caixas confirmadas'+(rejected?' · '+rejected+' rejeitadas':'')+'…');
   if(remaining.size)await new Promise(resolve=>setTimeout(resolve,2000));
  }
  if(stopReason||remaining.size||rejected||attempted.length!==entries.length)throw Error((stopReason||'Nem todas as transações de '+action+' foram confirmadas.')+' Confira Minhas caixas, o inventário e as assinaturas antes de repetir. Nenhuma transação foi assinada novamente.');
