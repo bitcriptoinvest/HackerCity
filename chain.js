@@ -1362,18 +1362,40 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
   ({context:slot,value:latest}=await fresh());tx=build(latest);sim=await simulate();
  }
  if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
- // Refresh only the unsigned transaction, preserving instruction bytes and signer format.
- ({context:slot,value:latest}=await fresh());tx=build(latest);
- assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
+ // Renew before each signing attempt. Never retry after a broadcast attempt.
+ const solflare=hcWalletKind(provider)==='solflare';
+ const blockhashFailure=err=>err?.code!==4001&&!/reject|declin|recus|cancel|denied/i.test(String(err?.message||err))&&/blockhash|block hash|bloco finalizado da devnet inválido/i.test(String(err?.message||err));
  let signed;
- try{signed=signers.length?await hcSignWallet(tx,c.owner,provider):await hcSignGameTx(tx,c.owner,provider,c.r);}
- catch(err){
-  if(/blockhash|block hash/i.test(String(err?.message||err)))throw Error('A carteira não validou o blockhash da Devnet. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas antes de tentar novamente.');
-  throw err;
- }finally{onSigning?.(false,label);}
+ for(let attempt=0;attempt<2;attempt++){
+  assertWallet();
+  // Solflare requires a finalized hash; other wallets can use a fresher
+  // confirmed hash on recovery when their signing RPC rejects the first hash.
+  const commitment=attempt&&!solflare?'confirmed':'finalized';
+  ({context:slot,value:latest}=await read(c.r.getLatestBlockhashAndContext(commitment)));
+  tx=build(latest);
+  const before=await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}));
+  const height=await read(c.r.getBlockHeight({commitment:'confirmed',minContextSlot:slot.slot}));
+  if(!before.value||latest.lastValidBlockHeight-height<30){
+   if(!attempt){status('Renovando bloco da Devnet antes de assinar…');continue;}
+   throw Error('Não foi possível obter um blockhash válido. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas.');
+  }
+  assertWallet();status('Aguardando '+label+'...');onSigning?.(true,label);
+  let retry=false;
+  try{
+   signed=signers.length?await hcSignWallet(tx,c.owner,provider):await hcSignGameTx(tx,c.owner,provider,c.r);
+   assertWallet();
+   const valid=await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}));
+   if(!valid.value)throw Error('Blockhash expirou durante a assinatura.');
+  }catch(err){
+   if(!blockhashFailure(err))throw err;
+   if(attempt||!confirm('O bloco da Devnet não foi validado. Nenhuma transação desta etapa foi enviada. Renovar o bloco e assinar a MESMA operação novamente?'))throw Error('A carteira não validou o blockhash da Devnet. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas antes de tentar novamente.');
+   retry=true;signed=null;
+  }finally{onSigning?.(false,label);}
+  if(retry){status('Renovando blockhash da mesma operação…');continue;}
+  break;
+ }
+ if(!signed)throw Error('Nenhuma assinatura válida recebida. Consulte Minhas caixas.');
  assertWallet();
- const valid=await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}));
- if(!valid.value)throw Error('Blockhash expirou durante a assinatura. Nenhuma transação desta etapa foi enviada. Consulte Minhas caixas antes de repetir.');
  const raw=signed.serialize(),sig=loginSignatureId(signed);
  const uncertain='Envio ainda não confirmado. Confira o inventário e Minhas caixas antes de retomar. Não compre novamente. Transação: '+sig;
  onSubmitted?.(sig);status('Enviando: '+sig);
