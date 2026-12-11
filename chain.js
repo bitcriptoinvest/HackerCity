@@ -1509,11 +1509,9 @@ async function claimHC(c){
  if(!confirm('Sacar todo HC disponível na Devnet? Taxa de saque de 2%, mais taxa de colheita sobre pendências e custos de rede.'))return;
  const labKeys=await laboratoryMetas(c);
  const provider=walletProvider();if(provider?.publicKey?.toString()!==c.owner.toString())throw Error('Carteira mudou.');
- const latest=await c.r.getLatestBlockhash('finalized'),tx=new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight});
- tx.add(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(c.owner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
- tx.add(new solanaWeb3.TransactionInstruction({programId:c.program,keys:[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(c.mint),meta(vault,false,true),meta(dest,false,true),meta(token),...labKeys,meta(genesisMissionKey(c))],data:await disc('global:claim_tokens')}));
- hcPrepareLegacy(tx,provider);const signed=await hcSignGameTx(tx,c.owner,provider,c.r);
- const signature=await c.r.sendRawTransaction(signed.serialize());const result=await c.r.confirmTransaction({...latest,signature},'confirmed');if(result.value.err)throw Error('Saque rejeitado: '+signature);toast('Saque confirmado: '+signature);
+ const createAta=new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(dest,false,true),meta(c.owner),meta(c.mint),meta(sys()),meta(token)],data:Uint8Array.of(1)});
+ const claim=await dexIx(c,'claim_tokens',[meta(c.owner,true),meta(c.config),meta(c.player,false,true),meta(c.mint),meta(vault,false,true),meta(dest,false,true),meta(token),...labKeys]);
+ const signature=await dexTx(c,[createAta,claim]);toast('Saque confirmado: '+signature);
 }
 body.addEventListener('click',async e=>{
  if(!e.target.closest('[data-grant-test]')||busy)return;beginBusy("Concessão de equipamento");const out=document.getElementById('hcGrantStatus');
