@@ -940,7 +940,7 @@ body.addEventListener('click',async e=>{
   const all=document.createElement('button');all.type='button';all.className='action';all.textContent='EQUIPAR TODOS ('+Math.min(h.length,l.length,freeSlots.length)+')';
   const bulkStatus=document.createElement('p');bulkStatus.setAttribute('role','status');bulkStatus.style.whiteSpace='pre-wrap';
   all.onclick=async()=>{
-   if(busy)return;beginBusy('Equipar todos');all.disabled=true;let done=0,planned=0,submitted=null;
+   if(busy)return;beginBusy('Equipar todos');all.disabled=true;let done=0,planned=0;const attempted=[],confirmed=new Set();
    try{
     const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config)||f.paused)throw Error('Carteira alterada ou economia pausada.');
     if(!(await f.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
@@ -952,22 +952,37 @@ body.addEventListener('click',async e=>{
     const positions=current.equipment.map((x,i)=>i<cap&&!x.active?i:-1).filter(i=>i>=0);
     planned=Math.min(chars.length,books.length,positions.length);
     if(!planned)throw Error('Nenhum par ou slot livre. Atualize o inventário.');
-    if(!confirm('Equipar '+planned+' pares nos slots livres, priorizando raridade mais alta? Nenhuma compra será realizada. Assine cada equipamento na carteira; custos de rede e aluguel em SOL Devnet podem ser cobrados.'))return;
-    for(let i=0;i<planned;i++){
-     if(connected!==f.owner.toString()||walletProvider()?.publicKey?.toString()!==f.owner.toString())throw Error('Carteira alterada.');
-     submitted=null;
-     const hk=chars[i].pubkey,lk=books[i].pubkey,slotId=positions[i];
-     const player=await load(f),nowMode=await laboratoryMode(f),limit=nowMode?player?.capacity:16;
-     if(!player||!limit||slotId>=limit||player.equipment[slotId]?.active)throw Error('Slot alterado. Atualize o inventário.');
-     const states=await f.r.getMultipleAccountsInfo([hk,lk],'confirmed');
-     for(let k=0;k<2;k++){const a=states[k];if(!a||!a.owner.equals(f.program)||a.data.length!==43||!equal(a.data.slice(0,8),discriminator)||!pk(a.data.slice(8,40)).equals(f.owner)||a.data[40]!==k||a.data[42]!==0)throw Error('Equipamento não está mais disponível. Atualize o inventário.');}
-     const assignment=dexP(f,enc('assignment'),f.player.toBytes(),Uint8Array.of(slotId));
-     const ix=await dexIx(f,'equip_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(hk,false,true),meta(lk,false,true),meta(assignment,false,true),meta(sys()),...await itemConditionMetas(f,await laboratoryMetas(f,true),hk,lk,false)],[slotId]);
-     await sbBoxTx(f,[ix],[],msg=>{bulkStatus.textContent='Equipando '+(i+1)+'/'+planned+' · '+msg;},null,sig=>{submitted=sig;});
-     done++;submitted=null;
+    const labMetas=mode?[meta(laboratoryKey(f),false,true)]:[];
+    if(mode&&await cycleMode(f)){
+     const state=await readMiningState(f);
+     if(!state.bonuses||!state.cycle)throw Error('Ative primeiro os bônus e o ciclo de mineração no menu Mineração. Nenhuma equipagem enviada.');
+     labMetas.push(meta(bonusKey(f)),meta(cycleKey(f),false,true));
     }
+    const selected=Array.from({length:planned},(_,i)=>({hk:chars[i].pubkey,lk:books[i].pubkey,slotId:positions[i]}));
+    const addresses=selected.flatMap(p=>[p.hk,p.lk]);
+    const states=await boxDeadline(f.r.getMultipleAccountsInfo(addresses,'confirmed'),15000,'Não foi possível verificar os equipamentos.');
+    for(let i=0;i<states.length;i++){const a=states[i];if(!a||!a.owner.equals(f.program)||a.data.length!==43||!equal(a.data.slice(0,8),discriminator)||!pk(a.data.slice(8,40)).equals(f.owner)||a.data[40]!==i%2||a.data[42]!==0)throw Error('Equipamento não está mais disponível. Atualize o inventário.');}
+    const conditions=labMetas.length>=3?addresses.map(item=>conditionKey(f,item)):[];
+    const conditionStates=conditions.length?await boxDeadline(f.r.getMultipleAccountsInfo(conditions,'confirmed'),15000,'Não foi possível verificar a condição dos itens.'):[];
+    const plans=[];
+    for(let i=0;i<selected.length;i++){
+     if(connected!==f.owner.toString()||walletProvider()?.publicKey?.toString()!==f.owner.toString())throw Error('Carteira alterada.');
+     const {hk,lk,slotId}=selected[i],ixs=[],extra=[...labMetas];
+     // Include missing condition accounts in the same transaction as the pair.
+     // No hidden initialization signature is requested.
+     if(conditions.length)for(let k=0;k<2;k++){
+      const index=i*2+k,address=conditions[index],item=addresses[index];
+      if(!conditionStates[index])ixs.push(await dexIx(f,'initialize_item_condition',[meta(f.owner,true,true),meta(item),meta(address,false,true),meta(sys())]));
+      extra.push(meta(address,false,false));
+     }
+     const assignment=dexP(f,enc('assignment'),f.player.toBytes(),Uint8Array.of(slotId));
+     ixs.push(await dexIx(f,'equip_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(hk,false,true),meta(lk,false,true),meta(assignment,false,true),meta(sys()),...extra],[slotId]));
+     plans.push({slotId,ixs});
+    }
+    bulkStatus.textContent='Preparando '+planned+' pares para uma autorização na carteira. Nenhuma compra em HC ou USDI.';
+    await hcBuySignedBoxBatch(f,plans,msg=>{bulkStatus.textContent=msg;},(plan,sig)=>{done++;confirmed.add(sig);},sig=>{attempted.push(sig);},'equipar');
     bulkStatus.textContent=done+' pares equipados e confirmados! Atualize os equipamentos para ver os slots.';
-   }catch(err){bulkStatus.textContent=done+'/'+planned+' pares confirmados. '+String(err.message||err)+(submitted?'\nTransação a conferir: '+submitted:'')+'\nAtualize o inventário antes de retomar.';}
+   }catch(err){const unresolved=attempted.filter(sig=>!confirmed.has(sig));bulkStatus.textContent=done+'/'+planned+' pares confirmados. '+String(err.message||err)+(unresolved.length?'\nTransações a conferir: '+unresolved.join('\n'):'')+'\nAtualize o inventário antes de retomar.';}
    finally{busy=false;all.disabled=false;void syncWalletCity();}
   };
   out.append(all,bulkStatus);
@@ -1479,7 +1494,10 @@ async function hcSignBoxBatch(provider,owner,txs){
  const feature=wallet?.features?.['solana:signTransaction'],account=wallet?.accounts?.find(a=>a.address===owner.toString());
  const standard=feature&&account?.chains?.includes('solana:devnet')&&wallet.chains?.includes('solana:devnet')&&feature.supportedTransactionVersions?.includes(legacy?'legacy':0);
  let signed;
- if((kind==='solflare'||kind==='brave')&&standard){
+ // A packed batch of one transaction can use the normal Brave signing method.
+ if(txs.length===1&&kind==='brave'&&!standard&&typeof provider.signTransaction==='function'){
+  signed=[await boxDeadline(provider.signTransaction(txs[0]),120000,'Assinatura não recebida. Nenhum envio realizado.')];
+ }else if((kind==='solflare'||kind==='brave')&&standard){
   const outputs=await boxDeadline(feature.signTransaction(...txs.map(tx=>({account,chain:'solana:devnet',transaction:Uint8Array.from(tx.serialize())}))),120000,'Assinatura do lote não recebida. Nenhum envio realizado.');
   if(!Array.isArray(outputs)||outputs.length!==txs.length)throw Error('A carteira não retornou todas as assinaturas. Nenhum envio realizado.');
   signed=outputs.map(o=>solanaWeb3.VersionedTransaction.deserialize(Uint8Array.from(o.signedTransaction)));
@@ -1509,7 +1527,7 @@ async function hcSignBoxBatch(provider,owner,txs){
  return reviewed;
 }
 async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operation='compra'){
- const isOpening=operation==='abertura',action=isOpening?'abertura':'compra';
+ const action=operation==='equipar'?'equipagem':operation==='abertura'?'abertura':'compra',unitLabel=operation==='equipar'?'pares':'caixas';
  const provider=walletProvider(),owner=c.owner,kind=hcWalletKind(provider),legacy=kind==='phantom';
  hcWalletAssert(provider,owner);
  const read=p=>boxDeadline(p,20000,'RPC Devnet indisponível. Consulte Minhas caixas antes de repetir.');
@@ -1519,7 +1537,7 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
   const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:plan.members?.length>1?1400000:1000000}),solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0}),...plan.ixs];
   return asLegacy?new solanaWeb3.Transaction({feePayer:owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions):new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message());
  };
- status('Verificando '+action+' de '+plans.length+' caixas e o saldo SOL…');
+ status('Verificando '+action+' de '+plans.length+' '+unitLabel+' e o saldo SOL…');
  const initial=await read(c.r.getLatestBlockhashAndContext('finalized'));
  const balance=await read(c.r.getBalance(owner,'confirmed'));
  let estimate=0;
@@ -1560,17 +1578,17 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
  let slot,latest,reviewed;
  for(let attempt=0;attempt<(kind==='brave'?2:1);attempt++){
   hcWalletAssert(provider,owner);
-  ({context:slot,value:latest}=await read(c.r.getLatestBlockhashAndContext('finalized')));
+  ({context:slot,value:latest}=await read(c.r.getLatestBlockhashAndContext(kind==='brave'&&attempt===1?'confirmed':'finalized')));
   const height=await read(c.r.getBlockHeight({commitment:'confirmed',minContextSlot:slot.slot}));
   if(latest.lastValidBlockHeight-height<45||!(await read(c.r.isBlockhashValid(latest.blockhash,{commitment:'confirmed',minContextSlot:slot.slot}))).value)throw Error('Blockhash sem validade suficiente. Nenhuma transação enviada.');
   const txs=plans.map(plan=>build(plan,latest));
-  status('Autorize a '+action+' do lote inteiro na '+hcWalletLabel(provider)+' · '+boxCount+' caixas em '+plans.length+' transações. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
+  status('Autorize a '+action+' do lote inteiro na '+hcWalletLabel(provider)+' · '+boxCount+' '+unitLabel+' em '+plans.length+' transações. Estimativa SOL: '+hcLoginFeeSOL(estimate)+(kind==='solflare'?' + eventual prioridade de até '+hcLoginFeeSOL(BigInt(plans.length)*HC_LOGIN_SOLFLARE_PRIORITY_CAP):''));
   try{reviewed=await hcSignBoxBatch(provider,owner,txs);break;}
   catch(err){
    const detail=String(err?.message||err);
    const blockFailure=err?.code!==4001&&!/reject|declin|recus|cancel|denied/i.test(detail)&&/blockhash|block hash/i.test(detail);
    if(kind!=='brave'||!blockFailure)throw err;
-   if(attempt)throw Error('A Brave Wallet não validou o bloco da Devnet. Nenhuma transação deste lote foi enviada. Confirme Solana Devnet nas redes da Brave Wallet (RPC https://api.devnet.solana.com), ou tente outra carteira compatível. As caixas já compradas permanecem disponíveis.');
+   if(attempt)throw Error('BRAVE-DEVNET: a carteira rejeitou dois blocos válidos no RPC Devnet. Nenhuma transação desta etapa foi enviada. Em Brave Wallet, confira se a rede Solana selecionada é Devnet (RPC https://api.devnet.solana.com). Reconecte a mesma carteira e retome a operação.');
    status('Brave não validou o bloco. Renovando a mesma operação antes do envio…');
    await new Promise(resolve=>setTimeout(resolve,1500));
   }
@@ -1623,7 +1641,7 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
     else if(found&&['confirmed','finalized'].includes(found.confirmationStatus)){remaining.delete(e.sig);for(const member of e.plan.members||[e.plan]){settled++;onConfirmed(member,e.sig);}}
    }
   }catch{}
-  status('Confirmando '+action+' · '+settled+'/'+boxCount+' caixas confirmadas'+(rejected?' · '+rejected+' rejeitadas':'')+'…');
+  status('Confirmando '+action+' · '+settled+'/'+boxCount+' '+unitLabel+' confirmados'+(rejected?' · '+rejected+' rejeitadas':'')+'…');
   if(remaining.size)await new Promise(resolve=>setTimeout(resolve,2000));
  }
  if(stopReason||remaining.size||rejected||attempted.length!==entries.length)throw Error((stopReason||'Nem todas as transações de '+action+' foram confirmadas.')+' Confira Minhas caixas, o inventário e as assinaturas antes de repetir. Nenhuma transação foi assinada novamente.');
