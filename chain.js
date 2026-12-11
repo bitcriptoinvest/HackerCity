@@ -980,6 +980,7 @@ body.addEventListener('click',async e=>{
   const all=document.createElement('button');all.type='button';all.className='action';
   const available=Math.min(h.length,l.length,freeSlots.length),maximum=Math.min(available,10);
   const batchLabel=document.createElement('label');batchLabel.textContent='Pares por lote (até 10)';
+  const atomicNote=document.createElement('small');atomicNote.textContent=hcWalletKind(walletProvider())==='brave'?'Brave: até a quantidade selecionada, limitada ao que cabe em uma única transação. Os demais pares ficam disponíveis para o próximo lote.':'Uma solicitação de assinatura por lote compatível.';
   const batchQuantity=document.createElement('select');batchQuantity.setAttribute('aria-label','Quantidade de pares para equipar');
   for(let n=1;n<=maximum;n++){const opt=document.createElement('option');opt.value=String(n);opt.textContent=String(n);batchQuantity.append(opt);}
   batchQuantity.value=String(Math.min(maximum,5));
@@ -1028,12 +1029,14 @@ body.addEventListener('click',async e=>{
      plans.push({slotId,ixs});
     }
     bulkStatus.textContent='Preparando '+planned+' pares para uma autorização na carteira. Nenhuma compra em HC ou USDI.';
-    await hcBuySignedBoxBatch(f,plans,msg=>{bulkStatus.textContent=msg;},(plan,sig)=>{done++;confirmed.add(sig);},sig=>{attempted.push(sig);},'equipar');
-    bulkStatus.textContent=done+' pares equipados e confirmados! Atualize os equipamentos para ver os slots.';
+    const update=msg=>{bulkStatus.textContent=msg;},record=(plan,sig)=>{done++;confirmed.add(sig);},sent=sig=>{attempted.push(sig);};
+    if(hcWalletKind(walletProvider())==='brave')await hcEquipBraveAtomic(f,plans,update,record,sent);
+    else await hcBuySignedBoxBatch(f,plans,update,record,sent,'equipar');
+    bulkStatus.textContent=done+' pares equipados e confirmados!'+(planned>done?' '+(planned-done)+' pares do lote ainda disponíveis; clique novamente para equipar o próximo lote.':'')+' Atualize os equipamentos para ver os slots.';
    }catch(err){const unresolved=attempted.filter(sig=>!confirmed.has(sig));bulkStatus.textContent=done+'/'+planned+' pares confirmados. '+String(err.message||err)+(unresolved.length?'\nTransações a conferir: '+unresolved.join('\n'):'')+'\nAtualize o inventário antes de retomar.';}
    finally{busy=false;all.disabled=false;batchQuantity.disabled=false;void syncWalletCity();}
   };
-  out.append(batchLabel,all,bulkStatus);
+  out.append(batchLabel,atomicNote,all,bulkStatus);
  }
  const hs=document.createElement('select'),ls=document.createElement('select');
  for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();const profile=identities.get(x.pubkey.toBase58());opt.textContent=(profile?profile.name+' · '+profile.id+' · ':'')+rarityNames[x.account.data[41]]+' · Item '+(items.indexOf(x)+1);select.appendChild(opt);}
@@ -1453,7 +1456,7 @@ function boxDeadline(read,ms,message){
  let timer;
  return Promise.race([read,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error(message)),ms);})]).finally(()=>clearTimeout(timer));
 }
-async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted=null){
+async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted=null,computeUnits=1000000){
  const provider=walletProvider(),owner=c.owner.toString(),label=hcWalletLabel(provider);
  const assertWallet=()=>{if(!provider||walletProvider()!==provider||connected!==owner||provider.publicKey?.toString()!==owner)throw Error('Carteira mudou. Retome com a carteira compradora.');};
  assertWallet();
@@ -1461,7 +1464,7 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  const fresh=()=>read(c.r.getLatestBlockhashAndContext('finalized'));
  const copy=ix=>new solanaWeb3.TransactionInstruction({programId:pk(ix.programId.toString()),keys:ix.keys.map(k=>meta(pk(k.pubkey.toString()),k.isSigner,k.isWritable)),data:Uint8Array.from(ix.data)});
  const mobile=['phantom','solflare'].includes(hcWalletKind(provider));
- const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:1000000}),...(mobile?[solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0})]:[]),...ixs.map(copy)];
+ const instructions=[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units:computeUnits}),...(mobile?[solanaWeb3.ComputeBudgetProgram.setComputeUnitPrice({microLamports:0})]:[]),...ixs.map(copy)];
  const build=latest=>{
   if(mobile&&!signers.length)return new solanaWeb3.Transaction({feePayer:c.owner,blockhash:latest.blockhash,lastValidBlockHeight:latest.lastValidBlockHeight}).add(...instructions);
   const tx=new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions}).compileToV0Message());
@@ -1574,6 +1577,42 @@ async function hcSignBoxBatch(provider,owner,txs){
   reviewed.push({tx,extraPriority});
  }
  return reviewed;
+}
+// A real single transaction for Brave equipment. Do not send partially
+// signed batches or use signAllTransactions for this operation. Fit a prefix
+// of the requested pairs, report the exact count before the wallet prompt.
+async function hcSelectAtomicEquip(plans,fits,simulate){
+ for(let count=plans.length;count>=1;count--){
+  const members=plans.slice(0,count),ixs=members.flatMap(p=>p.ixs);
+  if(!fits(ixs))continue;
+  const sim=await simulate(ixs);
+  if(!sim?.value)throw Error('Simulação da equipagem indisponível. Nenhuma transação enviada.');
+  if(!sim.value.err)return {members,ixs};
+  const reason=JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).join(' ');
+  // Only reduce for transaction resource limits; do not hide contract,
+  // insufficient balance, stale item or permission failures.
+  if(count>1&&/ComputationalBudgetExceeded|exceeded (?:the )?compute|compute units exceeded|ProgramFailedToComplete|MaxLoadedAccountsDataSizeExceeded|TooManyAccountLocks|MaxInstructionTraceLengthExceeded|TransactionTooLarge/i.test(reason))continue;
+  throw Error('Simulação da equipagem falhou. Nenhuma transação enviada: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-12).join('\n'));
+ }
+ throw Error('Nenhum par cabe na transação. Nenhuma transação enviada.');
+}
+async function hcEquipBraveAtomic(c,plans,status,onConfirmed,onAttempted){
+ const provider=walletProvider();
+ hcWalletAssert(provider,c.owner);
+ const read=p=>boxDeadline(p,20000,'RPC Devnet indisponível. Nenhuma nova assinatura solicitada nesta consulta.');
+ if(!(await read(c.r.getGenesisHash())).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+ const latest=await read(c.r.getLatestBlockhash('finalized'));
+ const units=1400000;
+ const build=ixs=>new solanaWeb3.VersionedTransaction(new solanaWeb3.TransactionMessage({payerKey:c.owner,recentBlockhash:latest.blockhash,instructions:[solanaWeb3.ComputeBudgetProgram.setComputeUnitLimit({units}),...ixs]}).compileToV0Message());
+ const fits=ixs=>{try{return build(ixs).serialize().length<=1232;}catch{return false;}};
+ status('Calculando quantos dos '+plans.length+' pares cabem em uma única transação…');
+ const picked=await hcSelectAtomicEquip(plans,fits,ixs=>read(c.r.simulateTransaction(build(ixs),{sigVerify:false,commitment:'confirmed',replaceRecentBlockhash:true})));
+ const count=picked.members.length,remaining=plans.length-count;
+ const prefix=count+' pares em UMA transação'+(remaining?' · '+remaining+' ficam disponíveis para o próximo lote':'')+' · ';
+ hcWalletAssert(provider,c.owner);
+ const sig=await sbBoxTx(c,picked.ixs,[],msg=>status(prefix+msg),null,onAttempted,units);
+ for(const member of picked.members)onConfirmed(member,sig);
+ return count;
 }
 async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operation='compra'){
  const action=operation==='equipar'?'equipagem':operation==='abertura'?'abertura':'compra',unitLabel=operation==='equipar'?'pares':'caixas';
