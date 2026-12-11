@@ -234,3 +234,75 @@ window.addEventListener('pagehide',()=>{if(channel)void channel.untrack();});
 // Preload the same 24 walk frames used by the city, avoiding stalls when motion starts.
 for(let i=0;i<3;i++)for(let j=0;j<8;j++){const img=new Image();img.src='assets/sprites/walk'+i+'-'+j+'.png';}
 status('Multiplayer: aguardando carteira');
+
+// Clans are persisted server-side, bound to the verified multiplayer wallet.
+// No local HC deduction, bonus, or payout is performed.
+data.clan=['Clã',()=>'<section id="ccClanPanel" class="hc-menu-card"><h3>CLÃS · DEVNET</h3><p>Crie sua comunidade e convide outros CyberPunks.</p><p class="muted">Criação gratuita durante os testes. Bônus e comissões ainda não estão ativos.</p><div id="ccClanState" role="status">Conectando ao serviço de clãs…</div></section>'];
+let clanLoading=false,clanRoot=null,clanOwner=null;
+const clanRoles={leader:'Líder',officer:'Oficial',member:'Membro'};
+const clanNode=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
+function clanButton(parent,label,fn){const b=clanNode('button',label,'action');b.type='button';b.onclick=fn;parent.append(b);return b;}
+function clanInput(parent,label,max){const l=clanNode('label',label),i=document.createElement('input');i.maxLength=max;i.autocomplete='off';l.append(i);parent.append(l);return i;}
+async function clanRequest(action='state',payload={}){
+ const p=local();if(!p)throw Error('Conecte a carteira e conclua o cadastro.');
+ const c=await getClient();const {data:{session}}=await c.auth.getSession();
+ if(!session||authOwner!==p.owner)throw Error('Autentique a carteira no multiplayer primeiro.');
+ const r=await fetch('/api/clans',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+session.access_token},body:JSON.stringify({wallet:p.owner,action,data:payload}),signal:AbortSignal.timeout(16000)});
+ const result=await r.json();if(!r.ok)throw Error(result.error||'Serviço indisponível.');
+ if(local()?.owner!==p.owner)throw Error('A carteira mudou.');
+ return result;
+}
+async function clanRun(root,action='state',payload={}){
+ if(clanLoading||!root?.isConnected)return;clanLoading=true;
+ const status=root.querySelector('#ccClanStatus')||clanNode('p','', 'muted');status.id='ccClanStatus';
+ if(!status.isConnected)root.prepend(status);
+ status.textContent='Processando…';for(const b of root.querySelectorAll('button'))b.disabled=true;
+ try{const state=await clanRequest(action,payload);if(root.isConnected)clanRender(root,state);}
+ catch(e){if(root.isConnected){status.textContent=String(e.message||e);for(const b of root.querySelectorAll('button'))b.disabled=false;if(!root.querySelector('button'))clanLoginControls(root);}}
+ finally{clanLoading=false;}
+}
+function clanLoginControls(root){
+ clanButton(root,'Autenticar / atualizar',async()=>{if(!local()){root.querySelector('#ccClanStatus').textContent='Conecte sua carteira e entre na cidade.';return;}if(authOwner!==local()?.owner)await authorize(true);await clanRun(root);});
+}
+function clanRender(root,state){
+ root.replaceChildren();
+ const status=clanNode('p','','muted');status.id='ccClanStatus';status.setAttribute('role','status');root.append(status);
+ const me=local()?.owner;const clan=state.clan;
+ const run=(a,d)=>void clanRun(root,a,d);
+ clanButton(root,'↻ Atualizar',()=>run('state'));
+ if(!clan){
+  root.append(clanNode('h3','Criar clã · gratuito na Devnet'));
+  const name=clanInput(root,'Nome do clã',32),tag=clanInput(root,'Sigla (2–6 caracteres)',6);
+  const label=clanNode('label','Emblema');const emblem=document.createElement('select');
+  for(const v of ['⚡','🛡','🔥','💎','👑','☠']){const o=clanNode('option',v);o.value=v;emblem.append(o);}label.append(emblem);root.append(label);
+  clanButton(root,'CRIAR CLÃ',()=>run('create',{name:name.value,tag:tag.value.toUpperCase(),emblem:emblem.value}));
+  root.append(clanNode('h3','Convites recebidos'));
+  if(!state.invites?.length)root.append(clanNode('p','Nenhum convite pendente.','muted'));
+  for(const i of state.invites||[]){const row=clanNode('div',undefined,'item');row.append(clanNode('strong',i.emblem+' ['+i.tag+'] '+i.name));clanButton(row,'Aceitar',()=>run('accept',{clan_id:i.clan_id}));clanButton(row,'Recusar',()=>run('decline',{clan_id:i.clan_id}));root.append(row);}
+ }else{
+  root.append(clanNode('h3',clan.emblem+' ['+clan.tag+'] '+clan.name),clanNode('p',clanRoles[clan.role]+' · '+state.members.length+'/'+clan.capacity+' membros'));
+  if(['leader','officer'].includes(clan.role)){
+   const address=clanInput(root,'Carteira Solana do jogador',44);
+   clanButton(root,'Convidar jogador',()=>run('invite',{wallet:address.value.trim()}));
+   for(const i of state.outgoing||[]){const row=clanNode('div',undefined,'item');row.append(clanNode('span','Convite: '+short(i.wallet)));clanButton(row,'Cancelar convite',()=>run('cancel_invite',{wallet:i.wallet}));root.append(row);}
+  }
+  root.append(clanNode('h3','Membros'));
+  for(const m of state.members){const row=clanNode('div',undefined,'item');const t=clanNode('span',short(m.wallet)+(m.wallet===me?' (você)':'')+' · '+clanRoles[m.role]);t.title=m.wallet;row.append(t);
+   if(clan.role==='leader'&&m.wallet!==me){clanButton(row,m.role==='officer'?'Rebaixar':'Promover',()=>run(m.role==='officer'?'demote':'promote',{wallet:m.wallet}));clanButton(row,'Expulsar',()=>{if(confirm('Remover este membro?'))run('kick',{wallet:m.wallet});});clanButton(row,'Transferir liderança',()=>{if(confirm('Transferir a liderança para este jogador?'))run('transfer',{wallet:m.wallet});});}
+   root.append(row);
+  }
+  clanButton(root,clan.role==='leader'&&state.members.length===1?'Encerrar clã':'Sair do clã',()=>{if(confirm('Confirma sair do clã?'))run('leave');});
+ }
+ root.append(clanNode('h3','Ranking de clãs · por membros'));
+ if(!state.ranking?.length)root.append(clanNode('p','Ainda não há clãs.','muted'));
+ for(const [i,r] of (state.ranking||[]).entries()){const row=clanNode('div',undefined,'item');row.append(clanNode('strong',(i+1)+'. '+r.emblem+' ['+r.tag+'] '+r.name),clanNode('span',r.members+' membros'));root.append(row);}
+}
+setInterval(()=>{
+ const root=document.getElementById('ccClanState'),p=local();
+ if(!root||modal.hidden){clanRoot=null;return;}
+ if(root===clanRoot&&clanOwner===p?.owner)return;
+ if(clanLoading)return;
+ clanRoot=root;clanOwner=p?.owner;
+ root.replaceChildren();const status=clanNode('p','Autenticando carteira…','muted');status.id='ccClanStatus';root.append(status);
+ if(p&&authOwner===p.owner)void clanRun(root);else{status.textContent='Autentique sua carteira para acessar os clãs.';clanLoginControls(root);}
+},650);
