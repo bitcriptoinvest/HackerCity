@@ -203,3 +203,15 @@ for(const raw of [relayLegacy.serialize(),relayV0.serialize()]){
  assert.equal(rpcRelay.validateSigned([input,{encoding:'base64',skipPreflight:true}]),'Simulação obrigatória');
 }
 console.log('Helius relay accepts signed legacy and v0 game transactions and rejects tampering.');
+
+ // A valid signed transaction must not be rejected based on slot or program list.
+ for(let slot=0;slot<24;slot++){
+  const ix=new web3.TransactionInstruction({programId:gameProgram,keys:[{pubkey:kp.publicKey,isSigner:true,isWritable:true},{pubkey:gameConfig,isSigner:false,isWritable:false}],data:Buffer.from([slot])});
+  const t=new web3.Transaction({feePayer:kp.publicKey,recentBlockhash:bh}).add(ix);t.sign(kp);
+  assert.equal(rpcRelay.validateSigned([t.serialize().toString('base64'),{encoding:'base64'}]),null,'slot '+(slot+1));
+ }
+ const extraProgram=web3.Keypair.generate().publicKey;
+ const otherIx=new web3.TransactionInstruction({programId:extraProgram,keys:[{pubkey:kp.publicKey,isSigner:true,isWritable:true}],data:Buffer.from([9])});
+ const otherTx=new web3.VersionedTransaction(new web3.TransactionMessage({payerKey:kp.publicKey,recentBlockhash:bh,instructions:[otherIx]}).compileToV0Message());otherTx.sign([kp]);
+ assert.equal(rpcRelay.validateSigned([Buffer.from(otherTx.serialize()).toString('base64'),{encoding:'base64'}]),null);
+ console.log('Relay signed message validation covers all 24 slot payloads and additional Devnet programs.');
