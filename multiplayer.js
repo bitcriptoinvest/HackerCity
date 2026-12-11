@@ -238,7 +238,7 @@ status('Multiplayer: aguardando carteira');
 
 // Clans are persisted server-side, bound to the verified multiplayer wallet.
 // No local HC deduction, bonus, or payout is performed.
-data.clan=['Clã',()=>'<section id="ccClanPanel" class="hc-menu-card"><h3>CLÃS · DEVNET</h3><p>Crie sua comunidade e convide outros CyberPunks.</p><p class="muted">Criação gratuita durante os testes. Bônus e comissões ainda não estão ativos.</p><div id="ccClanState" role="status">Conectando ao serviço de clãs…</div></section>'];
+data.clan=['Clã',()=>'<section id="ccClanPanel" class="hc-menu-card"><h3>CLÃS · DEVNET</h3><p>Crie sua comunidade e convide outros CyberPunks.</p><p class="muted">Novos clãs: 50.000 HC e um representante fixo por jogador. Clãs antigos permanecem separados. Bônus e comissões desativados.</p><div id="ccClanState" role="status">Conectando ao serviço de clãs…</div></section>'];
 let clanLoading=false,clanRoot=null,clanOwner=null;
 const clanRoles={leader:'Líder',officer:'Oficial',member:'Membro'};
 const clanNode=(tag,txt,cls)=>{const n=document.createElement(tag);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
@@ -273,11 +273,9 @@ function clanRender(root,state){
  const run=(a,d)=>void clanRun(root,a,d);
  clanButton(root,'↻ Atualizar',()=>run('state'));
  if(!clan){
-  root.append(clanNode('h3','Criar clã · gratuito na Devnet'));
-  const name=clanInput(root,'Nome do clã',32),tag=clanInput(root,'Sigla (2–6 caracteres)',6);
-  const label=clanNode('label','Emblema');const emblem=document.createElement('select');
-  for(const v of ['⚡','🛡','🔥','💎','👑','☠']){const o=clanNode('option',v);o.value=v;emblem.append(o);}label.append(emblem);root.append(label);
-  clanButton(root,'CRIAR CLÃ',()=>run('create',{name:name.value,tag:tag.value.toUpperCase(),emblem:emblem.value}));
+  const military=clanNode('section');root.append(military);
+  if(window.CCMilitaryClan)void window.CCMilitaryClan(military,me);
+  else military.append(clanNode('p','Cliente de clã militar indisponível. Atualize a página.','muted'));
   root.append(clanNode('h3','Convites recebidos'));
   if(!state.invites?.length)root.append(clanNode('p','Nenhum convite pendente.','muted'));
   for(const i of state.invites||[]){const row=clanNode('div',undefined,'item');row.append(clanNode('strong',i.emblem+' ['+i.tag+'] '+i.name));clanButton(row,'Aceitar',()=>run('accept',{clan_id:i.clan_id}));clanButton(row,'Recusar',()=>run('decline',{clan_id:i.clan_id}));root.append(row);}
