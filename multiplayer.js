@@ -308,3 +308,43 @@ setInterval(()=>{
  root.replaceChildren();const status=clanNode('p','Autenticando carteira…','muted');status.id='ccClanStatus';root.append(status);
  if(p)void clanRun(root);else{status.textContent='Entre na cidade para acessar os clãs.';clanLoginControls(root);}
 },650);
+
+
+ // Persistent invitations: independent of realtime presence; never prompt for a wallet signature.
+ let inviteOwner=null,inviteNotice=null,inviteSeen=new Set(),inviteBusy=false,inviteNext=0,inviteEpoch=0;
+ function clearInviteNotice(){inviteNotice?.remove();inviteNotice=null;}
+ function showClanInvite(wallet,invite){
+  clearInviteNotice();
+  const panel=clanNode('section');inviteNotice=panel;panel.setAttribute('role','status');
+  panel.style.cssText='position:fixed;right:16px;top:88px;z-index:1100;width:min(340px,calc(100vw - 32px));box-sizing:border-box;padding:18px;border:1px solid #a56aff;border-radius:12px;background:#10172b;color:#effaff;box-shadow:0 10px 40px #0009';
+  panel.append(clanNode('h3','Novo convite de clã'),clanNode('p',invite.emblem+' ['+invite.tag+'] '+invite.name),clanNode('p','Você foi convidado para integrar este clã.'));
+  const msg=clanNode('p','','muted');panel.append(msg);
+  async function respond(action){
+   if(inviteBusy||local()?.owner!==wallet||inviteNotice!==panel)return;
+   inviteBusy=true;for(const b of panel.querySelectorAll('button'))b.disabled=true;
+   try{const state=await clanRequest(action,{clan_id:invite.clan_id});if(local()?.owner!==wallet||inviteNotice!==panel)return;clearInviteNotice();const root=document.getElementById('ccClanState');if(root?.isConnected&&!clanLoading)clanRender(root,state);inviteNext=0;}
+   catch(e){if(inviteNotice===panel){msg.textContent=String(e.message||e);for(const b of panel.querySelectorAll('button'))b.disabled=false;}}
+   finally{inviteBusy=false;}
+  }
+  clanButton(panel,'Aceitar',()=>void respond('accept'));
+  clanButton(panel,'Recusar',()=>void respond('decline'));
+  clanButton(panel,'Ver depois',()=>{clearInviteNotice();});
+  document.body.append(panel);
+ }
+ async function checkClanInvites(){
+  const p=local(),wallet=p?.owner||null;
+  if(wallet!==inviteOwner){inviteOwner=wallet;inviteEpoch++;inviteSeen.clear();clearInviteNotice();inviteNext=0;}
+  if(!wallet||inviteBusy||authBusy||document.hidden||Date.now()<inviteNext)return;
+  inviteNext=Date.now()+15000;inviteBusy=true;const epoch=inviteEpoch;
+  try{
+   const state=await clanRequest();
+   if(epoch!==inviteEpoch||local()?.owner!==wallet)return;
+   const pending=state.clan?[]:(state.invites||[]);
+   const ids=new Set(pending.map(i=>String(i.clan_id)));
+   for(const key of inviteSeen)if(!ids.has(key))inviteSeen.delete(key);
+   if(inviteNotice&&!ids.has(inviteNotice.dataset.clanId))clearInviteNotice();
+   if(!inviteNotice){const next=pending.find(i=>!inviteSeen.has(String(i.clan_id)));if(next){inviteSeen.add(String(next.clan_id));showClanInvite(wallet,next);inviteNotice.dataset.clanId=String(next.clan_id);}}
+  }catch{}finally{inviteBusy=false;}
+ }
+ setInterval(()=>void checkClanInvites(),1000);
+ window.addEventListener('focus',()=>{inviteNext=0;void checkClanInvites();});
