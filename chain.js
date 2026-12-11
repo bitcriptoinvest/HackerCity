@@ -936,6 +936,42 @@ body.addEventListener('click',async e=>{
  if(c.paused){out.append('Economia pausada. Não é possível equipar neste momento.');return;}
  if(upgraded&&p.labs===null){const activate=document.createElement('button');activate.className='action';activate.textContent='Ativar laboratório gratuito';activate.onclick=()=>openPanel('chain');out.append(activate);return;}
  const limit=upgraded?p.capacity:16;const freeSlots=p.equipment.map((x,i)=>i<limit&&!x.active&&(fixedSlot===null||fixedSlot===i)?i:-1).filter(i=>i>=0);let slot=freeSlots.includes(ccTeamFocus)?ccTeamFocus:(freeSlots[0]??-1);if(slot<0||p.equipment.filter(e=>e.active).length>=limit){out.append('Não há slots disponíveis. Expanda o laboratório.');return;}
+ if(fixedSlot===null&&h.length&&l.length){
+  const all=document.createElement('button');all.type='button';all.className='action';all.textContent='EQUIPAR TODOS ('+Math.min(h.length,l.length,freeSlots.length)+')';
+  const bulkStatus=document.createElement('p');bulkStatus.setAttribute('role','status');bulkStatus.style.whiteSpace='pre-wrap';
+  all.onclick=async()=>{
+   if(busy)return;beginBusy('Equipar todos');all.disabled=true;let done=0,planned=0,submitted=null;
+   try{
+    const f=await context();if(!f.owner.equals(c.owner)||!f.config.equals(c.config)||f.paused)throw Error('Carteira alterada ou economia pausada.');
+    if(!(await f.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1'))throw Error('Somente Devnet.');
+    const current=await load(f),mode=await laboratoryMode(f),cap=mode?current?.capacity:16;if(!current||!cap)throw Error('Laboratório indisponível.');
+    const records=await f.r.getProgramAccounts(f.program,{commitment:'confirmed',filters:[{dataSize:43},{memcmp:{offset:8,bytes:f.owner.toBase58()}}]});
+    const free=records.filter(x=>x.account.owner.equals(f.program)&&equal(x.account.data.slice(0,8),discriminator)&&x.account.data[42]===0&&x.account.data[40]<2&&x.account.data[41]<5);
+    const rank=(a,b)=>b.account.data[41]-a.account.data[41]||a.pubkey.toBase58().localeCompare(b.pubkey.toBase58());
+    const chars=free.filter(x=>x.account.data[40]===0).sort(rank),books=free.filter(x=>x.account.data[40]===1).sort(rank);
+    const positions=current.equipment.map((x,i)=>i<cap&&!x.active?i:-1).filter(i=>i>=0);
+    planned=Math.min(chars.length,books.length,positions.length);
+    if(!planned)throw Error('Nenhum par ou slot livre. Atualize o inventário.');
+    if(!confirm('Equipar '+planned+' pares nos slots livres, priorizando raridade mais alta? Nenhuma compra será realizada. Assine cada equipamento na carteira; custos de rede e aluguel em SOL Devnet podem ser cobrados.'))return;
+    for(let i=0;i<planned;i++){
+     if(connected!==f.owner.toString()||walletProvider()?.publicKey?.toString()!==f.owner.toString())throw Error('Carteira alterada.');
+     submitted=null;
+     const hk=chars[i].pubkey,lk=books[i].pubkey,slotId=positions[i];
+     const player=await load(f),nowMode=await laboratoryMode(f),limit=nowMode?player?.capacity:16;
+     if(!player||!limit||slotId>=limit||player.equipment[slotId]?.active)throw Error('Slot alterado. Atualize o inventário.');
+     const states=await f.r.getMultipleAccountsInfo([hk,lk],'confirmed');
+     for(let k=0;k<2;k++){const a=states[k];if(!a||!a.owner.equals(f.program)||a.data.length!==43||!equal(a.data.slice(0,8),discriminator)||!pk(a.data.slice(8,40)).equals(f.owner)||a.data[40]!==k||a.data[42]!==0)throw Error('Equipamento não está mais disponível. Atualize o inventário.');}
+     const assignment=dexP(f,enc('assignment'),f.player.toBytes(),Uint8Array.of(slotId));
+     const ix=await dexIx(f,'equip_pair',[meta(f.owner,true,true),meta(f.config),meta(f.player,false,true),meta(hk,false,true),meta(lk,false,true),meta(assignment,false,true),meta(sys()),...await itemConditionMetas(f,await laboratoryMetas(f,true),hk,lk,false)],[slotId]);
+     await sbBoxTx(f,[ix],[],msg=>{bulkStatus.textContent='Equipando '+(i+1)+'/'+planned+' · '+msg;},null,sig=>{submitted=sig;});
+     done++;submitted=null;
+    }
+    bulkStatus.textContent=done+' pares equipados e confirmados! Atualize os equipamentos para ver os slots.';
+   }catch(err){bulkStatus.textContent=done+'/'+planned+' pares confirmados. '+String(err.message||err)+(submitted?'\nTransação a conferir: '+submitted:'')+'\nAtualize o inventário antes de retomar.';}
+   finally{busy=false;all.disabled=false;void syncWalletCity();}
+  };
+  out.append(all,bulkStatus);
+ }
  const hs=document.createElement('select'),ls=document.createElement('select');
  for(const [select,entries] of [[hs,h],[ls,l]])for(const x of entries){const opt=document.createElement('option');opt.value=x.pubkey.toBase58();const profile=identities.get(x.pubkey.toBase58());opt.textContent=(profile?profile.name+' · '+profile.id+' · ':'')+rarityNames[x.account.data[41]]+' · Item '+(items.indexOf(x)+1);select.appendChild(opt);}
  const position=document.createElement('select');position.setAttribute('aria-label','Posição da equipe');position.id='ccTeamEquipPosition';for(const i of freeSlots){const opt=document.createElement('option');opt.value=String(i);opt.textContent='Slot '+(i+1);position.append(opt);}position.value=String(slot);
@@ -1191,7 +1227,20 @@ if(!info){if(action==='withdraw')throw Error('Saldo inexistente');if(k===2)ixs.p
 if(k===2)ixs.push(await dexIx(c,action==='deposit'?'deposit_sol':'withdraw_sol',[owner,config,player,w(vault),w(c.treasury),system],dexU64(n)));else{const ataProgram=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL'),external=solanaWeb3.PublicKey.findProgramAddressSync([c.owner.toBytes(),dexToken().toBytes(),p.mint.toBytes()],ataProgram)[0],reserve=dexP(c,enc(k===0?'reserve':'reserve-usdi'),c.config.toBytes());if(action==='withdraw')ixs.push(new solanaWeb3.TransactionInstruction({programId:ataProgram,keys:[owner,w(external),m(c.owner),m(p.mint),system,token],data:Uint8Array.of(1)}));const keys=k===1?[owner,config,player,m(p.usdi),m(p.mint),w(external),w(vault),w(reserve),token]:action==='deposit'?[owner,config,player,m(p.mint),w(external),w(vault),token]:[owner,config,player,m(p.mint),w(vault),w(reserve),w(external),token];ixs.push(await dexIx(c,k===1?action+'_usdi':action==='deposit'?'deposit_hc':'withdraw_personal',keys,dexU64(n)));}
 const sig=await dexTx(c,ixs);out.textContent='Confirmado: '+sig;await syncWalletCity();
 }catch(err){out.textContent=err.message;}finally{busy=false;btn.disabled=false;refreshDexSnapshot();}});
-data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-box-grid">'+[['CyberPunk','caixa-hacker'],['Notebook','caixa-notebook']].map(([name,asset],i)=>'<article class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/'+asset+'.webp?v=1" alt="Caixa '+name+'" width="900" height="900" decoding="async"></div><h3>Caixa '+name+'</h3><small>Escolha a moeda</small><div class="actions"><button class="action" data-test-box="'+i+'">25.000 HC</button><button class="action" data-test-box="'+i+'" data-currency="1">2,5 USDI</button></div></article>').join('')+'</div><p class="muted">Preço inclui 2%. Custos adicionais de sorteio e rede em SOL. Compra com saldo do jogo.</p><section class="hc-menu-card"><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><section class="hc-menu-card"><h3>Chances de raridade</h3><div class="hc-rarity-strip">'+[['Comum',55,'#b7c8d6'],['Raro',28,'#65b5ff'],['Épico',12,'#c597ff'],['Lendário',4,'#ffcf76'],['Mítico',1,'#ff829b']].map(([n,p,c])=>'<div style="--rarity:'+c+'"><strong>'+p+'%</strong><small>'+n+'</small></div>').join('')+'</div></section><details class="hc-menu-card hc-menu-details"><summary>Como abrir uma caixa</summary><p>A abertura começa após a compra. Autorize a entrega na carteira quando o sorteio terminar. Se interromper, retome a mesma caixa em Minhas caixas sem pagar novamente o preço da compra.</p><small>Sorteio verificável por ORAO na Devnet.</small></details>'}];
+function hcBoxBatchKinds(cyberpunks,notebooks){
+ const values=[cyberpunks,notebooks];if(values.some(n=>!Number.isInteger(n)||n<0||n>10)||!values.some(Boolean))throw Error('Escolha de 1 a 10 caixas de cada tipo.');
+ return values.flatMap((n,kind)=>Array.from({length:n},()=>kind));
+}
+function hcBoxBatchControls(){
+ const options=Array.from({length:11},(_,n)=>'<option value="'+n+'"'+(n===10?' selected':'')+'>'+n+'</option>').join('');
+ return '<section class="hc-menu-card"><h3>Comprar em lote</h3><p>Até 10 CyberPunks e 10 notebooks por operação. Cada caixa mantém seu próprio sorteio.</p><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px"><label>CyberPunks<select id="hcBatchCyber">'+options+'</select></label><label>Notebooks<select id="hcBatchNotebook">'+options+'</select></label></div><p id="hcBatchTotal" role="status">20 caixas · 500.000 HC ou 50 USDI</p><div class="actions"><button type="button" class="action" data-box-batch="0">COMPRAR COM HC</button><button type="button" class="action" data-box-batch="1">COMPRAR COM USDI</button></div><small>Assine cada transação na carteira. Abra as caixas compradas em Minhas caixas. Custos adicionais de rede e ORAO em SOL Devnet.</small></section>';
+}
+body.addEventListener('change',e=>{
+ if(!['hcBatchCyber','hcBatchNotebook'].includes(e.target.id))return;
+ const total=document.getElementById('hcBatchTotal'),h=Number(document.getElementById('hcBatchCyber')?.value),l=Number(document.getElementById('hcBatchNotebook')?.value);
+ if(total)total.textContent=(h+l)+' caixas · '+((h+l)*25000).toLocaleString('pt-BR')+' HC ou '+((h+l)*2.5).toLocaleString('pt-BR')+' USDI';
+});
+data.market=['Caixas · Solana Devnet',()=>{setTimeout(refreshBoxShelf,0);return '<div class="hc-box-grid">'+[['CyberPunk','caixa-hacker'],['Notebook','caixa-notebook']].map(([name,asset],i)=>'<article class="hc-menu-card hc-box-card"><div class="hc-crate"><img class="hc-crate-art" src="assets/'+asset+'.webp?v=1" alt="Caixa '+name+'" width="900" height="900" decoding="async"></div><h3>Caixa '+name+'</h3><small>Escolha a moeda</small><div class="actions"><button class="action" data-test-box="'+i+'">25.000 HC</button><button class="action" data-test-box="'+i+'" data-currency="1">2,5 USDI</button></div></article>').join('')+'</div>'+hcBoxBatchControls()+'<p class="muted">Preço inclui 2%. Custos adicionais de sorteio e rede em SOL. Compra com saldo do jogo.</p><section class="hc-menu-card"><h3>Minhas caixas</h3><div id="hcPendingBoxes" role="status">Carregando caixas…</div></section><section class="hc-menu-card"><h3>Chances de raridade</h3><div class="hc-rarity-strip">'+[['Comum',55,'#b7c8d6'],['Raro',28,'#65b5ff'],['Épico',12,'#c597ff'],['Lendário',4,'#ffcf76'],['Mítico',1,'#ff829b']].map(([n,p,c])=>'<div style="--rarity:'+c+'"><strong>'+p+'%</strong><small>'+n+'</small></div>').join('')+'</div></section><details class="hc-menu-card hc-menu-details"><summary>Como abrir uma caixa</summary><p>A abertura começa após a compra. Autorize a entrega na carteira quando o sorteio terminar. Se interromper, retome a mesma caixa em Minhas caixas sem pagar novamente o preço da compra.</p><small>Sorteio verificável por ORAO na Devnet.</small></details>'}];
 const notebookSeconds=i=>[168,336,504,720,1080][i]*3600;
 function miningProjection(p,now=Math.floor(Date.now()/1000)){
  const elapsed=Math.max(0,now-Number(p.last)),window=Math.min(28800,elapsed);
@@ -1361,7 +1410,11 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  if(sim.value.err==='BlockhashNotFound'){
   ({context:slot,value:latest}=await fresh());tx=build(latest);sim=await simulate();
  }
- if(sim.value.err)throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
+ if(sim.value.err){
+  const logs=(sim.value.logs||[]).join('\n');
+  if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(logs+' '+JSON.stringify(sim.value.err)))throw Error('Saldo SOL Devnet insuficiente para custos de rede, aluguel ou ORAO. Nenhuma transação desta etapa foi enviada. Adicione SOL de teste e consulte Minhas caixas.');
+  throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
+ }
  // Renew before each signing attempt. Never retry after a broadcast attempt.
  const solflare=hcWalletKind(provider)==='solflare';
  const blockhashFailure=err=>err?.code!==4001&&!/reject|declin|recus|cancel|denied/i.test(String(err?.message||err))&&/blockhash|block hash|bloco finalizado da devnet inválido/i.test(String(err?.message||err));
@@ -1663,7 +1716,10 @@ async function refreshBoxShelf(){
  if(q&&equal(q.account.data.slice(0,8),await disc('account:BoxRandomRequest')))oldKey=pk(q.account.data.slice(112,144)).toString();
  }
  const b=document.createElement('button');b.className='action';b.dataset.boxReveal=r.pubkey.toString();b.dataset.randomness=oldKey;b.dataset.kind=String(d[40]);b.textContent='Abrir caixa '+(d[40]===0?'CyberPunk':'Notebook');b.title=r.pubkey.toString();buttons.append(b);}
- if(current()){if(buttons.childNodes.length)out.replaceChildren(buttons);else out.textContent='Você ainda não tem caixas para abrir.';}
+ if(current()){if(buttons.childNodes.length){
+  const count=buttons.childNodes.length;out.replaceChildren(buttons);
+  if(count>1){const all=document.createElement('button');all.type='button';all.className='action';all.dataset.boxOpenAll='1';all.textContent='ABRIR TODAS ('+count+')';out.prepend(all);}
+ }else out.textContent='Você ainda não tem caixas para abrir.';}
  }catch(err){if(current()){console.warn('Consulta de caixas:',err);out.textContent='Não foi possível carregar suas caixas. Tente atualizar.';}}
 }
 setInterval(()=>{const shelf=document.getElementById('hcPendingBoxes');if(shelf&&!document.hidden&&!busy)refreshBoxShelf();},30000);
@@ -1679,27 +1735,60 @@ body.addEventListener('click',async e=>{
  finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
 });
 body.addEventListener('click',async e=>{
- const btn=e.target.closest('[data-test-box]');if(!btn||busy)return;beginBusy("Compra de caixa");btn.disabled=true;
- let signature=null,scene=null,stage='Preparando compra';const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
+ const btn=e.target.closest('[data-box-open-all]');if(!btn||busy)return;
+ const out=document.getElementById('hcPendingBoxes');if(!out)return;
+ const pending=Array.from(out.querySelectorAll('[data-box-reveal]'),b=>({receipt:b.dataset.boxReveal,oldKey:b.dataset.randomness,kind:Number(b.dataset.kind)}));
+ if(!pending.length||!confirm('Abrir '+pending.length+' caixas já compradas? Nenhuma nova compra em HC ou USDI. Assine as entregas na carteira; taxas SOL Devnet podem ser cobradas.'))return;
+ const owner=connected;beginBusy('Abrir todas as caixas');btn.disabled=true;const status=document.createElement('p');status.setAttribute('role','status');status.style.whiteSpace='pre-wrap';out.before(status);
+ let opened=0;const rewards=[];const scene={setStatus:msg=>{status.textContent='Abertura '+(opened+1)+'/'+pending.length+' · '+msg;},onSigning:(active,label)=>{status.textContent='Abertura '+(opened+1)+'/'+pending.length+' · '+(active?'Confirme na '+label:'Verificando entrega…');}};
  try{
+  for(const entry of pending){
+   if(connected!==owner||walletProvider()?.publicKey?.toString()!==owner)throw Error('Carteira alterada.');
+   const {c,item,ixs,unique}=await prepareBoxOpening(pk(entry.receipt),entry.oldKey?pk(entry.oldKey):null,entry.kind,scene);
+   if(c.owner.toString()!==owner)throw Error('Carteira alterada.');
+   if(ixs.length)await sbBoxTx(c,ixs,[],scene.setStatus,scene.onSigning);
+   const reward=await boxDeadline(readBoxReward(c,item,entry.kind,unique),15000,'Consulte o inventário antes de retomar.');
+   rewards.push(reward.name);opened++;
+  }
+  status.textContent=opened+' caixas abertas!\n'+rewards.join(' · ');
+ }catch(err){status.textContent=opened+'/'+pending.length+' caixas verificadas. '+String(err.message||err)+'\nAs restantes podem ser retomadas em Minhas caixas. Não compre novamente.';}
+ finally{busy=false;btn.disabled=false;void refreshBoxShelf();void syncWalletCity();}
+});
+body.addEventListener('click',async e=>{
+ const btn=e.target.closest('[data-test-box],[data-box-batch]');if(!btn||busy)return;beginBusy("Compra de caixa");btn.disabled=true;
+ const batch=btn.hasAttribute('data-box-batch');
+ let signature=null,scene=null,stage='Preparando compra',confirmed=[],intended=0,submitted=null;const status=document.createElement('p');status.setAttribute('role','status');status.style.cssText='color:#facc15;white-space:pre-wrap;overflow-wrap:anywhere';btn.parentElement.after(status);const progress=s=>{stage=s;status.textContent=s;};progress(stage);
+ try{
+ const kinds=batch?hcBoxBatchKinds(Number(document.getElementById('hcBatchCyber')?.value),Number(document.getElementById('hcBatchNotebook')?.value)):[Number(btn.dataset.testBox)];intended=kinds.length;
+ const currency=Number(batch?btn.dataset.boxBatch:btn.dataset.currency||0);
+ if(![0,1].includes(currency)||kinds.some(k=>k!==0&&k!==1))throw Error('Caixa ou moeda inválida.');
  const c=await context(),P=solanaWeb3.PublicKey;
  if(c.paused||!await load(c))throw Error('Economia pausada ou jogador não cadastrado.');
  if(!(await c.r.getGenesisHash()).startsWith('EtWTRABZaYq6iMfeYKouRu166VU2xqa1')||c.mint.toString()!=='J2Uh2yB9FYjbAH9rCqC14sgRUvuiBtBnP4G6ZiCYPSua')throw Error('Somente Devnet de teste.');
- const currency=Number(btn.dataset.currency||0),kind=Number(btn.dataset.testBox); const pool=await dexPool(c,currency),mint=pool.mint;if(kind!==0&&kind!==1)throw Error('Caixa inválida.');
+ const pool=await dexPool(c,currency),mint=pool.mint;
  const token=pk('TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA'),ata=pk('ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL');
  const pda=(...seeds)=>P.findProgramAddressSync(seeds,c.program)[0],account=o=>P.findProgramAddressSync([o.toBytes(),token.toBytes(),mint.toBytes()],ata)[0];
  const referral=pda(enc('referral'),c.config.toBytes(),c.owner.toBytes()),link=await c.r.getAccountInfo(referral,'confirmed');
  let ref=null;if(link){if(!link.owner.equals(c.program)||link.data.length!==72||!equal(link.data.slice(0,8),await disc('account:Referral'))||!new P(link.data.slice(8,40)).equals(c.owner))throw Error('Indicação inválida.');ref=new P(link.data.slice(40,72));}
  const source=pool.personal,ecosystem=account(c.treasury),affiliate=ref?account(ref):source,vault=pda(enc(currency===0?'reserve':'reserve-usdi'),c.config.toBytes()),usdi=pda(enc('usdi'),c.config.toBytes());
- const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order),item=pda(enc('item'),receipt.toBytes());
- const bal=await c.r.getTokenAccountBalance(source,'confirmed');if(BigInt(bal.value.amount)<(currency===0?25000000000n:2500000n))throw Error('Saldo insuficiente no cofre pessoal.');
- if(!confirm('Comprar e abrir caixa de teste por '+(currency===0?'25.000 HC':'2,5 USDI')+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
- const stock=await characterRegistryRead(c);if(!stock)throw Error('Registro dos CyberPunks ainda não inicializado pelo administrador. Nenhuma compra enviada.');if(kind===0&&stock.available===0)throw Error('Lote inicial esgotado. Nenhuma compra enviada.');
- const o=await oraoSetup(c,receipt);
- const ixs=[];
+ const bal=await c.r.getTokenAccountBalance(source,'confirmed'),unit=currency===0?25000000000n:2500000n;if(BigInt(bal.value.amount)<unit*BigInt(kinds.length))throw Error('Saldo insuficiente no cofre pessoal para toda a quantidade selecionada.');
+ const stock=await characterRegistryRead(c);if(!stock)throw Error('Registro dos CyberPunks ainda não inicializado pelo administrador. Nenhuma compra enviada.');if(stock.available<kinds.filter(k=>k===0).length)throw Error('Estoque de CyberPunks insuficiente para o lote. Nenhuma compra enviada.');
+ const total=(kinds.length*(currency===0?25000:2.5)).toLocaleString('pt-BR')+(currency===0?' HC':' USDI');
+ if(!confirm(batch?'Comprar '+kinds.filter(k=>k===0).length+' CyberPunks e '+kinds.filter(k=>k===1).length+' notebooks por '+total+' do saldo interno? Cada caixa exige sua própria assinatura e custos SOL Devnet. Se interromper, as compras confirmadas ficam em Minhas caixas.':'Comprar e abrir caixa de teste por '+total+' do saldo interno? Após a compra, o jogo solicitará a assinatura da entrega automaticamente. Custos do oráculo e da rede em SOL são adicionais.'))return;
+ let lastReceipt=null;
+ for(const kind of kinds){
+ if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Consulte Minhas caixas.');
+ submitted=null;
+ const order=crypto.getRandomValues(new Uint8Array(8)),receipt=pda(enc('box'),c.config.toBytes(),c.owner.toBytes(),order);
+ const o=await oraoSetup(c,receipt),ixs=[];
  for(const owner of [c.treasury,...(ref?[ref]:[])])ixs.push(new solanaWeb3.TransactionInstruction({programId:ata,keys:[meta(c.owner,true,true),meta(account(owner),false,true),meta(owner),meta(mint),meta(sys()),meta(token)],data:Uint8Array.of(1)}));
  const purchase=await dexIx(c,'buy_box_orao',[meta(c.owner,true,true),meta(c.config),meta(c.player),meta(referral),meta(usdi),meta(mint),meta(source,false,true),meta(vault,false,true),meta(ecosystem,false,true),meta(affiliate,false,true),meta(receipt,false,true),...o.keys,meta(token),meta(sys()),meta(characterRegistryKey(c),false,true)],[kind,currency,...order,...o.seed]);
- progress('Registrando sua compra…');signature=await sbBoxTx(c,[...ixs,purchase],[],progress);
+ const prefix=batch?'Compra '+(confirmed.length+1)+'/'+kinds.length+' · ':'';
+ progress(prefix+'Registrando sua compra…');signature=await sbBoxTx(c,[...ixs,purchase],[],msg=>progress(prefix+msg),null,sig=>{submitted=sig;});
+ confirmed.push({signature,receipt,kind});submitted=null;lastReceipt=receipt;
+ }
+ if(batch){progress(confirmed.length+' / '+intended+' caixas compradas e confirmadas. Abra todas em Minhas caixas.');void syncWalletCity();return;}
+ const kind=kinds[0],receipt=lastReceipt;
  progress('Compra confirmada. Abrindo sua caixa…');
  if(connected!==c.owner.toBase58()||walletProvider()?.publicKey?.toString()!==c.owner.toBase58())throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
  scene=startBoxPresentation(kind);
@@ -1708,9 +1797,8 @@ body.addEventListener('click',async e=>{
  if(!opening.c.owner.equals(c.owner))throw Error('Carteira alterada. Retome a caixa com a carteira compradora.');
  if(opening.ixs.length)await sbBoxTx(opening.c,opening.ixs,[],undefined,scene.onSigning);
  const reward=await boxDeadline(readBoxReward(opening.c,opening.item,kind,kind===0),15000,'Entrega enviada. Consulte o inventário antes de retomar.');
- scene.finish(reward);progress('Compra e abertura confirmadas: '+reward.name);
- void syncWalletCity();
- }catch(err){const reason=err.message||String(err);const recovery=signature?'\nCompra confirmada: '+signature+'\nConfira o inventário e, se necessário, retome em Minhas caixas. Não compre novamente.':'';if(scene)scene.finish(null,reason+recovery);const msg=stage+' — '+reason+recovery;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();}
+ scene.finish(reward);progress('Compra e abertura confirmadas: '+reward.name);void syncWalletCity();
+ }catch(err){const reason=String(err.message||err);const recovery=confirmed.length?'\n'+confirmed.length+'/'+intended+' compras confirmadas.\n'+confirmed.map(x=>x.signature).join('\n')+'\nConfira Minhas caixas e o inventário. Não repita as compras confirmadas.':'';const uncertain=submitted?'\nEnvio a conferir: '+submitted+'\nNão repita antes de verificar a confirmação.':'';if(scene)scene.finish(null,reason+recovery+uncertain);const msg=stage+' — '+reason+recovery+uncertain;status.textContent=msg;status.style.color='#fca5a5';console.error('HC box purchase/open',err);if(!scene&&!batch)toast(msg);}finally{busy=false;btn.disabled=false;void refreshBoxShelf();if(batch)void syncWalletCity();}
 });
 
 
