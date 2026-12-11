@@ -1020,6 +1020,43 @@ pub mod hc_store {
         require_keys_neq!(c.leader,ctx.accounts.owner.key(),StoreError::InvalidItem);
         c.members=c.members.checked_sub(1).ok_or(StoreError::Overflow)?;Ok(())
     }
+    pub fn initialize_character_experience(ctx:Context<InitializeCharacterExperience>)->Result<()> {
+        require!(ctx.accounts.hacker.kind==0,StoreError::InvalidEquipment);
+        let x=&mut ctx.accounts.experience;x.hacker=ctx.accounts.hacker.key();x.mining_seconds=0;
+        Ok(())
+    }
+    // Remaining accounts: assignment and writable experience PDA for each active
+    // slot in ascending order, followed by the canonical genesis account.
+    pub fn checkpoint_mining_experience(ctx:Context<CheckpointMiningExperience>)->Result<()> {
+        require!(!ctx.accounts.config.paused,StoreError::Paused);
+        let reward_start=genesis_reward_start(ctx.program_id,&ctx.accounts.config.key(),ctx.remaining_accounts)?;
+        let p=&mut ctx.accounts.player;let labs=&ctx.accounts.laboratories;
+        let cycle=&mut ctx.accounts.cycle;let now=Clock::get()?.unix_timestamp;
+        let window=now.saturating_sub(p.last_update).clamp(0,28800) as u64;
+        let player_key=p.key();let mut offset=0usize;
+        for (slot,e) in p.equipment.iter().chain(labs.extra.iter()).enumerate(){
+            if !e.active {continue;}
+            require!(offset+2<ctx.remaining_accounts.len(),StoreError::InvalidEquipment);
+            let assignment=&ctx.remaining_accounts[offset];let xp=&ctx.remaining_accounts[offset+1];offset+=2;
+            let (expected,_)=Pubkey::find_program_address(&[b"assignment",player_key.as_ref(),&[slot as u8]],ctx.program_id);
+            require_keys_eq!(assignment.key(),expected,StoreError::InvalidEquipment);
+            require_keys_eq!(*assignment.owner,*ctx.program_id,StoreError::InvalidEquipment);
+            let a=EquipmentAssignment::try_deserialize(&mut &assignment.try_borrow_data()?[..])?;
+            let (expected,_)=Pubkey::find_program_address(&[b"character-xp-v1",a.hacker.as_ref()],ctx.program_id);
+            require_keys_eq!(xp.key(),expected,StoreError::InvalidEquipment);
+            require_keys_eq!(*xp.owner,*ctx.program_id,StoreError::InvalidEquipment);
+            require!(xp.is_writable,StoreError::InvalidEquipment);
+            let condition=cycle.slots[slot];
+            let seconds=if condition.resting{0}else{window.min(u64::from(condition.energy)).min(u64::from(condition.wear))};
+            let mut data=xp.try_borrow_mut_data()?;
+            let mut progress=CharacterExperience::try_deserialize(&mut &data[..])?;
+            require_keys_eq!(progress.hacker,a.hacker,StoreError::InvalidEquipment);
+            progress.mining_seconds=progress.mining_seconds.checked_add(seconds).ok_or(StoreError::Overflow)?;
+            progress.try_serialize(&mut &mut data[..])?;
+        }
+        require!(offset+1==ctx.remaining_accounts.len(),StoreError::InvalidEquipment);
+        settle_cycle(p,labs,&ctx.accounts.bonuses,cycle,now,reward_start)
+    }
     pub fn check_box_layout_v3(_ctx: Context<CheckBoxLayoutV2>) -> Result<()> { Ok(()) }
 }
 #[derive(Accounts)]
@@ -2940,4 +2977,31 @@ pub struct LeaveMilitaryClan<'info>{
     #[account(has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
     #[account(mut)] pub clan:Account<'info,MilitaryClan>,
     #[account(mut,close=owner,has_one=owner,has_one=clan,seeds=[b"military-member-v1",player.key().as_ref()],bump)] pub membership:Account<'info,MilitaryMembership>,
+}
+
+#[account]
+pub struct CharacterExperience{pub hacker:Pubkey,pub mining_seconds:u64}
+// Devnet initial tuning: one XP per productive minute; 100 XP per level.
+fn experience_level(seconds:u64)->u64{1+seconds/6000}
+fn military_rank(level:u64)->u8{(level/10).min(5) as u8}
+#[derive(Accounts)]
+pub struct InitializeCharacterExperience<'info>{
+    #[account(mut)] pub owner:Signer<'info>,
+    #[account(has_one=owner)] pub hacker:Account<'info,InventoryItem>,
+    #[account(init,payer=owner,space=48,seeds=[b"character-xp-v1",hacker.key().as_ref()],bump)] pub experience:Account<'info,CharacterExperience>,
+    pub system_program:Program<'info,System>,
+}
+#[derive(Accounts)]
+pub struct CheckpointMiningExperience<'info>{
+    pub owner:Signer<'info>,
+    #[account(seeds=[b"config",OFFICIAL_CREATOR.as_ref()],bump)] pub config:Account<'info,Config>,
+    #[account(mut,has_one=owner,has_one=config,seeds=[b"player",config.key().as_ref(),owner.key().as_ref()],bump)] pub player:Account<'info,Player>,
+    #[account(seeds=[b"laboratories",player.key().as_ref()],bump)] pub laboratories:Account<'info,MiningLaboratories>,
+    #[account(seeds=[b"mining-bonuses",player.key().as_ref()],bump)] pub bonuses:Account<'info,MiningBonuses>,
+    #[account(mut,seeds=[b"mining-cycle",player.key().as_ref()],bump)] pub cycle:Account<'info,MiningCycle>,
+}
+#[cfg(test)]
+mod military_experience_tests{
+    use super::*;
+    #[test]fn thresholds(){assert_eq!(military_rank(9),0);for i in 1..=5{assert_eq!(military_rank(i*10),i as u8);}assert_eq!(military_rank(500),5);assert_eq!(experience_level(5999),1);assert_eq!(experience_level(6000),2);}
 }
