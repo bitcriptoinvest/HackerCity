@@ -2862,7 +2862,7 @@ function ccTeamRender(force=false){
  const slot=ccTeamFocus,e=p.equipment[slot],v=projection.slots.find(x=>x.i===slot);
  const identityState=e?.active&&ccTeamProfiles.owner===owner?ccTeamProfiles.state:'loading',profile=e?.active&&identityState==='ready'?ccTeamProfiles.slots.get(slot):null;
  const xp=identityState==='ready'?ccTeamProfiles.experience?.get(slot):null;
- const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready,identityState,profile?.id,xp?.seconds?.toString(),xp?.registered]);
+ const sig=JSON.stringify([owner,cap,p.equipment,lead,ccTeamPrefs.skins,ccTeamFocus,projection.rate.toString(),projection.bonus,v?.running,v?.resting,root.dataset.ready,identityState,profile?.id,xp?.minedNumerator?.toString(),xp?.registered]);
  if(!force&&sig===ccTeamSignature&&root.dataset.ready==='1')return;
  root.dataset.ready='1';ccTeamSignature=sig;
  const rate=Number(projection.rate)/1000000;
@@ -3301,16 +3301,16 @@ async function readCharacterExperience(c,items){
  const keys=items.map(i=>characterExperienceKey(c,i)),rows=keys.length?await c.r.getMultipleAccountsInfo(keys,'confirmed'):[],d=await disc('account:CharacterExperience');
  return new Map(items.map((item,i)=>{
   const a=rows[i];
-  if(!a)return [item.toBase58(),{item:item.toBase58(),registered:false,seconds:0n}];
-  if(!a.owner.equals(c.program)||a.data.length!==48||!equal(a.data.slice(0,8),d)||!pk(a.data.slice(8,40)).equals(item))throw Error('Registro de experiência inválido.');
-  return [item.toBase58(),{item:item.toBase58(),registered:true,seconds:new DataView(a.data.buffer,a.data.byteOffset,a.data.byteLength).getBigUint64(40,true)}];
+  if(!a)return [item.toBase58(),{item:item.toBase58(),registered:false,minedNumerator:0n}];
+  if(!a.owner.equals(c.program)||a.data.length!==56||!equal(a.data.slice(0,8),d)||!pk(a.data.slice(8,40)).equals(item))throw Error('Registro de experiência inválido.');
+  return [item.toBase58(),{item:item.toBase58(),registered:true,minedNumerator:new DataView(a.data.buffer,a.data.byteOffset,a.data.byteLength).getBigUint64(40,true)+(new DataView(a.data.buffer,a.data.byteOffset,a.data.byteLength).getBigUint64(48,true)<<64n)}];
  }));
 }
 const militaryRanks=['Recruta','Soldado','Sargento','Capitão','Coronel','General'];
 function characterExperienceHtml(x,state){
  if(!x)return '<p class="muted">'+(state==='ready'?'Equipe um personagem com identidade individual para registrar XP.':'Consultando experiência…')+'</p>';
- const xp=x.seconds/60n,level=1n+xp/100n,progress=Number(xp%100n),rank=Number(level/10n>5n?5n:level/10n);
- return '<section style="margin:10px 0;padding:10px;border:1px solid #554078;border-radius:8px;background:#171426"><div style="display:flex;justify-content:space-between;gap:8px"><strong>Nível '+level+' · '+militaryRanks[rank]+'</strong><small>'+progress+' / 100 XP</small></div><progress aria-label="Experiência até o próximo nível" value="'+progress+'" max="100" style="width:100%;height:10px;accent-color:#a66bff"></progress><small>XP total: '+xp.toLocaleString('pt-BR')+' · '+(rank<5?'Próxima patente: '+militaryRanks[rank+1]+' (nível '+(rank+1)*10+')':'Patente máxima')+'</small>'+(!x.registered?'<button type="button" class="action" data-character-xp-init="'+x.item+'">ATIVAR XP</button><small>Registro inicial: aluguel e taxa de rede em SOL Devnet.</small>':'<small style="display:block">Experiência confirmada na blockchain.</small>')+'</section>';
+ const xp=x.minedNumerator/36000000000n,level=1n+xp/100n,progress=Number(xp%100n),rank=Number(level/10n>5n?5n:level/10n);
+ return '<section style="margin:10px 0;padding:10px;border:1px solid #554078;border-radius:8px;background:#171426"><div style="display:flex;justify-content:space-between;gap:8px"><strong>Nível '+level+' · '+militaryRanks[rank]+'</strong><small>'+progress+' / 100 XP</small></div><progress aria-label="Experiência até o próximo nível" value="'+progress+'" max="100" style="width:100%;height:10px;accent-color:#a66bff"></progress><small>XP total: '+xp.toLocaleString('pt-BR')+' · 1 XP por 10 HC minerados'+' · '+(rank<5?'Próxima patente: '+militaryRanks[rank+1]+' (nível '+(rank+1)*10+')':'Patente máxima')+'</small>'+(!x.registered?'<button type="button" class="action" data-character-xp-init="'+x.item+'">ATIVAR XP</button><small>Registro inicial: aluguel e taxa de rede em SOL Devnet.</small>':'<small style="display:block">Experiência confirmada na blockchain.</small>')+'</section>';
 }
 body.addEventListener('click',async e=>{
  const b=e.target.closest('[data-character-xp-init]');if(!b||busy)return;
