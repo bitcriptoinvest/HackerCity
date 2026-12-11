@@ -3345,4 +3345,83 @@ function attachMiningExperience(tx){
  if(!fits&&tx.instructions.some(ix=>experienceInstructions.has(ix)))throw Error('Equipe grande: a transação com XP excede o limite da rede. A integração de XP para equipes grandes precisa de uma atualização; nenhuma transação foi enviada.');
 }
 
+const militaryMembershipKey=(c,player=c.player)=>dexP(c,enc('military-member-v1'),player.toBytes());
+const militaryInviteKey=(c,clan,recipient)=>dexP(c,enc('military-invite-v1'),clan.toBytes(),recipient.toBytes());
+async function militaryRecord(c,key,type,size){
+ const a=await c.r.getAccountInfo(key,'confirmed');
+ if(!a)return null;
+ if(!a.owner.equals(c.program)||a.data.length!==size||!equal(a.data.slice(0,8),await disc('account:'+type)))throw Error('Registro militar inválido: '+type);
+ return a.data;
+}
+async function militaryClanRead(c,key){
+ const d=await militaryRecord(c,key,'MilitaryClan',87);if(!d)return null;
+ let pos=40;const v=new DataView(d.buffer,d.byteOffset,d.byteLength);
+ const str=max=>{const n=v.getUint32(pos,true);pos+=4;if(n>max||pos+n>d.length)throw Error('Clã inválido.');const text=new TextDecoder().decode(d.slice(pos,pos+n));pos+=n;return text;};
+ const name=str(32),tag=str(6),members=d[pos];if(members>20)throw Error('Capacidade inválida.');
+ return {key,leader:pk(d.slice(8,40)),name,tag,members};
+}
+async function militaryRows(c,type,field){
+ const d=await disc('account:'+type),rows=await c.r.getProgramAccounts(c.program,{commitment:'confirmed',filters:[{dataSize:104},{memcmp:{offset:40,bytes:field.toBase58()}}]});
+ return rows.filter(x=>equal(x.account.data.slice(0,8),d));
+}
+async function militaryChoices(c){
+ const p=await load(c);if(!p)throw Error('Cadastre sua carteira.');
+ const keys=p.equipment.map((e,i)=>e.active?{i,key:dexP(c,enc('assignment'),c.player.toBytes(),Uint8Array.of(i))}:null).filter(Boolean);
+ const rows=keys.length?await c.r.getMultipleAccountsInfo(keys.map(x=>x.key),'confirmed'):[],ad=await disc('account:EquipmentAssignment'),items=[];
+ rows.forEach((a,j)=>{if(a&&a.owner.equals(c.program)&&a.data.length===72&&equal(a.data.slice(0,8),ad))items.push({slot:keys[j].i,key:pk(a.data.slice(8,40))});});
+ const records=items.length?await c.r.getMultipleAccountsInfo(items.map(x=>x.key),'confirmed'):[],id=await disc('account:InventoryItem');
+ const valid=items.filter((x,j)=>{const a=records[j];return a&&a.owner.equals(c.program)&&a.data.length===43&&equal(a.data.slice(0,8),id)&&pk(a.data.slice(8,40)).equals(c.owner)&&a.data[40]===0&&a.data[42]===1;});
+ const identities=await characterIdentities(c,valid.map(x=>x.key)),xp=await readCharacterExperience(c,valid.map(x=>x.key));
+ return valid.map(x=>({...x,profile:identities.get(x.key.toBase58()),xp:xp.get(x.key.toBase58())}));
+}
+function militaryLevel(x){const xp=(x?.minedNumerator||0n)/1800000000n;let l=1;while(l<100&&xp>=BigInt(experienceThreshold(l+1)))l++;return l;}
+function militaryString(s){const bytes=enc(s),len=new Uint8Array(4);new DataView(len.buffer).setUint32(0,bytes.length,true);return [...len,...bytes];}
+window.CCMilitaryClan=async function(root,expectedOwner){
+ if(!root?.isConnected)return;
+ const node=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
+ root.replaceChildren(node('h3','CYBER COMMAND · CLÃ MILITAR'),node('p','Consultando blockchain…','muted'));
+ const status=root.lastChild;
+ try{
+  const c=await context();if(c.owner.toBase58()!==expectedOwner||!root.isConnected)return;
+  const m=militaryMembershipKey(c),d=await militaryRecord(c,m,'MilitaryMembership',104);
+  if(d&&!pk(d.slice(8,40)).equals(c.owner))throw Error('Membro inválido.');
+  const clan=d?await militaryClanRead(c,pk(d.slice(40,72))):null;
+  if(d&&(!clan||!clan.members))throw Error('Vínculo de clã inválido.');
+  if(!root.isConnected||connected!==expectedOwner)return;
+  status.textContent='';
+  const owner=meta(c.owner,true,true),config=meta(c.config),player=meta(c.player),system=meta(sys()),w=k=>meta(k,false,true);
+  const input=(label,max)=>{const l=node('label',label),i=node('input');i.maxLength=max;l.append(i);root.append(l);return i;};
+  const action=(parent,label,fn)=>{const b=node('button',label,'action');b.type='button';b.onclick=async()=>{if(busy)return;if(connected!==expectedOwner){status.textContent='Carteira mudou.';return;}beginBusy(label);b.disabled=true;try{const ix=await fn();if(ix){await dexTx(c,[ix]);if(root.isConnected)await window.CCMilitaryClan(root,expectedOwner);}}catch(e){status.textContent=String(e.message||e);}finally{busy=false;b.disabled=false;}};parent.append(b);return b;};
+  if(!clan){
+   root.append(node('p','Escolha um único CyberPunk equipado. Ele permanecerá vinculado até você sair do clã.'));
+   const choices=await militaryChoices(c),select=node('select'),empty=node('option','Selecione seu representante');empty.value='';select.append(empty);
+   for(const x of choices){const level=militaryLevel(x.xp),o=node('option','Slot '+(x.slot+1)+' · '+(x.profile?.name||'CyberPunk')+' · Nível '+level+' · '+militaryRanks[Math.floor(level/20)]);o.value=x.key.toBase58();select.append(o);}
+   root.append(select);if(!choices.length)root.append(node('p','Equipe um CyberPunk com registro individual para participar.','muted'));
+   const selected=()=>{const x=choices.find(x=>x.key.toBase58()===select.value);if(!x)throw Error('Escolha seu representante.');return x.key;};
+   const name=input('Nome do clã',32),tag=input('Sigla (2–6 caracteres)',6);
+   action(root,'CRIAR CLÃ · 50.000 HC',async()=>{const hacker=selected(),n=name.value.trim(),t=tag.value.trim().toUpperCase();if(!n||enc(n).length>32||!/^[A-Z0-9]{2,6}$/.test(t))throw Error('Nome ou sigla inválidos.');if(!confirm('Criar clã por 50.000 HC e fixar este CyberPunk como representante?'))return;
+    const nonce=crypto.getRandomValues(new Uint8Array(8)),key=dexP(c,enc('military-clan-v1'),c.player.toBytes(),nonce);
+    return dexIx(c,'create_military_clan',[owner,config,player,w(key),meta(hacker),w(m),meta(c.mint),w(dexP(c,enc('personal'),c.player.toBytes())),w(dexP(c,enc('reserve'),c.config.toBytes())),meta(dexToken()),system],[...militaryString(n),...militaryString(t),...nonce]);});
+   root.append(node('h3','Convites militares'));
+   const invites=await militaryRows(c,'MilitaryInvite',c.owner);for(const row of invites){const x=row.account.data,k=pk(x.slice(8,40)),payer=pk(x.slice(72,104)),other=await militaryClanRead(c,k);if(!other?.members)continue;
+    const line=node('div','['+other.tag+'] '+other.name,'item');root.append(line);
+    action(line,'Aceitar com representante',async()=>{const hacker=selected();if(!confirm('Fixar este CyberPunk como representante do clã?'))return;return dexIx(c,'accept_military_invite',[owner,config,player,w(k),w(row.pubkey),w(payer),meta(hacker),w(m),system]);});
+    action(line,'Recusar',()=>dexIx(c,'cancel_military_invite',[owner,w(row.pubkey),w(payer)]));
+   }
+  }else{
+   const hacker=pk(d.slice(72,104)),xp=(await readCharacterExperience(c,[hacker])).get(hacker.toBase58()),profile=(await characterIdentities(c,[hacker])).get(hacker.toBase58()),level=militaryLevel(xp),leader=clan.leader.equals(c.owner);
+   root.append(node('h3','['+clan.tag+'] '+clan.name),node('p',clan.members+'/20 membros · '+(leader?'Líder':'Membro')),node('strong','Representante fixo: '+(profile?.name||hacker.toBase58())),node('p','Nível '+level+' · '+militaryRanks[Math.floor(level/20)]),node('p','Trocar o líder da equipe não muda seu representante.','muted'));
+   if(leader){const recipient=input('Carteira do jogador',44);action(root,'Convidar',async()=>{const r=pk(recipient.value.trim());if(r.equals(c.owner))throw Error('Não é possível convidar a si mesmo.');return dexIx(c,'invite_military_member',[owner,config,meta(clan.key),meta(r),w(militaryInviteKey(c,clan.key,r)),system]);});}
+   root.append(node('h3','Membros'));
+   const members=await militaryRows(c,'MilitaryMembership',clan.key);
+   for(const row of members){const member=pk(row.account.data.slice(8,40)),character=pk(row.account.data.slice(72,104)),line=node('div',member.toBase58()+' · '+character.toBase58(),'item');root.append(line);if(leader&&!member.equals(c.owner)){
+    action(line,'Expulsar',async()=>confirm('Expulsar membro?')?dexIx(c,'kick_military_member',[owner,w(clan.key),w(row.pubkey),w(member)]):null);
+    action(line,'Transferir liderança',async()=>confirm('Transferir liderança?')?dexIx(c,'transfer_military_leadership',[owner,w(clan.key),meta(row.pubkey)]):null);
+   }}
+   if(!leader||clan.members===1)action(root,leader?'Encerrar clã':'Sair do clã',async()=>confirm('Encerrar seu vínculo militar?')?dexIx(c,leader?'disband_military_clan':'leave_military_clan',leader?[owner,w(clan.key),w(m)]:[owner,config,player,w(clan.key),w(m)]):null);
+   root.append(node('p','Guerra e recompensas ainda desativadas.','muted'));
+  }
+ }catch(e){status.textContent=String(e.message||e);}
+};
+
 })();
