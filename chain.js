@@ -214,6 +214,16 @@ const HC_LOGIN_SOLFLARE_PRIORITY_MICRO=1000;
 // Devnet onboarding only: wallet-selected priority fee, not a platform fee.
 const HC_LOGIN_SOLFLARE_PRIORITY_CAP=1000000n;
 function hcLoginFeeSOL(lamports){const n=BigInt(lamports);return (n/1000000000n).toString()+','+(n%1000000000n).toString().padStart(9,'0');}
+// Explain the missing SOL, rather than only showing a generic RPC error.
+function hcMissingSol(balance,required){
+ const have=BigInt(balance),need=BigInt(required),missing=need>have?need-have:0n;
+ return 'Faltam '+hcLoginFeeSOL(missing)+' SOL de Devnet na sua carteira para concluir a transação. Adicione SOL de teste e tente novamente.';
+}
+function hcSimulationSolMessage(detail){
+ const match=String(detail).match(/insufficient lamports\s+(\d+)\s*,\s*need\s+(\d+)/i);
+ if(match&&BigInt(match[2])>BigInt(match[1]))return 'Faltam pelo menos '+hcLoginFeeSOL(BigInt(match[2])-BigInt(match[1]))+' SOL de Devnet para concluir esta etapa da transação. A conta sem saldo suficiente não pôde ser identificada.';
+ return 'SOL de Devnet insuficiente para concluir a transação. Não foi possível calcular quanto falta; confira o saldo e tente novamente.';
+}
 function hcSolflareLoginBudgetOnly(expected,signed){
  try{
   const original=solanaWeb3.MessageV0.deserialize(expected);
@@ -1515,7 +1525,7 @@ async function sbBoxTx(c,ixs,signers=[],status=()=>{},onSigning=null,onSubmitted
  }
  if(sim.value.err){
   const logs=(sim.value.logs||[]).join('\n');
-  if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(logs+' '+JSON.stringify(sim.value.err)))throw Error('Saldo SOL Devnet insuficiente para custos de rede, aluguel ou ORAO. Nenhuma transação desta etapa foi enviada. Adicione SOL de teste e consulte Minhas caixas.');
+  if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(logs+' '+JSON.stringify(sim.value.err)))throw Error(hcSimulationSolMessage(logs+' '+JSON.stringify(sim.value.err))+' Nenhuma transação desta etapa foi enviada.');
   throw Error('Simulação falhou: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-8).join('\n'));
  }
  // Renew before each signing attempt. Never retry after a broadcast attempt.
@@ -1690,7 +1700,7 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
   for(const sim of sims){
    if(sim.value.err){
     const detail=JSON.stringify(sim.value.err)+' '+(sim.value.logs||[]).join(' ');
-    if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(detail))throw Error('Saldo SOL Devnet insuficiente. Nenhuma compra enviada.');
+    if(/insufficient lamports|insufficient funds for (?:fee|rent)|InsufficientFundsForRent|InsufficientFundsForFee/i.test(detail))throw Error(hcSimulationSolMessage(detail)+' Nenhuma transação deste lote foi enviada.');
     throw Error('Falha na simulação de '+action+'. Nenhuma transação deste lote enviada: '+JSON.stringify(sim.value.err)+'\n'+(sim.value.logs||[]).slice(-12).join('\n'));
    }
    const post=sim.value.accounts?.[0]?.lamports;
@@ -1698,7 +1708,8 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
    estimate+=Math.max(0,balance-post)+5000;
   }
  }
- if(!Number.isSafeInteger(estimate)||balance<estimate)throw Error('Saldo SOL Devnet insuficiente para o lote completo. Estimativa conservadora: '+hcLoginFeeSOL(estimate)+' SOL. Nenhuma compra enviada.');
+ if(!Number.isSafeInteger(estimate)||estimate<0)throw Error('Não foi possível calcular o custo do lote. Nenhuma transação enviada.');
+ if(balance<estimate)throw Error(hcMissingSol(balance,estimate)+' (Estimativa do lote.) Nenhuma transação enviada.');
  let slot,latest,reviewed;
  for(let attempt=0;attempt<(kind==='brave'?2:1);attempt++){
   hcWalletAssert(provider,owner);
@@ -1719,7 +1730,8 @@ async function hcBuySignedBoxBatch(c,plans,status,onConfirmed,onAttempted,operat
  }
  if(!reviewed)throw Error('Nenhuma assinatura recebida. Nenhuma transação enviada.');
  const extra=reviewed.reduce((n,x)=>n+x.extraPriority,0n);
- if(BigInt(await read(c.r.getBalance(owner,'confirmed')))<BigInt(estimate)+extra)throw Error('Saldo SOL insuficiente para as taxas do lote assinado. Nenhuma compra enviada.');
+ const signedBalance=BigInt(await read(c.r.getBalance(owner,'confirmed'))),signedCost=BigInt(estimate)+extra;
+ if(signedBalance<signedCost)throw Error(hcMissingSol(signedBalance,signedCost)+' (Estimativa do lote assinado.) Nenhuma transação enviada.');
  // Verify all signed message bytes and signatures before any broadcast.
  const entries=[];
  for(let i=0;i<reviewed.length;i++){
@@ -2632,7 +2644,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
     const solflarePriority=hcWalletKind(provider)==='solflare';
     const needed=rents.reduce((a,b)=>a+b,0)+fee.value+(solflarePriority?Number(HC_LOGIN_SOLFLARE_PRIORITY_CAP)-HC_LOGIN_SOLFLARE_PRIORITY_MICRO:0);
     const referral=plan.ref?' Indicador: '+plan.ref.toBase58()+'. O vínculo é permanente.':!plan.p?' Cadastro sem indicador. O vínculo não poderá ser adicionado depois.':'';
-    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo estimado de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui uma reserva de 0,001 SOL de teste para prioridade. Se a Solflare solicitar mais, o valor exato será exibido para sua confirmação antes do envio. ':'')+referral+(balance<needed?' Saldo insuficiente. Obtenha SOL de teste e atualize.':''));
+    say((plan.kit?'O kit é gratuito. ':'')+(solflarePriority?'Custo estimado de rede e criação das contas: ':'Custo estimado de rede e criação das contas: ')+(needed/1e9).toFixed(6)+' SOL de teste.'+(solflarePriority?' Inclui uma reserva de 0,001 SOL de teste para prioridade. Se a Solflare solicitar mais, o valor exato será exibido para sua confirmação antes do envio. ':'')+referral+(balance<needed?' '+hcMissingSol(balance,needed):''));
     faucet.style.display=balance<needed?'inline-block':'none';
     register.style.display=balance>=needed?'inline-block':'none';register.disabled=balance<needed;
     if(balance<needed)retryVisible('Atualizar saldo');
@@ -2664,7 +2676,7 @@ body.addEventListener('click',async e=>{const b=e.target.closest('[data-usdi-adm
      hcWalletAssert(provider,fresh.owner);
      if(!Number.isSafeInteger(fee.value)||!Number.isSafeInteger(balance)||!rents.every(Number.isSafeInteger)||fee.value<0||balance<0||rents.some(v=>v<0)||BigInt(fee.value)<priorityFee)throw Error('Não foi possível validar a taxa assinada. Nenhum envio realizado.');
      const total=BigInt(fee.value)+rents.reduce((a,b)=>a+BigInt(b),0n);
-     if(total>BigInt(balance))throw Error('Saldo de teste insuficiente: custo estimado '+hcLoginFeeSOL(total)+' SOL, incluindo prioridade de '+hcLoginFeeSOL(priorityFee)+' SOL. Nenhum envio realizado.');
+     if(total>BigInt(balance))throw Error(hcMissingSol(balance,total)+' Nenhum envio realizado.');
      say('A Solflare selecionou '+hcLoginFeeSOL(priorityFee)+' SOL de teste em prioridade. Taxa total da rede: '+hcLoginFeeSOL(fee.value)+' SOL. Custo estimado com criação de contas: '+hcLoginFeeSOL(total)+' SOL. Confirme somente se concordar com esses valores.');
      const yes=document.createElement('button'),no=document.createElement('button');
      yes.className=no.className='action';yes.type=no.type='button';yes.textContent='Confirmar taxa e cadastrar';no.textContent='Cancelar';
