@@ -21,6 +21,7 @@ const art=await sharp('assets/cybercity-monument.webp').resize(cw,ch,{fit:'fill'
 // Design coordinates refer to the 2045 × 1248 view of the original scene.
 const sx=W/2045,sy=H/1248;
 const signSpecs=[
+ {text:'CLÃ',x:216,y:216,width:77,height:22,slope:.02,baseline:17,font:19,textWidth:58,neon:'#c756ff',core:'#fff0ff',dark:[25,12,43]},
  {text:'CENTRAL TECNOLÓGICA',x:984,y:201,width:160,height:19,slope:.035,baseline:14,font:12,textWidth:154,neon:'#32e5ff',core:'#efffff',dark:[8,27,43]},
  {text:'TRADING',x:200,y:377,width:100,height:21,slope:.35,baseline:16,font:17,textWidth:94,neon:'#41f4b1',core:'#e3fff3',dark:[11,37,35]},
  {text:'AFILIADOS',x:1325,y:361,width:94,height:35,slope:.158,baseline:27,font:23,textWidth:90,neon:'#ee52ff',core:'#fff0ff',dark:[28,14,43]},
@@ -51,9 +52,11 @@ function cleanSign(q){
  }
 }
 for(const q of signSpecs)cleanSign(q);
+// A short paved approach links the existing left-side sidewalk to the clan entrance.
+const clanApproach=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 2045 1248"><path d="M186 304 L207 300 L229 296" fill="none" stroke="#232a37" stroke-width="12" stroke-linecap="round"/><path d="M186 304 L207 300 L229 296" fill="none" stroke="#818899" stroke-width="8" stroke-linecap="round"/><path d="M186 304 L207 300 L229 296" fill="none" stroke="#b0b4b8" stroke-width="1" stroke-dasharray="5 5"/></svg>');
 const signSvg=Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="'+W+'" height="'+H+'" viewBox="0 0 2045 1248"><defs><filter id="b" x="-30%" y="-60%" width="160%" height="220%"><feGaussianBlur stdDeviation="2.5"/></filter></defs>'+signSpecs.map(q=>{
  const open='<g transform="translate('+q.x+' '+q.y+') matrix(1 '+q.slope+' 0 1 0 0)"><text x="'+(q.width/2)+'" y="'+q.baseline+'" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="'+q.font+'" textLength="'+q.textWidth+'" lengthAdjust="spacingAndGlyphs"';
  return open+' fill="'+q.neon+'" stroke="'+q.neon+'" stroke-width="2" opacity=".8" filter="url(#b)">'+q.text+'</text><text x="'+(q.width/2)+'" y="'+q.baseline+'" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-weight="bold" font-size="'+q.font+'" textLength="'+q.textWidth+'" lengthAdjust="spacingAndGlyphs" fill="'+q.core+'" stroke="'+q.neon+'" stroke-width=".45">'+q.text+'</text></g>';
 }).join('')+'</svg>');
-await sharp(filled,{raw:{width:W,height:H,channels:3}}).composite([{input:art,left,top},{input:signSvg,left:0,top:0}]).webp({quality:93,effort:4}).toFile(output);
+await sharp(filled,{raw:{width:W,height:H,channels:3}}).composite([{input:art,left,top},{input:clanApproach,left:0,top:0},{input:signSvg,left:0,top:0}]).webp({quality:93,effort:4}).toFile(output);
 const m=await sharp(output).metadata();assert.equal(m.width,W);assert.equal(m.height,H);console.log('CyberCity monument scene generated at '+W+'x'+H);
