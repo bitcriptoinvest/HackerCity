@@ -2,7 +2,40 @@
 (()=>{
 const cfg=window.HC_CHAIN;
 const isCreator=()=>connected===cfg.creator && walletProvider()?.publicKey?.toString()===cfg.creator;
-const rpc=()=>new solanaWeb3.Connection('https://api.devnet.solana.com','confirmed');
+// Share one RPC connection per tab. Pace calls across menus and batch operations.
+// Retry only explicitly read-only RPC methods on 429; never sign or resend a write.
+function hcRpcFetchFactory(fetcher,clock=()=>Date.now(),sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))){
+ let queue=Promise.resolve(),nextStart=0,cooldown=0;
+ const readOnly=method=>typeof method==='string'&&(/^(get|is)[A-Z]/.test(method)||['simulateTransaction','minimumLedgerSlot'].includes(method));
+ return (input,init)=>{
+  let request=null;try{request=JSON.parse(init?.body||'null');}catch{}
+  const messages=Array.isArray(request)?request:[request];
+  const retryable=messages.length>0&&messages.every(x=>readOnly(x?.method));
+  const run=async()=>{
+   let response;
+   for(let attempt=0;attempt<(retryable?3:1);attempt++){
+    const delay=Math.max(0,nextStart-clock(),cooldown-clock());
+    if(delay)await sleep(delay);
+    if(init?.signal?.aborted)throw new DOMException('Consulta cancelada.','AbortError');
+    nextStart=clock()+350;
+    response=await fetcher(input,init);
+    if(response.status!==429)return response;
+    const raw=response.headers?.get('Retry-After'),seconds=raw!==null&&raw!==undefined&&raw!==''?Number(raw):NaN;
+    const date=raw&&!Number.isFinite(seconds)?Date.parse(raw):NaN;
+    const wait=Math.max(1500*(attempt+1),Number.isFinite(seconds)?seconds*1000:Number.isFinite(date)?date-clock():0);
+    // Respect provider cooldown across all calls; do not hold the current request
+    // through a long Retry-After or retry writes.
+    cooldown=Math.max(cooldown,clock()+wait);
+    if(!retryable||attempt===2||wait>5000)return response;
+    try{await response.body?.cancel();}catch{}
+   }
+   return response;
+  };
+  const task=queue.then(run,run);queue=task.then(()=>{},()=>{});return task;
+ };
+}
+let hcSharedRpc=null;
+const rpc=()=>hcSharedRpc||(hcSharedRpc=new solanaWeb3.Connection('https://api.devnet.solana.com',{commitment:'confirmed',disableRetryOnRateLimit:true,fetch:hcRpcFetchFactory((...args)=>fetch(...args))}));
 const pk=x=>new solanaWeb3.PublicKey(x), enc=x=>new TextEncoder().encode(x);
 const disc=async x=>new Uint8Array(await crypto.subtle.digest('SHA-256',enc(x))).slice(0,8);
 const equal=(a,b)=>a.length===b.length&&a.every((v,i)=>v===b[i]);
@@ -843,7 +876,14 @@ function cityProgressNotice(message){
 function renderCurrentMining(p,c){
  const el=document.getElementById('hcChainDetails');if(el&&p)showChainDetails(p,c);
 }
-async function syncWalletCity(){
+let hcCitySyncInFlight=null;
+ async function syncWalletCity(){
+ const owner=connected;
+ if(hcCitySyncInFlight?.owner===owner)return hcCitySyncInFlight.task;
+ const marker={owner,task:null};hcCitySyncInFlight=marker;
+ marker.task=hcSyncWalletCityNow().finally(()=>{if(hcCitySyncInFlight===marker)hcCitySyncInFlight=null;});return marker.task;
+}
+async function hcSyncWalletCityNow(){
  const epoch=++cityChainEpoch,owner=connected;
  const current=()=>epoch===cityChainEpoch&&connected===owner&&walletProvider()?.publicKey?.toString()===owner;
  const shelf=document.getElementById('hcPendingBoxes');if(shelf&&shelf.dataset.owner!==(owner||''))void refreshBoxShelf();
@@ -1674,8 +1714,12 @@ async function characterIdentities(c,items){
 }
 async function readBoxReward(c,item,kind,expectIdentity=false){
  const received=await c.r.getAccountInfo(item,'confirmed');
+ const profiles=kind===0?await characterIdentities(c,[item]):new Map();
+ return hcDecodeBoxReward(c,item,kind,expectIdentity,received,profiles);
+}
+async function hcDecodeBoxReward(c,item,kind,expectIdentity,received,profiles){
  if(!received||!received.owner.equals(c.program)||received.data.length!==43||!equal(received.data.slice(0,8),await disc('account:InventoryItem'))||!pk(received.data.slice(8,40)).equals(c.owner)||received.data[40]!==kind||received.data[41]>4)throw Error('Abertura registrada; consulte inventário.');
- const rarity=received.data[41],profile=kind===0?(await characterIdentities(c,[item])).get(item.toBase58()):null;
+ const rarity=received.data[41],profile=kind===0?profiles.get(item.toBase58()):null;
  if(profile&&profile.rarity!==rarity)throw Error('Raridade da identidade inconsistente.');
  if(kind===0&&expectIdentity&&!profile)throw Error('Caixa nova já aberta, mas a identidade individual ainda não foi localizada na Devnet. Consulte o inventário e o estoque; não compre outra caixa para corrigir. Item: '+item.toBase58());
  if(profile)return {rarity,name:profile.name+' · '+profile.id,profile};
@@ -1999,15 +2043,18 @@ body.addEventListener('click',async e=>{
   const {plans,already}=await hcPrepareRevealBatch(c,pending,say);
   completed=already.map(plan=>({plan,sig:null}));
   if(plans.length)await hcBuySignedBoxBatch(c,plans,say,(plan,sig)=>{completed.push({plan,sig});},sig=>{attempted.push(sig);},'abertura');
- }catch(err){error=String(err.message||err);}
+ }catch(err){const detail=String(err.message||err);error=/429|rate limit|too many requests/i.test(detail)?'RPC Devnet temporariamente ocupado (429). As caixas não confirmadas continuam disponíveis. Retome o mesmo lote depois que o limite liberar; não compre novamente.':detail;}
  try{
   const verified=[],unverified=[];
   if(c&&connected===owner){
-   for(let i=0;i<completed.length;i+=4){
-    const group=completed.slice(i,i+4);
-    const results=await Promise.allSettled(group.map(({plan})=>boxDeadline(readBoxReward(c,plan.item,plan.kind,plan.unique),12000,'Consulte inventário.')));
-    results.forEach((result,j)=>{if(result.status==='fulfilled')verified.push(result.value.name);else unverified.push(group[j].plan.item.toString());});
-   }
+   if(completed.length)try{
+    const plans=completed.map(e=>e.plan);
+    const rows=await boxDeadline(c.r.getMultipleAccountsInfo(plans.map(p=>p.item),'confirmed'),15000,'Consulte inventário.');
+    const characters=plans.filter(p=>p.kind===0).map(p=>p.item);
+    const profiles=characters.length?await boxDeadline(characterIdentities(c,characters),15000,'Consulte inventário.'):new Map();
+    const results=await Promise.allSettled(plans.map((p,j)=>hcDecodeBoxReward(c,p.item,p.kind,p.unique,rows[j],profiles)));
+    results.forEach((result,j)=>{if(result.status==='fulfilled')verified.push(result.value.name);else unverified.push(plans[j].item.toString());});
+   }catch{unverified.push(...completed.map(e=>e.plan.item.toString()));}
   }
   const confirmedSigs=new Set(completed.map(e=>e.sig)),uncertain=attempted.filter(sig=>!confirmedSigs.has(sig));
   say(completed.length+'/'+pending.length+' caixas com abertura confirmada.'+(verified.length?'\n'+verified.join(' · '):'')+(unverified.length?'\nAlguns itens ainda não puderam ser consultados. Atualize o inventário.':'')+(error?'\n'+error:'')+(uncertain.length?'\nAssinaturas a conferir:\n'+uncertain.join('\n'):'')+'\nCaixas restantes permanecem em Minhas caixas. Não compre novamente.');
