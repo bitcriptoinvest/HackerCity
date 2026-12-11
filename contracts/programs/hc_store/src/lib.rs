@@ -993,13 +993,13 @@ pub mod hc_store {
     pub fn create_military_clan(ctx:Context<CreateMilitaryClan>,name:String,tag:String)->Result<()> {
         require!(!ctx.accounts.config.paused,StoreError::Paused);
         require!(!name.trim().is_empty() && name.as_bytes().len()<=32 && (2..=6).contains(&tag.len()) && tag.bytes().all(|b|b.is_ascii_uppercase()||b.is_ascii_digit()),StoreError::InvalidItem);
-        require!(ctx.accounts.personal.amount>=TECHNOLOGY_PRICE,StoreError::InsufficientReserve);
+        require!(ctx.accounts.personal.amount>=CLAN_CREATION_PRICE,StoreError::InsufficientReserve);
         let bump=[ctx.bumps.config];
         let seeds:&[&[u8]]=&[b"config",OFFICIAL_CREATOR.as_ref(),&bump];
         token::transfer_checked(CpiContext::new_with_signer(ctx.accounts.token_program.to_account_info(),TransferChecked{
             from:ctx.accounts.personal.to_account_info(),mint:ctx.accounts.mint.to_account_info(),
             to:ctx.accounts.reserve.to_account_info(),authority:ctx.accounts.config.to_account_info()
-        },&[seeds]),TECHNOLOGY_PRICE,6)?;
+        },&[seeds]),CLAN_CREATION_PRICE,6)?;
         let c=&mut ctx.accounts.clan;c.leader=ctx.accounts.owner.key();c.name=name;c.tag=tag;c.members=1;
         let m=&mut ctx.accounts.membership;m.owner=ctx.accounts.owner.key();m.clan=c.key();
         Ok(())
@@ -2852,6 +2852,7 @@ mod orao_tests{
 }
 
 const TECHNOLOGY_PRICE:u64=1_000_000_000;
+const CLAN_CREATION_PRICE:u64=50_000_000_000;
 const TECHNOLOGY_THRESHOLDS:[u16;10]=[0,5,15,30,50,80,120,170,230,300];
 fn technology_level(discoveries:u16)->u8 {
     TECHNOLOGY_THRESHOLDS.iter().filter(|&&n|discoveries>=n).count() as u8
