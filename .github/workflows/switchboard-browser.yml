@@ -4,7 +4,9 @@ on:
   push:
     paths:
       - 'chain.js'
-      - 'tests/login-wallets.mjs'
+      - 'tests/**'
+      - 'multiplayer.js'
+      - 'app.js'
       - 'package.json'
       - 'build.mjs'
       - 'vercel.json'
